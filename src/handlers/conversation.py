@@ -7,8 +7,8 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 
-from config import DATABASE_PATH, INACTIVE_TIME_SEC, COUNT_NEW_MSG
-from services.voidai_api import get_llm_response
+from src.config import DATABASE_PATH, INACTIVE_TIME_SEC, COUNT_NEW_MSG
+from src.services.voidai_api import get_llm_response
 
 router = Router()
 

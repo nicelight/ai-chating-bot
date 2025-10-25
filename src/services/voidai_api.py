@@ -1,5 +1,5 @@
 import aiohttp
-from config import VOIDAI_API_KEY
+from src.config import VOIDAI_API_KEY
 
 API_URL = "https://api.voidai.app/v1/chat/completions"
 MODEL = "gemini-2.5-flash-preview-04-17"

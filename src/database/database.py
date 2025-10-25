@@ -1,5 +1,5 @@
 import aiosqlite
-from config import DATABASE_PATH
+from src.config import DATABASE_PATH
 
 async def initialize_db():
     """Initializes the database and creates tables if they don't exist."""
