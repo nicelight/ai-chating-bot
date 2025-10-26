@@ -6,9 +6,9 @@ import logging
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
 
-from config import BOT_TOKEN
-from database.database import initialize_db
-from handlers import common, conversation
+from src.config import BOT_TOKEN
+from src.database.database import initialize_db
+from src.handlers import common, conversation
 
 async def main():
     """The main function that starts the bot."""
