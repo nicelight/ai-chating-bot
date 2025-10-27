@@ -82,3 +82,8 @@ Bot boot at 2025-10-27 17:42
 2025-10-27 17:57:55,768 | INFO | aiogram.event | Update id=802731363 is handled. Duration 0 ms by bot id=1932871425
 2025-10-27 17:59:06,758 | INFO | aiogram.event | Update id=802731364 is handled. Duration 0 ms by bot id=1932871425
 2025-10-27 18:01:05,648 | INFO | aiogram.event | Update id=802731365 is handled. Duration 171 ms by bot id=1932871425
+2025-10-27 18:04:09,440 | INFO | aiogram.event | Update id=802731366 is handled. Duration 0 ms by bot id=1932871425
+2025-10-27 18:04:12,484 | INFO | src.handlers.conversation.messages | Group message received chat_id=-1001079450128 user_id=1669844230 msg_id=242461 is_active=True msg_count=0 period=1
+2025-10-27 18:04:12,484 | INFO | src.handlers.conversation.messages | Appended message to history chat_id=-1001079450128 user_id=1669844230 history_len=4
+2025-10-27 18:04:12,490 | INFO | aiogram.event | Update id=802731367 is handled. Duration 0 ms by bot id=1932871425
+2025-10-27 18:04:12,490 | INFO | src.handlers.conversation.messages | Start inactivity timer chat_id=-1001079450128 timeout=300
