@@ -28,3 +28,6 @@ Bot boot at 2025-10-27 17:34
 2025-10-27 17:34:48,406 | INFO | __main__ | Starting bot runtime
 2025-10-27 17:34:51,652 | INFO | aiogram.dispatcher | Start polling
 2025-10-27 17:34:51,760 | INFO | aiogram.dispatcher | Run polling for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 17:36:59,452 | INFO | aiogram.dispatcher | Polling stopped
+2025-10-27 17:36:59,714 | INFO | aiogram.dispatcher | Polling stopped for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 17:36:59,715 | INFO | __main__ | Bot stopped by user via keyboard interrupt

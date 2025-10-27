@@ -1,19 +1,19 @@
 # ai-chating-bot
 
-Telegram bot that helps to facilitate conversations inside group chats. The bot tracks messages, asks the VoidAI LLM for answers, and reacts only when group administrators allow it.
+Telegram-бот, который помогает поддерживать беседу в групповых чатах. Он отслеживает сообщения, обращается к VoidAI LLM за ответами и реагирует только тогда, когда это разрешили администраторы группы.
 
-## Key Features
+## Основные возможности
 
-- Works only in group and supergroup chats.
-- Administrators can start or stop the conversational mode and adjust the bot persona and goal (`/startconv`, `/stopconv`, `/role`, `/goal`).
-- Per-group throttling without restarts:
-  - `/periodmsg <n>` — answer once every _n_ messages (fallback to `COUNT_NEW_MSG` from `.env`).
-  - `/stillsec <seconds>` — wait this long after the last message before answering on its own (fallback to `INACTIVE_TIME_SEC`).
-- `/statusconv` is available to everyone in the group and shows the current activation flag, message period, and inactivity timeout.
-- Direct replies to the bot trigger an immediate response, while the regular conversation flow runs in the background using a short inactivity timer.
-- Chat history is kept in FSM state (last 50 messages) and flushed when the bot answers, so the prompt stays compact.
+- Работает только в групповых и супергрупповых чатах.
+- Администраторы управляют режимом диалога и задают персонажа/цель бота (`/startconv`, `/stopconv`, `/role`, `/goal`).
+- Тонкая настройка частоты ответов для каждой группы:
+  - `/periodmsg <n>` — отвечать раз в _n_ сообщений (по умолчанию берётся `COUNT_NEW_MSG` из `.env`).
+  - `/stillsec <сек>` — ждать указанное время после последнего сообщения, прежде чем ответить (падение на `INACTIVE_TIME_SEC`).
+- `/statusconv` доступна всем участникам и показывает, активен ли бот, какой период сообщений и таймаут ожидания настроены.
+- Прямой ответ пользователю на сообщение бота отправляется сразу, а обычные ответы формируются в фоне после короткой паузы.
+- История чата хранится в FSM (последние 50 сообщений) и очищается после отправки ответа, чтобы промпт оставался компактным.
 
-## Architecture Snapshot
+## Схематичная архитектура
 
 ```
 Telegram updates
@@ -21,11 +21,11 @@ Telegram updates
    ▼
 aiogram Dispatcher
    │
-   ├─ src/handlers/common.py         – simple utility commands
-   └─ src/handlers/conversation/     – commands, message flow, background tasks
+   ├─ src/handlers/common.py         – простые служебные команды
+   └─ src/handlers/conversation/     – команды, логика сообщений, фоновые задачи
           ├─ commands.py
           ├─ messages.py
-          ├─ settings.py             – DB helpers for per-group config
+          ├─ settings.py             – работа с БД и настройками группы
           ├─ utils.py
           └─ constants.py
         │
@@ -35,80 +35,80 @@ aiogram Dispatcher
         └─ src/utils/logging_helpers.py
 ```
 
-## Getting Started
+## Быстрый старт
 
-Requirements: Python 3.11+, Telegram bot token, VoidAI API key.
+Необходимое ПО: Python 3.11+, токен Telegram-бота, API-ключ VoidAI.
 
-1. Clone the repository and create a virtual environment.
+1. Клонируйте репозиторий и создайте виртуальное окружение.
    ```bash
    python -m venv .venv
-   .\.venv\Scripts\activate  # PowerShell on Windows
-   # or: source .venv/bin/activate
+   .\.venv\Scripts\activate  # PowerShell на Windows
+   # или: source .venv/bin/activate
    ```
-2. Install dependencies.
+2. Установите зависимости.
    ```bash
    pip install -r requirements.txt
    ```
-3. Create `.env` with the variables described below.
-4. Initialize the database on the first launch (happens automatically on start).
-5. Run the bot.
+3. Создайте файл `.env` со значениями переменных (см. таблицу ниже).
+4. При первом запуске база инициализируется автоматически.
+5. Запустите бота.
    ```bash
    python -m src.main
    ```
 
-## Environment Variables
+## Переменные окружения
 
-| Variable            | Description                                                        | Default            |
-|---------------------|--------------------------------------------------------------------|--------------------|
-| `BOT_TOKEN`         | Telegram bot token.                                                | _required_         |
-| `VOIDAI_API_KEY`    | VoidAI API key.                                                     | _required_         |
-| `VOIDAI_MODEL`      | Model name passed to VoidAI.                                        | `gpt-4o-mini`      |
-| `DATABASE_PATH`     | SQLite database path.                                               | `db.sqlite3`       |
-| `INACTIVE_TIME_SEC` | Default inactivity timeout for proactive replies (`/stillsec`).     | `30`               |
-| `COUNT_NEW_MSG`     | Default message period before answering (`/periodmsg`).             | `5`                |
+| Переменная          | Назначение                                                        | Значение по умолчанию |
+|---------------------|-------------------------------------------------------------------|-----------------------|
+| `BOT_TOKEN`         | Токен Telegram-бота.                                              | _обязательно_         |
+| `VOIDAI_API_KEY`    | API-ключ VoidAI.                                                  | _обязательно_         |
+| `VOIDAI_MODEL`      | Имя модели VoidAI.                                                | `gpt-4o-mini`         |
+| `DATABASE_PATH`     | Путь к SQLite-базе.                                               | `db.sqlite3`          |
+| `INACTIVE_TIME_SEC` | Таймаут ожидания ответа по умолчанию (используется в `/stillsec`).| `30`                  |
+| `COUNT_NEW_MSG`     | Порог сообщений по умолчанию (используется в `/periodmsg`).       | `5`                   |
 
-The defaults are used as fallbacks when a group has not yet overridden its settings through commands.
+Если группа ещё не изменила параметры через команды, берутся именно эти дефолты.
 
-## Command Reference
+## Команды
 
-| Command           | Scope                  | Description                                                                 |
-|-------------------|------------------------|-----------------------------------------------------------------------------|
-| `/startconv`      | group admins           | Enable conversation mode for the group.                                    |
-| `/stopconv`       | group admins           | Disable conversation mode.                                                 |
-| `/role <text>`    | group admins           | Set the persona that will be sent to the LLM.                              |
-| `/goal <text>`    | group admins           | Set the conversation goal.                                                 |
-| `/periodmsg <n>`  | group admins           | Set how many user messages should pass before the bot may respond.         |
-| `/stillsec <sec>` | group admins           | Set inactivity timeout (seconds) before the bot responds on its own.       |
-| `/statusconv`     | everyone in the group  | Show active flag, message period, and inactivity timeout for the group.    |
+| Команда            | Кто может использовать | Описание                                                              |
+|--------------------|------------------------|-----------------------------------------------------------------------|
+| `/startconv`       | только администраторы  | Включить режим беседы в группе.                                       |
+| `/stopconv`        | только администраторы  | Отключить режим беседы.                                               |
+| `/role <текст>`    | только администраторы  | Задать персонажа (role) для LLM.                                      |
+| `/goal <текст>`    | только администраторы  | Задать цель беседы.                                                   |
+| `/periodmsg <n>`   | только администраторы  | Сколько сообщений должно пройти, прежде чем бот снова ответит.        |
+| `/stillsec <сек>`  | только администраторы  | Через сколько секунд бездействия бот ответит сам.                     |
+| `/statusconv`      | все участники          | Показать текущий статус, период сообщений и таймаут ожидания.         |
 
-All other text messages are used to build the conversation history when conversation mode is active.
+Все остальные сообщения используются для формирования истории, если режим активен.
 
-## Project Structure Highlights
+## Основные файлы проекта
 
 ```
 src/
-  config.py                 # loads .env values
-  database/database.py      # schema creation and migrations
+  config.py                 # загрузка переменных окружения
+  database/database.py      # создание схемы и миграции
   handlers/
-    __init__.py             # exposes common and conversation routers
-    common.py               # basic commands (e.g. /start)
+    __init__.py             # экспорт общих и разговорных роутеров
+    common.py               # базовые команды (например, /start)
     conversation/
-      __init__.py           # composed router
-      commands.py           # admin & status commands
-      messages.py           # message handling & background tasks
-      settings.py           # DB helpers for groups
-      constants.py          # shared constants and limits
-      utils.py              # helper functions (admin check, bot name cache)
+      __init__.py           # объединённый роутер
+      commands.py           # команды для админов и статус
+      messages.py           # обработка сообщений и фоновые задачи
+      settings.py           # работа с настройками групп в БД
+      constants.py          # общие константы и ограничения
+      utils.py              # вспомогательные функции (проверка админов и т.п.)
   services/
-    prompt_builder.py       # builds prompt content for VoidAI
-    voidai_api.py           # communicates with VoidAI API
-  utils/logging_helpers.py  # shared logging helper
+    prompt_builder.py       # сборка промпта для VoidAI
+    voidai_api.py           # работа с VoidAI API
+  utils/logging_helpers.py  # вспомогательные функции логирования
 ```
 
-Specifications that drive prompt creation and functional behaviour live under `spec/`.
+Дополнительные спецификации, описывающие логику и промпты, находятся в папке `spec/`.
 
-## Development Notes
+## Заметки по разработке
 
-- The database is initialized automatically on startup; when you add new columns, extend `initialize_db()` with migrations.
-- Use `/periodmsg` and `/stillsec` to modify throttling without restarting or editing `.env`.
-- History is stored in FSM (MemoryStorage). For production-scale deployments you may want to switch to Redis or another FSM backend supported by aiogram.
+- База данных создаётся автоматически при запуске; при добавлении новых колонок дополняйте `initialize_db()` нужными ALTER-запросами.
+- Используйте `/periodmsg` и `/stillsec`, чтобы менять поведение в группах без редактирования `.env`.
+- История хранится в FSM (MemoryStorage). Для продакшена можно заменить на Redis или другой backend, поддерживаемый aiogram.
