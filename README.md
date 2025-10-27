@@ -14,28 +14,6 @@ Telegram-бот, который помогает поддерживать бес
 - Прямой ответ пользователю на сообщение бота отправляется сразу, а обычные ответы формируются в фоне после короткой паузы.
 - История чата хранится в FSM (последние 50 сообщений) и очищается после отправки ответа, чтобы промпт оставался компактным.
 
-## Схематичная архитектура
-
-```
-Telegram updates
-   │
-   ▼
-aiogram Dispatcher
-   │
-   ├─ src/handlers/common.py         – простые служебные команды
-   └─ src/handlers/conversation/     – команды, логика сообщений, фоновые задачи
-          ├─ commands.py
-          ├─ messages.py
-          ├─ settings.py             – работа с БД и настройками группы
-          ├─ utils.py
-          └─ constants.py
-        │
-        ├─ src/services/prompt_builder.py
-        ├─ src/services/voidai_api.py
-        ├─ src/database/database.py
-        └─ src/utils/logging_helpers.py
-```
-
 ## Быстрый старт
 
 Необходимое ПО: Python 3.11+, токен Telegram-бота, API-ключ VoidAI.
