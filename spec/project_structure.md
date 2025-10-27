@@ -9,13 +9,13 @@ ai-chating-bot/
 ├── .env                # not committed; contains secrets
 ├── db.sqlite3          # local SQLite database
 ├── logs/
-│   └── bot.log
+│    ├──bot.log
+│    └── final_prompt.md
 ├── spec/
 │   ├── bot_logic_spec.md
 │   ├── database_schema.md
 │   ├── llm_api_spec.md
 │   └── prompting/
-│       ├── final_prompt.md
 │       ├── prompt_answering.md
 │       └── prompt_goal.md
 └── src/

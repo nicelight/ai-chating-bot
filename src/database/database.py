@@ -8,7 +8,8 @@ async def initialize_db():
         await db.execute("""
             CREATE TABLE IF NOT EXISTS Groups (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                telegram_chat_id INTEGER UNIQUE NOT NULL
+                telegram_chat_id INTEGER UNIQUE NOT NULL,
+                is_conversation_active INTEGER NOT NULL DEFAULT 0
             );
         """)
 
@@ -49,13 +50,36 @@ async def initialize_db():
         """)
 
         # Backfill new columns for existing installations
+        cursor = await db.execute("PRAGMA table_info(Groups);")
+        group_columns = {row[1] for row in await cursor.fetchall()}
+        if "is_conversation_active" not in group_columns:
+            await db.execute(
+                "ALTER TABLE Groups ADD COLUMN is_conversation_active INTEGER NOT NULL DEFAULT 0;"
+            )
+
         cursor = await db.execute("PRAGMA table_info(AiConversationSettings);")
-        existing_columns = {row[1] for row in await cursor.fetchall()}
-        if "goal" not in existing_columns:
+        settings_columns = {row[1] for row in await cursor.fetchall()}
+        if "goal" not in settings_columns:
             await db.execute("ALTER TABLE AiConversationSettings ADD COLUMN goal TEXT DEFAULT '';")
-        if "message_period" not in existing_columns:
+        if "message_period" not in settings_columns:
             await db.execute("ALTER TABLE AiConversationSettings ADD COLUMN message_period INTEGER;")
-        if "inactivity_timeout" not in existing_columns:
+        if "inactivity_timeout" not in settings_columns:
             await db.execute("ALTER TABLE AiConversationSettings ADD COLUMN inactivity_timeout INTEGER;")
+
+        # Sync the group activity flag with conversation settings state
+        await db.execute(
+            """
+            UPDATE Groups
+            SET is_conversation_active = COALESCE(
+                (
+                    SELECT is_active
+                    FROM AiConversationSettings
+                    WHERE group_id = Groups.id
+                ),
+                is_conversation_active,
+                0
+            );
+            """
+        )
 
         await db.commit()
