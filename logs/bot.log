@@ -223,3 +223,160 @@
 2025-10-27 15:03:48,533 | INFO | aiogram.dispatcher | Polling stopped
 2025-10-27 15:03:48,783 | INFO | aiogram.dispatcher | Polling stopped for bot @dela_serg_bot id=1932871425 - 'Бригадир'
 2025-10-27 15:03:48,785 | INFO | __main__ | Bot stopped by user via keyboard interrupt
+2025-10-27 15:11:55,812 | INFO | __main__ | Starting bot runtime
+2025-10-27 15:11:56,440 | INFO | aiogram.dispatcher | Start polling
+2025-10-27 15:11:56,564 | INFO | aiogram.dispatcher | Run polling for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 15:12:32,658 | INFO | src.handlers.conversation | Group message received chat_id=-1002972823981 user_id=242849534 msg_id=349 is_active=1 msg_count=0
+2025-10-27 15:12:32,659 | INFO | src.handlers.conversation | Appended message to history chat_id=-1002972823981 user_id=242849534 history_len=1
+2025-10-27 15:12:32,667 | INFO | src.handlers.conversation | Still in pause window chat_id=-1002972823981 msg_count=1 threshold=2
+2025-10-27 15:12:32,667 | INFO | aiogram.event | Update id=802731239 is handled. Duration 0 ms by bot id=1932871425
+2025-10-27 15:12:41,987 | INFO | aiogram.event | Update id=802731240 is handled. Duration 375 ms by bot id=1932871425
+2025-10-27 15:12:55,194 | INFO | src.services.voidai_api | Sending prompt to VoidAI API
+2025-10-27 15:12:57,746 | ERROR | src.services.voidai_api | Error from VoidAI API status=500 body={"error":{"message":"No available providers for this request","type":"api_error","code":"request_failed"}}
+2025-10-27 15:12:57,748 | ERROR | src.handlers.conversation | LLM returned no response for direct reply chat_id=-1002972823981
+2025-10-27 15:12:57,750 | INFO | aiogram.event | Update id=802731241 is handled. Duration 3703 ms by bot id=1932871425
+2025-10-27 15:14:22,196 | INFO | aiogram.dispatcher | Polling stopped
+2025-10-27 15:14:22,454 | INFO | aiogram.dispatcher | Polling stopped for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 15:14:22,458 | INFO | __main__ | Bot stopped by user via keyboard interrupt
+
+
+
+
+
+Bot boot at 2025-10-27 15:17
+2025-10-27 15:17:50,730 | INFO | __main__ | Starting bot runtime
+2025-10-27 15:17:51,353 | INFO | aiogram.dispatcher | Start polling
+2025-10-27 15:17:51,459 | INFO | aiogram.dispatcher | Run polling for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 15:18:10,499 | INFO | aiogram.event | Update id=802731242 is handled. Duration 389 ms by bot id=1932871425
+2025-10-27 15:18:20,814 | INFO | src.services.voidai_api | Sending prompt to VoidAI API
+2025-10-27 15:18:28,436 | INFO | aiogram.event | Update id=802731243 is handled. Duration 8735 ms by bot id=1932871425
+2025-10-27 15:18:40,400 | INFO | src.services.voidai_api | Sending prompt to VoidAI API
+2025-10-27 15:18:49,874 | INFO | aiogram.event | Update id=802731244 is handled. Duration 10514 ms by bot id=1932871425
+2025-10-27 15:19:04,720 | INFO | src.services.voidai_api | Sending prompt to VoidAI API
+2025-10-27 15:19:21,088 | INFO | aiogram.event | Update id=802731245 is handled. Duration 17389 ms by bot id=1932871425
+2025-10-27 15:21:52,567 | INFO | aiogram.event | Update id=802731246 is not handled. Duration 0 ms by bot id=1932871425
+2025-10-27 15:24:04,790 | INFO | aiogram.dispatcher | Polling stopped
+2025-10-27 15:24:04,974 | INFO | aiogram.dispatcher | Polling stopped for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 15:24:04,975 | INFO | __main__ | Bot stopped by user via keyboard interrupt
+
+
+
+
+
+Bot boot at 2025-10-27 15:24
+2025-10-27 15:24:09,798 | INFO | __main__ | Starting bot runtime
+2025-10-27 15:24:10,429 | INFO | aiogram.dispatcher | Start polling
+2025-10-27 15:24:10,542 | INFO | aiogram.dispatcher | Run polling for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 15:28:07,997 | INFO | aiogram.dispatcher | Polling stopped
+2025-10-27 15:28:08,198 | INFO | aiogram.dispatcher | Polling stopped for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 15:28:08,200 | INFO | __main__ | Bot stopped by user via keyboard interrupt
+
+
+
+
+
+Bot boot at 2025-10-27 15:31
+2025-10-27 15:31:38,164 | INFO | __main__ | Starting bot runtime
+2025-10-27 15:31:40,133 | INFO | aiogram.dispatcher | Start polling
+2025-10-27 15:31:40,242 | INFO | aiogram.dispatcher | Run polling for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 15:32:35,572 | INFO | aiogram.dispatcher | Polling stopped
+2025-10-27 15:32:35,757 | INFO | aiogram.dispatcher | Polling stopped for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 15:32:35,758 | INFO | __main__ | Bot stopped by user via keyboard interrupt
+
+
+
+
+
+Bot boot at 2025-10-27 15:36
+2025-10-27 15:36:23,896 | INFO | __main__ | Starting bot runtime
+2025-10-27 15:36:24,639 | INFO | aiogram.dispatcher | Start polling
+2025-10-27 15:36:24,745 | INFO | aiogram.dispatcher | Run polling for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 15:39:09,836 | INFO | aiogram.event | Update id=802731248 is handled. Duration 625 ms by bot id=1932871425
+2025-10-27 15:39:28,280 | INFO | src.services.voidai_api | Sending prompt to VoidAI API
+2025-10-27 15:39:44,871 | INFO | aiogram.event | Update id=802731249 is handled. Duration 17733 ms by bot id=1932871425
+2025-10-27 15:40:26,054 | INFO | aiogram.dispatcher | Polling stopped
+2025-10-27 15:40:26,251 | INFO | aiogram.dispatcher | Polling stopped for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 15:40:26,252 | INFO | __main__ | Bot stopped by user via keyboard interrupt
+
+
+
+
+
+Bot boot at 2025-10-27 15:40
+2025-10-27 15:40:39,543 | INFO | __main__ | Starting bot runtime
+2025-10-27 15:40:41,292 | INFO | aiogram.dispatcher | Start polling
+2025-10-27 15:40:41,417 | INFO | aiogram.dispatcher | Run polling for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 15:43:40,763 | INFO | aiogram.event | Update id=802731250 is handled. Duration 421 ms by bot id=1932871425
+2025-10-27 15:44:07,345 | INFO | aiogram.event | Update id=802731251 is handled. Duration 219 ms by bot id=1932871425
+2025-10-27 15:44:20,039 | INFO | aiogram.event | Update id=802731252 is handled. Duration 187 ms by bot id=1932871425
+2025-10-27 15:45:10,867 | INFO | src.services.voidai_api | Sending prompt to VoidAI API
+2025-10-27 15:45:28,706 | INFO | aiogram.event | Update id=802731253 is handled. Duration 18968 ms by bot id=1932871425
+2025-10-27 15:46:11,091 | INFO | src.handlers.conversation | Group message received chat_id=-1001535905899 user_id=5281851429 msg_id=208160 is_active=1 msg_count=0
+2025-10-27 15:46:11,092 | INFO | src.handlers.conversation | Appended message to history chat_id=-1001535905899 user_id=5281851429 history_len=3
+2025-10-27 15:46:11,100 | INFO | src.handlers.conversation | Still in pause window chat_id=-1001535905899 msg_count=1 threshold=20
+2025-10-27 15:46:11,100 | INFO | aiogram.event | Update id=802731254 is handled. Duration 16 ms by bot id=1932871425
+2025-10-27 16:09:46,707 | INFO | aiogram.event | Update id=802731255 is not handled. Duration 0 ms by bot id=1932871425
+2025-10-27 16:15:23,196 | INFO | src.handlers.conversation | Group message received chat_id=-1001535905899 user_id=5281851429 msg_id=208161 is_active=1 msg_count=1
+2025-10-27 16:15:23,196 | INFO | src.handlers.conversation | Appended message to history chat_id=-1001535905899 user_id=5281851429 history_len=4
+2025-10-27 16:15:23,201 | INFO | src.handlers.conversation | Still in pause window chat_id=-1001535905899 msg_count=2 threshold=20
+2025-10-27 16:15:23,201 | INFO | aiogram.event | Update id=802731256 is handled. Duration 14 ms by bot id=1932871425
+2025-10-27 16:15:55,210 | INFO | src.handlers.conversation | Group message received chat_id=-1001535905899 user_id=5281851429 msg_id=208162 is_active=1 msg_count=2
+2025-10-27 16:15:55,210 | INFO | src.handlers.conversation | Appended message to history chat_id=-1001535905899 user_id=5281851429 history_len=5
+2025-10-27 16:15:55,216 | INFO | src.handlers.conversation | Still in pause window chat_id=-1001535905899 msg_count=3 threshold=20
+2025-10-27 16:15:55,216 | INFO | aiogram.event | Update id=802731257 is handled. Duration 16 ms by bot id=1932871425
+2025-10-27 16:16:03,267 | INFO | aiogram.dispatcher | Polling stopped
+2025-10-27 16:16:03,523 | INFO | aiogram.dispatcher | Polling stopped for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 16:16:03,525 | INFO | __main__ | Bot stopped by user via keyboard interrupt
+
+
+
+
+
+Bot boot at 2025-10-27 16:16
+2025-10-27 16:16:10,050 | INFO | __main__ | Starting bot runtime
+2025-10-27 16:16:10,648 | INFO | aiogram.dispatcher | Start polling
+2025-10-27 16:16:10,752 | INFO | aiogram.dispatcher | Run polling for bot @dela_serg_bot id=1932871425 - 'Бригадир'
+2025-10-27 16:16:14,728 | INFO | aiogram.event | Update id=802731258 is handled. Duration 422 ms by bot id=1932871425
+2025-10-27 16:16:26,187 | INFO | aiogram.event | Update id=802731259 is handled. Duration 391 ms by bot id=1932871425
+2025-10-27 16:17:19,697 | INFO | aiogram.event | Update id=802731260 is handled. Duration 375 ms by bot id=1932871425
+2025-10-27 16:17:40,398 | INFO | aiogram.event | Update id=802731261 is handled. Duration 375 ms by bot id=1932871425
+2025-10-27 16:18:04,946 | INFO | aiogram.event | Update id=802731262 is handled. Duration 360 ms by bot id=1932871425
+2025-10-27 16:18:22,186 | INFO | aiogram.event | Update id=802731263 is handled. Duration 266 ms by bot id=1932871425
+2025-10-27 16:18:49,583 | INFO | aiogram.event | Update id=802731264 is handled. Duration 296 ms by bot id=1932871425
+2025-10-27 16:19:09,676 | INFO | src.services.voidai_api | Sending prompt to VoidAI API
+2025-10-27 16:19:24,011 | INFO | aiogram.event | Update id=802731265 is handled. Duration 15483 ms by bot id=1932871425
+2025-10-27 16:20:52,919 | INFO | src.services.voidai_api | Sending prompt to VoidAI API
+2025-10-27 16:21:04,854 | INFO | aiogram.event | Update id=802731266 is handled. Duration 12953 ms by bot id=1932871425
+2025-10-27 16:22:48,715 | INFO | src.handlers.conversation | Group message received chat_id=-1001079450128 user_id=1995789339 msg_id=242351 is_active=1 msg_count=0
+2025-10-27 16:22:48,715 | INFO | src.handlers.conversation | Appended message to history chat_id=-1001079450128 user_id=1995789339 history_len=1
+2025-10-27 16:22:48,720 | INFO | src.handlers.conversation | Still in pause window chat_id=-1001079450128 msg_count=1 threshold=20
+2025-10-27 16:22:48,721 | INFO | aiogram.event | Update id=802731267 is handled. Duration 16 ms by bot id=1932871425
+2025-10-27 16:23:24,254 | INFO | aiogram.event | Update id=802731268 is handled. Duration 250 ms by bot id=1932871425
+2025-10-27 16:23:55,145 | INFO | aiogram.event | Update id=802731269 is handled. Duration 0 ms by bot id=1932871425
+2025-10-27 16:24:34,520 | INFO | aiogram.event | Update id=802731270 is handled. Duration 156 ms by bot id=1932871425
+2025-10-27 16:24:40,576 | INFO | aiogram.event | Update id=802731271 is handled. Duration 0 ms by bot id=1932871425
+2025-10-27 16:25:07,347 | INFO | src.handlers.conversation | Group message received chat_id=-1001079450128 user_id=1995789339 msg_id=242358 is_active=1 msg_count=1
+2025-10-27 16:25:07,348 | INFO | src.handlers.conversation | Appended message to history chat_id=-1001079450128 user_id=1995789339 history_len=2
+2025-10-27 16:25:07,353 | INFO | src.handlers.conversation | Still in pause window chat_id=-1001079450128 msg_count=2 threshold=20
+2025-10-27 16:25:07,353 | INFO | aiogram.event | Update id=802731272 is handled. Duration 0 ms by bot id=1932871425
+2025-10-27 16:25:48,557 | INFO | src.handlers.conversation | Group message received chat_id=-1001079450128 user_id=1087968824 msg_id=242359 is_active=1 msg_count=2
+2025-10-27 16:25:48,557 | INFO | src.handlers.conversation | Appended message to history chat_id=-1001079450128 user_id=1087968824 history_len=5
+2025-10-27 16:25:48,566 | INFO | src.handlers.conversation | Still in pause window chat_id=-1001079450128 msg_count=3 threshold=20
+2025-10-27 16:25:48,566 | INFO | aiogram.event | Update id=802731273 is handled. Duration 16 ms by bot id=1932871425
+2025-10-27 16:27:30,473 | INFO | src.handlers.conversation | Group message received chat_id=-1001079450128 user_id=6813470546 msg_id=242360 is_active=1 msg_count=3
+2025-10-27 16:27:30,473 | INFO | src.handlers.conversation | Appended message to history chat_id=-1001079450128 user_id=6813470546 history_len=1
+2025-10-27 16:27:30,479 | INFO | src.handlers.conversation | Still in pause window chat_id=-1001079450128 msg_count=4 threshold=20
+2025-10-27 16:27:30,480 | INFO | aiogram.event | Update id=802731274 is handled. Duration 15 ms by bot id=1932871425
+2025-10-27 16:29:40,248 | INFO | aiogram.event | Update id=802731275 is handled. Duration 0 ms by bot id=1932871425
+2025-10-27 16:29:58,545 | INFO | aiogram.event | Update id=802731276 is not handled. Duration 0 ms by bot id=1932871425
+2025-10-27 16:31:21,542 | INFO | src.handlers.conversation | Group message received chat_id=-1001079450128 user_id=1995789339 msg_id=242363 is_active=1 msg_count=4
+2025-10-27 16:31:21,542 | INFO | src.handlers.conversation | Appended message to history chat_id=-1001079450128 user_id=1995789339 history_len=3
+2025-10-27 16:31:21,548 | INFO | src.handlers.conversation | Still in pause window chat_id=-1001079450128 msg_count=5 threshold=20
+2025-10-27 16:31:21,548 | INFO | aiogram.event | Update id=802731277 is handled. Duration 14 ms by bot id=1932871425
+2025-10-27 16:33:26,774 | INFO | aiogram.event | Update id=802731278 is handled. Duration 0 ms by bot id=1932871425
+2025-10-27 16:34:04,663 | INFO | src.handlers.conversation | Group message received chat_id=-1001079450128 user_id=1995789339 msg_id=242365 is_active=1 msg_count=5
+2025-10-27 16:34:04,663 | INFO | src.handlers.conversation | Appended message to history chat_id=-1001079450128 user_id=1995789339 history_len=4
+2025-10-27 16:34:04,671 | INFO | src.handlers.conversation | Still in pause window chat_id=-1001079450128 msg_count=6 threshold=20
+2025-10-27 16:34:04,671 | INFO | aiogram.event | Update id=802731279 is handled. Duration 14 ms by bot id=1932871425
+2025-10-27 16:37:01,925 | INFO | aiogram.event | Update id=802731280 is handled. Duration 0 ms by bot id=1932871425
+2025-10-27 16:37:21,308 | INFO | aiogram.event | Update id=802731281 is handled. Duration 0 ms by bot id=1932871425

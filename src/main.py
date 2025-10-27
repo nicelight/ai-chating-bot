@@ -9,6 +9,7 @@ import asyncio
 import logging
 import sys
 from pathlib import Path
+from datetime import datetime
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -51,6 +52,11 @@ def setup_logging() -> None:
 async def main():
     """The main function that starts the bot."""
     setup_logging()
+    try:
+        with LOG_FILE.open("a", encoding="utf-8") as log_file:
+            log_file.write("\n" * 5 + f"Bot boot at {datetime.now().strftime('%Y-%m-%d %H:%M')}\n")
+    except Exception:
+        logger.exception("Failed to write boot banner to log file")
     logger.info("Starting bot runtime")
 
     try:

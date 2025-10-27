@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timedelta
 
 from aiogram import Bot, Router, F
-from aiogram.enums import ChatAction
+from aiogram.enums import ChatAction, ChatMemberStatus
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
@@ -18,6 +18,8 @@ from src.utils.logging_helpers import notify_console
 router = Router()
 logger = logging.getLogger(__name__)
 CONSOLE_PREFIX = "Conversation"
+ADMIN_STATUSES = {ChatMemberStatus.CREATOR, ChatMemberStatus.ADMINISTRATOR}
+ADMIN_ONLY_MESSAGE = "Эта команда доступна только администраторам."
 
 # --- Database Helper Functions ---
 
@@ -69,10 +71,14 @@ async def set_goal(group_id: int, goal: str):
 # --- Command Handlers ---
 
 @router.message(Command("startconv"))
-async def cmd_start_conversation(message: Message):
+async def cmd_start_conversation(message: Message, bot: Bot):
     """Handles the /startconv command."""
     if message.chat.type not in ["group", "supergroup"]:
         await message.answer("This command can only be used in groups.")
+        return
+
+    if not message.from_user or not await is_user_admin(bot, message.chat.id, message.from_user.id):
+        await message.answer(ADMIN_ONLY_MESSAGE)
         return
 
     group_id = await get_or_create_group(message.chat.id)
@@ -80,21 +86,29 @@ async def cmd_start_conversation(message: Message):
     await message.answer("Позвольте подключиться к беседе =)")
 
 @router.message(Command("stopconv"))
-async def cmd_stop_conversation(message: Message):
+async def cmd_stop_conversation(message: Message, bot: Bot):
     """Handles the /stopconv command."""
     if message.chat.type not in ["group", "supergroup"]:
         await message.answer("This command can only be used in groups.")
         return
-        
+
+    if not message.from_user or not await is_user_admin(bot, message.chat.id, message.from_user.id):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
     group_id = await get_or_create_group(message.chat.id)
     await set_conversation_status(group_id, False)
     await message.answer("С Вашего позволения, откланяюсь :)")
 
 @router.message(Command("role"))
-async def cmd_set_role(message: Message):
+async def cmd_set_role(message: Message, bot: Bot):
     """Handles the /role command to set the bot's persona."""
     if message.chat.type not in ["group", "supergroup"]:
         await message.answer("This command can only be used in groups.")
+        return
+
+    if not message.from_user or not await is_user_admin(bot, message.chat.id, message.from_user.id):
+        await message.answer(ADMIN_ONLY_MESSAGE)
         return
 
     parts = (message.text or "").split(maxsplit=1)
@@ -108,10 +122,14 @@ async def cmd_set_role(message: Message):
     await message.answer(f"My new role is set: **{role_text}**")
 
 @router.message(Command("goal"))
-async def cmd_set_goal(message: Message):
+async def cmd_set_goal(message: Message, bot: Bot):
     """Handles the /goal command to set the bot's objective."""
     if message.chat.type not in ["group", "supergroup"]:
         await message.answer("This command can only be used in groups.")
+        return
+
+    if not message.from_user or not await is_user_admin(bot, message.chat.id, message.from_user.id):
+        await message.answer(ADMIN_ONLY_MESSAGE)
         return
 
     parts = (message.text or "").split(maxsplit=1)
@@ -123,6 +141,25 @@ async def cmd_set_goal(message: Message):
     group_id = await get_or_create_group(message.chat.id)
     await set_goal(group_id, goal_text)
     await message.answer("Goal updated successfully.")
+
+@router.message(Command("statusconv"))
+async def cmd_status_conversation(message: Message):
+    """Provides the current conversation status for the group."""
+    if message.chat.type not in ["group", "supergroup"]:
+        await message.answer("This command can only be used in groups.")
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    is_active, _ = await get_conversation_settings(group_id)
+
+    active_text = "активен" if is_active else "не активен"
+    await message.answer(
+        (
+            f"Бот {active_text} для этой группы.\n"
+            f"Частота ответов: каждые {COUNT_NEW_MSG} сообщений.\n"
+            f"Интервал ожидания перед ответом: {INACTIVE_TIME_SEC} секунд."
+        )
+    )
 
 # --- Message Handling Logic ---
 
@@ -387,3 +424,12 @@ async def get_bot_display_name(bot: Bot) -> str:
         me = await bot.get_me()
         BOT_DISPLAY_NAME = me.full_name or me.username or f"Bot {me.id}"
     return BOT_DISPLAY_NAME
+async def is_user_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
+    """Checks whether the given user is an administrator of the chat."""
+    try:
+        member = await bot.get_chat_member(chat_id, user_id)
+    except Exception:
+        logger.exception("Failed to retrieve chat member for admin check chat_id=%s user_id=%s", chat_id, user_id)
+        return False
+
+    return member.status in ADMIN_STATUSES
