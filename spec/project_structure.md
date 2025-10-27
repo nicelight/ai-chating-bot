@@ -1,72 +1,65 @@
-# Спецификация структуры проекта
+# Структура проекта
 
-## 1. Обзор
+Актуальная структура репозитория `ai-chating-bot` на момент обновления:
 
-Проект имеет модульную структуру, нацеленную на четкое разделение ответственности (Separation of Concerns). Исходный код находится в директории `src/`. Конфигурация и документация вынесены в корень проекта.
-
-## 2. Диаграмма структуры файлов (Mermaid)
-
-```mermaid
-graph TD
-    A[ai-chating-bot] --> B[src];
-    A --> C[spec];
-    A --> D[requirements.txt];
-    A --> E[.env.example];
-    A --> F[brief.md];
-
-    B --> B1[database];
-    B --> B2[handlers];
-    B --> B3[services];
-    B --> B4[config.py];
-    B --> B5[main.py];
-
-    B1 --> B1a[database.py];
-    
-    B2 --> B2a[common.py];
-    B2 --> B2b[conversation.py];
-
-    B3 --> B3a[voidai_api.py];
-
-    C --> C1[database_schema.md];
-    C --> C2[llm_api_spec.md];
-    C --> C3[bot_logic_spec.md];
-    C --> C4[project_structure.md];
-
-    subgraph "Root"
-        D & E & F
-    end
-
-    subgraph "Source Code"
-        B
-    end
-
-    subgraph "Specifications"
-        C
-    end
+```
+ai-chating-bot/
+├── .env
+├── .gitattributes
+├── .gitignore
+├── available_models.txt
+├── brief.md
+├── db.sqlite3
+├── requirements.txt
+├── spec/
+│   ├── bot_logic_spec.md
+│   ├── database_schema.md
+│   ├── llm_api_spec.md
+│   └── project_structure.md
+└── src/
+    ├── __init__.py
+    ├── config.py
+    ├── main.py
+    ├── database/
+    │   ├── __init__.py
+    │   └── database.py
+    ├── handlers/
+    │   ├── __init__.py
+    │   ├── common.py
+    │   └── conversation.py
+    └── services/
+        ├── __init__.py
+        └── voidai_api.py
 ```
 
-## 3. Описание компонентов
+## 1. Корневые файлы
 
-### Корневая директория
+- `.env` — рабочие значения токенов и ключей (не коммитятся). Обязательные переменные перечислены в `src/config.py`.
+- `requirements.txt` — список Python-зависимостей (aiogram, aiosqlite, aiohttp, python-dotenv и др.).
+- `available_models.txt` — вспомогательный список моделей VoidAI (используется вручную для подбора модели).
+- `db.sqlite3` — локальная база данных по умолчанию.
+- `brief.md` — текстовое описание проекта.
 
-*   `.env.example`: Шаблон файла с переменными окружения.
-*   `requirements.txt`: Список Python-зависимостей проекта.
-*   `brief.md`: Краткое описание проекта.
-*   `spec/`: Директория с подробными спецификациями.
+## 2. Каталог `src/`
 
-### `src/` - Исходный код
+| Путь                         | Назначение                                                                                         |
+|------------------------------|-----------------------------------------------------------------------------------------------------|
+| `src/main.py`                | Точка входа. Настраивает логирование, инициализирует БД, создаёт `Bot` и `Dispatcher`, регистрирует роутеры, запускает polling. |
+| `src/config.py`              | Загружает переменные окружения через `python-dotenv`, экспортирует константы для остальных модулей. |
+| `src/database/database.py`   | Содержит `initialize_db()` и SQL для создания всех таблиц (Groups, Users, GroupMembers, AiConversationSettings). |
+| `src/handlers/common.py`     | Простые хендлеры общего назначения (например, `/start`).                                           |
+| `src/handlers/conversation.py` | Основная бизнес-логика бота: команды `/startconv`, `/stopconv`, `/role`, сбор истории, таймеры тишины, обработка reply, вызовы LLM. |
+| `src/services/voidai_api.py` | Интеграция с VoidAI: функция `get_llm_response()` выполняет POST-запрос и возвращает текст ответа. |
 
-*   `main.py`: **Точка входа.** Отвечает за инициализацию бота, диспетчера, базы данных и запуск polling'а.
-*   `config.py`: **Конфигурация.** Загружает переменные из `.env` файла и предоставляет их остальным модулям.
+FSM-данные (история сообщений) хранятся в памяти (`aiogram.fsm.storage.memory.MemoryStorage`), поэтому для долгосрочной эксплуатации рекомендуется заменить её на Redis/БД.
 
-#### `src/database/`
-*   `database.py`: **Модуль базы данных.** Содержит функции для инициализации БД и создания таблиц при первом запуске.
+## 3. Каталог `spec/`
 
-#### `src/handlers/`
-*   **Назначение:** Обработка входящих обновлений от Telegram (сообщения, команды).
-*   `common.py`: Обработчики общих команд, не связанных с основной логикой (например, `/start`).
-*   `conversation.py`: Основной модуль логики. Содержит обработчики команд `/startconv`, `/stopconv`, `/role`, а также всю логику по отслеживанию сообщений, таймерам и взаимодействию с FSM.
+Содержит синхронизированные спецификации:
 
-#### `src/services/`
-*   **Назначение:** Инкапсуляция бизнес-логики, не зависящей от Telegram.
-*   `voidai_api.py`: **Сервис LLM.** Содержит функцию для взаимодействия с API VoidAI. Абстрагирует детали HTTP-запросов от остального кода.
+- `bot_logic_spec.md` — бизнес-логика бота и сценарии общения.
+- `database_schema.md` — схема SQLite и описание таблиц.
+- `llm_api_spec.md` — взаимодействие с VoidAI.
+- `project_structure.md` — текущий документ.
+
+Документы следует обновлять при каждом изменении поведения/архитектуры.

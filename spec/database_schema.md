@@ -1,86 +1,80 @@
 # Спецификация схемы базы данных
 
-## 1. ER-диаграмма (Mermaid)
+Бот использует SQLite (через `aiosqlite`). Путь к файлу задаётся переменной окружения `DATABASE_PATH` (по умолчанию `db.sqlite3`). Все таблицы создаются функцией `initialize_db()` из `src/database/database.py`.
+
+## 1. ER-диаграмма
 
 ```mermaid
 erDiagram
     Groups ||--o{ GroupMembers : "contains"
-    Users ||--o{ GroupMembers : "is member of"
-    Groups ||--|{ AiConversationSettings : "has"
+    Users ||--o{ GroupMembers : "has"
+    Groups ||--|| AiConversationSettings : "has"
 
     Groups {
-        INTEGER id PK "Primary Key"
-        INTEGER telegram_chat_id UK "Unique"
+        INTEGER id PK "AUTOINCREMENT"
+        INTEGER telegram_chat_id UK "Telegram chat id"
     }
-
     Users {
-        INTEGER id PK "Primary Key"
-        INTEGER telegram_user_id UK "Unique"
+        INTEGER id PK "AUTOINCREMENT"
+        INTEGER telegram_user_id UK "Telegram user id"
         TEXT username
     }
-
     GroupMembers {
-        INTEGER user_id PK, FK "Composite PK, Foreign Key to Users"
-        INTEGER group_id PK, FK "Composite PK, Foreign Key to Groups"
-        INTEGER karma
+        INTEGER user_id PK, FK "-> Users.id"
+        INTEGER group_id PK, FK "-> Groups.id"
+        INTEGER karma "DEFAULT 0"
     }
-
     AiConversationSettings {
-        INTEGER group_id PK, FK "Primary Key, Foreign Key to Groups"
-        BOOLEAN is_active
-        TEXT role
-        INTEGER message_count
+        INTEGER group_id PK, FK "-> Groups.id"
+        BOOLEAN is_active "DEFAULT 0"
+        TEXT role "DEFAULT 'You are a helpful assistant.'"
+        INTEGER message_count "DEFAULT 0"
         TIMESTAMP last_message_time
     }
 ```
 
-## 2. Обзор
+> Примечание: на текущий момент код обращается только к `Groups` и `AiConversationSettings`, но таблицы `Users` и `GroupMembers` подготовлены для будущего расширения (учёт участников и кармы).
 
-Для хранения состояния и настроек бота используется реляционная база данных SQLite. Схема спроектирована с учетом будущей расширяемости для таких функций, как модерация и система кармы. Взаимодействие с базой данных осуществляется асинхронно с помощью библиотеки `aiosqlite`.
+## 2. Таблицы
 
-## 2. Структура таблиц
+### 2.1 Groups
 
-### Таблица `Groups`
-Хранит информацию о чатах, в которых установлен бот.
+| Поле               | Тип     | Ограничения                     | Описание                                    |
+|--------------------|---------|---------------------------------|---------------------------------------------|
+| `id`               | INTEGER | PRIMARY KEY AUTOINCREMENT       | Внутренний идентификатор группы.            |
+| `telegram_chat_id` | INTEGER | UNIQUE, NOT NULL                | Идентификатор группового чата Telegram.     |
 
-| Имя колонки      | Тип     | Ограничения                  | Описание                               |
-| ---------------- | ------- | ---------------------------- | -------------------------------------- |
-| `id`             | INTEGER | PRIMARY KEY AUTOINCREMENT    | Внутренний уникальный идентификатор.   |
-| `telegram_chat_id` | INTEGER | UNIQUE, NOT NULL             | Уникальный ID чата из Telegram.        |
+### 2.2 Users
 
----
+| Поле                 | Тип     | Ограничения               | Описание                                      |
+|----------------------|---------|---------------------------|-----------------------------------------------|
+| `id`                 | INTEGER | PRIMARY KEY AUTOINCREMENT | Внутренний идентификатор пользователя.        |
+| `telegram_user_id`   | INTEGER | UNIQUE, NOT NULL          | Telegram ID пользователя.                     |
+| `username`           | TEXT    | NULL                      | Username (без `@`), хранится при наличии.     |
 
-### Таблица `Users`
-Хранит информацию об уникальных пользователях, которые взаимодействовали с ботом.
+### 2.3 GroupMembers
 
-| Имя колонки        | Тип     | Ограничения                  | Описание                                 |
-| ------------------ | ------- | ---------------------------- | ---------------------------------------- |
-| `id`               | INTEGER | PRIMARY KEY AUTOINCREMENT    | Внутренний уникальный идентификатор.     |
-| `telegram_user_id` | INTEGER | UNIQUE, NOT NULL             | Уникальный ID пользователя из Telegram.  |
-| `username`         | TEXT    |                              | Последнее известное имя пользователя.    |
+| Поле       | Тип     | Ограничения                                           | Описание                                              |
+|------------|---------|-------------------------------------------------------|-------------------------------------------------------|
+| `user_id`  | INTEGER | NOT NULL, REFERENCES `Users(id)`                      | Ссылка на пользователя.                               |
+| `group_id` | INTEGER | NOT NULL, REFERENCES `Groups(id)`                     | Ссылка на группу.                                     |
+| `karma`    | INTEGER | DEFAULT 0                                             | Значение кармы/рейтинга в группе.                     |
+|            |         | PRIMARY KEY (`user_id`, `group_id`)                   | Обеспечивает уникальность пары пользователь–группа.   |
 
----
+### 2.4 AiConversationSettings
 
-### Таблица `GroupMembers`
-Связующая таблица между пользователями и группами. Позволяет хранить уникальные для пары "пользователь-группа" данные, например, карму.
+| Поле               | Тип       | Ограничения                             | Описание                                                                 |
+|--------------------|-----------|-----------------------------------------|--------------------------------------------------------------------------|
+| `group_id`         | INTEGER   | PRIMARY KEY, REFERENCES `Groups(id)`    | Ссылка на группу, для которой действуют настройки.                      |
+| `is_active`        | BOOLEAN   | DEFAULT 0                               | Флаг активности режима автоответов.                                     |
+| `role`             | TEXT      | DEFAULT `'You are a helpful assistant.'`| Системная подсказка (persona) для LLM.                                  |
+| `message_count`    | INTEGER   | DEFAULT 0                               | Количество новых сообщений после последнего ответа бота.                |
+| `last_message_time`| TIMESTAMP | NULL                                    | Момент получения последнего учтённого сообщения (для таймера тишины).   |
 
-| Имя колонки | Тип     | Ограничения                               | Описание                               |
-| ----------- | ------- | ----------------------------------------- | -------------------------------------- |
-| `user_id`   | INTEGER | NOT NULL, FOREIGN KEY (`Users.id`)        | Ссылка на `id` пользователя.           |
-| `group_id`  | INTEGER | NOT NULL, FOREIGN KEY (`Groups.id`)       | Ссылка на `id` группы.                 |
-| `karma`     | INTEGER | DEFAULT 0                                 | Карма пользователя в данной группе.    |
-|             |         | PRIMARY KEY (`user_id`, `group_id`)       | Гарантирует уникальность записи.       |
+## 3. Особенности работы слоя данных
 
----
-
-### Таблица `AiConversationSettings`
-Хранит все настройки, связанные с работой AI-ассистента в конкретной группе.
-
-| Имя колонки         | Тип       | Ограничения                        | Описание                                                              |
-| ------------------- | --------- | ---------------------------------- | --------------------------------------------------------------------- |
-| `group_id`          | INTEGER   | PRIMARY KEY, FOREIGN KEY (`Groups.id`) | Ссылка на `id` группы.                                                |
-| `is_active`         | BOOLEAN   | DEFAULT 0                          | Флаг, активен ли бот в данный момент.                                 |
-| `role`              | TEXT      | DEFAULT 'You are a helpful assistant.' | Роль (системный промпт) для LLM.                                      |
-| `message_count`     | INTEGER   | DEFAULT 0                          | Счетчик новых сообщений для выхода из режима "паузы".                 |
-| `last_message_time` | TIMESTAMP |                                    | Время последнего сообщения для отслеживания неактивности.             |
-цц
+1. Все операции выполняются в асинхронном контексте при помощи `aiosqlite.connect(DATABASE_PATH)`.
+2. `Groups` создаётся «по требованию» при первом сообщении из чата или при вызове `/startconv`.
+3. `AiConversationSettings` создаётся/обновляется через `INSERT ... ON CONFLICT(group_id) DO UPDATE`, что позволяет одной командой менять статус и роль.
+4. При сбросе `message_count` (после ответа бота) значение устанавливается в `0`, что автоматически переводит чат в «паузу», пока не будет накоплено `COUNT_NEW_MSG` новых сообщений.
+5. Поле `last_message_time` хранится в ISO-формате строки (стандартный формат SQLite) и используется для проверки периода тишины.

@@ -1,164 +1,124 @@
-# Спецификация логики работы Telegram-бота
+# Спецификация логики бота
 
-## 1. Диаграмма состояний (Mermaid)
+Документ описывает фактическое поведение Telegram-бота `ai-chating-bot`, согласно текущему коду в каталоге `src/`.
+
+## 1. Назначение и общий обзор
+
+- Бот предназначен для групповых и супергрупповых чатов Telegram.
+- После включения режима `/startconv` он собирает реплики участников, дожидается периода тишины и отправляет один ответ от LLM (VoidAI) от имени бота.
+- Позволяет задавать роль («персону») модели через `/role`.
+- Имеет быстрый режим ответа: если пользователь отвечает на сообщение бота (reply), бот незамедлительно запрашивает ответ у LLM.
+- Ведёт внутреннее состояние на основе FSM `MemoryStorage` (история сообщений в рамках чата) и таблицы `AiConversationSettings` в SQLite.
+
+## 2. Машина состояний
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Inactive: Bot starts or /stopconv
+    [*] --> Inactive: запуск/ /stopconv
 
     Inactive --> Active_Listening: /startconv
-    
+    Active_Listening --> Inactive: /stopconv
+
     state Active_Listening {
         [*] --> Listening
-        Listening --> Processing: Inactivity timer expires
-        Processing --> Listening: Send response, reset counter
+        Listening --> Processing: таймер тишины истёк
+        Processing --> Listening: отправлен ответ, history очищена
     }
 
-    Active_Listening --> Paused: Bot sends a message
-    Paused --> Active_Listening: COUNT_NEW_MSG reached
-
-    Active_Listening --> Inactive: /stopconv
+    Active_Listening --> Paused: ответ отправлен (message_count = 0)
+    Paused --> Active_Listening: накоплено COUNT_NEW_MSG сообщений
     Paused --> Inactive: /stopconv
 
-    state "Reply Handling" as Reply {
+    state Reply {
         note right of Reply
-            This is a transient state.
-            It can be triggered from
-            Active_Listening or Paused
-            and returns to the previous state.
+            Временное состояние.
+            Может быть вызвано из
+            любой активной ветки
+            и возвращается обратно.
         end note
     }
-
-    Active_Listening --> Reply: User replies to bot
+    Active_Listening --> Reply: пользователь отвечает боту
+    Paused --> Reply
     Reply --> Active_Listening
-
-    Paused --> Reply: User replies to bot
     Reply --> Paused
-
 ```
 
-## 2. Диаграмма последовательности: Генерация ответа по неактивности (Mermaid)
+## 3. Последовательность обработки сообщений
 
 ```mermaid
 sequenceDiagram
     participant User
     participant Bot
-    participant FSM_Storage as "FSM (Memory)"
-    participant Database
-    participant LLM_API as "VoidAI API"
+    participant FSM as FSM Storage
+    participant DB as SQLite
+    participant LLM as VoidAI
 
-    User->>Bot: Sends message
-    Bot->>Database: Get settings (is_active, msg_count)
-    Database-->>Bot: is_active=true, msg_count>=limit
-    Bot->>FSM_Storage: Add message to history
-    Bot->>Database: Update last_message_time
-    Bot->>Bot: Start/reset inactivity timer (async task)
+    User->>Bot: Текстовое сообщение
+    Bot->>DB: Получить (is_active, message_count)
+    alt Режим включён и достигнут порог
+        Bot->>FSM: Добавить запись в history
+        Bot->>DB: UPDATE last_message_time, message_count += 1
+        Bot->>Bot: cоздать фон. таск ожидания тишины
+    else Порог ещё не достигнут
+        Bot->>DB: UPDATE last_message_time, message_count += 1
+    end
 
-    Note over Bot: User sends more messages...
-    User->>Bot: Sends another message
-    Bot->>FSM_Storage: Add message to history
-    Bot->>Database: Update last_message_time
-    Bot->>Bot: Reset inactivity timer
-
-    Note over Bot: INACTIVE_TIME_SEC passes without new messages
-    Bot->>Database: Get last_message_time
-    Database-->>Bot: Timestamp
-    Note over Bot: Confirm inactivity (now - timestamp >= INACTIVE_TIME_SEC)
-    
-    Bot->>FSM_Storage: Get message history
-    FSM_Storage-->>Bot: History array
-    Bot->>Database: Get role
-    Database-->>Bot: Role string
-    
-    Bot->>LLM_API: Send request (history + role)
-    LLM_API-->>Bot: LLM Response
-    
-    Bot->>User: Send message to chat
-    Bot->>FSM_Storage: Clear history
-    Bot->>Database: Reset message_count to 0 (enter pause)
-
+    Note over Bot: INACTIVE_TIME_SEC без новых сообщений
+    Bot->>DB: Проверить last_message_time
+    alt Тишина подтверждена
+        Bot->>FSM: Получить history
+        Bot->>DB: Получить role
+        Bot->>LLM: Запросить ответ (role + history)
+        LLM-->>Bot: Ответ
+        Bot->>User: Сообщение в чат
+        Bot->>FSM: Очистить history
+        Bot->>DB: Сбросить message_count в 0 (pause)
+    else Были новые сообщения
+        Note over Bot: Таск завершается без ответа
+    end
 ```
 
-## 3. Общий принцип работы
+## 4. Команды
 
-Бот функционирует как конечный автомат (FSM), состояние которого определяется настройками в базе данных для каждого конкретного чата. Основные состояния: "неактивен", "активен (анализ)" и "активен (пауза)".
+| Команда      | Где работает                 | Действие                                                                                 |
+|--------------|------------------------------|------------------------------------------------------------------------------------------|
+| `/start`     | личные/группы                | Из `handlers/common.py`. Приветствует пользователя.                                      |
+| `/startconv` | только группы/супергруппы    | Создаёт запись `Groups`, включает `is_active = 1`, выставляет `message_count = COUNT_NEW_MSG`. |
+| `/stopconv`  | только группы/супергруппы    | Ставит `is_active = 0`, останавливает сбор истории.                                      |
+| `/role <...>`| только группы/супергруппы    | Сохраняет пользовательское описание роли в `AiConversationSettings.role`.               |
 
-## 4. Конфигурация
+## 5. История, таймеры и блокировки
 
-Все ключевые параметры работы бота настраиваются через переменные окружения в `.env` файле.
+- `COUNT_NEW_MSG` (по умолчанию 5) — количество новых сообщений, которое бот должен «пропустить» после собственного ответа, прежде чем снова начинать собирать историю. Используется как «пауза», чтобы бот не отвечал слишком часто.
+- `INACTIVE_TIME_SEC` (по умолчанию 30) — длина окна тишины. Отсчитывается в фоновой задаче `conversation_processing_task`.
+- Каждый групповой чат получает собственный `asyncio.Lock` в словаре `chat_processing_locks`, чтобы две фоновые задачи не отправили ответ одновременно.
+- История сообщений хранится в FSM (`state.update_data(history=[...])`). После успешного ответа она очищается.
 
-*   `BOT_TOKEN`: Токен Telegram-бота.
-*   `VOIDAI_API_KEY`: Ключ доступа к LLM API.
-*   `DATABASE_PATH`: Путь к файлу базы данных SQLite.
-*   `INACTIVE_TIME_SEC`: Время в секундах, которое бот ждет в неактивном чате перед генерацией ответа.
-*   `COUNT_NEW_MSG`: Количество сообщений, которые должны написать пользователи, чтобы вывести бота из режима "паузы" после его ответа.
+## 6. Обработка прямых ответов (reply)
 
-## 5. Команды управления
+1. Триггерится для `message.reply_to_message` в группах, если ответ адресован самому боту.
+2. Проверяется `is_active`. Если бот остановлен, ничего не происходит.
+3. Сообщение пользователя добавляется в history.
+4. В history временно добавляется техническая подсказка: «обращайся напрямую к <ФИО автора>»; это усиливает адресность ответа LLM.
+5. Запрашивается `role` из БД и вызывается `get_llm_response`.
+6. Ответ отправляется методом `message.reply`. Затем подсказка удаляется из history (чтобы не накапливалась).
+7. Счётчик сообщений `message_count` не изменяется — пауза продолжает работать независимо от реплаев.
 
-### `/start`
-*   **Описание:** Стандартная команда приветствия.
-*   **Логика:** Бот отправляет приветственное сообщение. Не влияет на его работу в группах.
+## 7. Переменные окружения
 
-### `/startconv`
-*   **Ограничение:** Только для групп и супергрупп.
-*   **Логика:**
-    1.  Находит или создает запись о группе в таблице `Groups`.
-    2.  В таблице `AiConversationSettings` для данной группы устанавливает флаг `is_active = TRUE`.
-    3.  Устанавливает `message_count = COUNT_NEW_MSG`, чтобы анализ сообщений начался немедленно.
-    4.  Отправляет в чат подтверждающее сообщение.
+Определены в `src/config.py`, загружаются из `.env`:
 
-### `/stopconv`
-*   **Ограничение:** Только для групп и супергрупп.
-*   **Логика:**
-    1.  В таблице `AiConversationSettings` для данной группы устанавливает флаг `is_active = FALSE`.
-    2.  Отправляет в чат подтверждающее сообщение.
+| Переменная          | Назначение                                                                 |
+|---------------------|----------------------------------------------------------------------------|
+| `BOT_TOKEN`         | Токен Telegram-бота (обязателен).                                          |
+| `VOIDAI_API_KEY`    | Ключ доступа к VoidAI API (обязателен).                                    |
+| `VOIDAI_MODEL`      | Идентификатор модели (по умолчанию `gpt-4o-mini`).                         |
+| `DATABASE_PATH`     | Путь к SQLite-файлу (по умолчанию `db.sqlite3`).                           |
+| `INACTIVE_TIME_SEC` | Порог тишины перед ответом (по умолчанию 30 секунд).                       |
+| `COUNT_NEW_MSG`     | Количество сообщений, которые бот пропускает после каждого ответа (по умолчанию 5). |
 
-### `/role <текст роли>`
-*   **Ограничение:** Только для групп и супергрупп.
-*   **Логика:**
-    1.  Извлекает текст, идущий после команды.
-    2.  Если текст отсутствует, отправляет сообщение с инструкцией.
-    3.  Сохраняет извлеченный текст в поле `role` таблицы `AiConversationSettings` для данной группы.
-    4.  Отправляет в чат подтверждение с новой ролью.
+## 8. Логирование и диагностика
 
-## 6. Алгоритм обработки сообщений
-
-Этот алгоритм запускается на каждое текстовое сообщение в группе.
-
-1.  **Проверка активности:** Бот получает `is_active` и `message_count` из БД для текущей группы. Если `is_active = FALSE`, обработка прекращается.
-2.  **Проверка "паузы":**
-    *   Если `message_count < COUNT_NEW_MSG`, бот инкрементирует `message_count` в БД и прекращает обработку. Сообщения в этот период не накапливаются.
-    *   Если `message_count >= COUNT_NEW_MSG`, бот переходит к следующему шагу.
-3.  **Накопление истории:**
-    *   Сообщение добавляется во временное хранилище (FSM `MemoryStorage`) в формате `{"role": "user", "content": "ИмяПользователя: Текст"}`.
-    *   В БД обновляется поле `last_message_time` на текущее время.
-4.  **Запуск таймера:**
-    *   Запускается асинхронная фоновая задача (таймер) на `INACTIVE_TIME_SEC`.
-    *   Чтобы избежать дублирования, используется `asyncio.Lock` для каждого чата.
-
-## 7. Алгоритм фоновой задачи (таймера)
-
-1.  **Ожидание:** Задача "спит" `INACTIVE_TIME_SEC`.
-2.  **Финальная проверка:** После пробуждения задача снова запрашивает `last_message_time` из БД. Если с момента последнего сообщения прошло *меньше* `INACTIVE_TIME_SEC` (т.е. пока задача спала, пришло новое сообщение), задача завершается.
-3.  **Генерация ответа:**
-    *   Из FSM извлекается накопленная история сообщений.
-    *   Из БД извлекается актуальная `role`.
-    *   Данные отправляются в LLM API.
-4.  **Отправка и сброс:**
-    *   Полученный от LLM ответ отправляется в чат.
-    *   История сообщений в FSM очищается.
-    *   В БД для данной группы `message_count` сбрасывается в `0`, активируя режим "паузы".
-
-## 8. Обработка прямого ответа (Reply)
-
-Этот алгоритм имеет приоритет над основным.
-
-1.  **Триггер:** Сообщение является ответом (`reply`) на сообщение, автором которого является сам бот.
-2.  **Проверка активности:** Бот проверяет, что `is_active = TRUE` для данной группы.
-3.  **Мгновенная генерация:**
-    *   Бот извлекает всю текущую историю из FSM.
-    *   Добавляет в историю текущее сообщение-ответ.
-    *   Добавляет специальную системную инструкцию для LLM с просьбой ответить конкретному пользователю.
-    *   Отправляет запрос в LLM API.
-4.  **Отправка:** Полученный ответ отправляется в чат через метод `message.reply()`.
-5.  **Состояние:** Этот процесс не влияет на `message_count` и не сбрасывает таймер неактивности.
+- Логгер `handlers.conversation` фиксирует ключевые события: получение сообщения, запуск/отмену таймера, отправку ответа.
+- При ошибках запроса к VoidAI печатаются сообщения в stdout (пока без отдельного логгера).
+- Все запросы к БД выполняются через `aiosqlite`; таблицы создаются при старте `src/database/database.py::initialize_db`.
