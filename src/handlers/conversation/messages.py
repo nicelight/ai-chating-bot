@@ -1,0 +1,249 @@
+"""Message-flow handlers and background processing for conversations."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timedelta
+
+from aiogram import Bot, F, Router
+from aiogram.enums import ChatAction
+from aiogram.fsm.context import FSMContext
+from aiogram.types import Message
+from aiogram.utils.chat_action import ChatActionSender
+
+from src.services.prompt_builder import build_prompt_content
+from src.services.voidai_api import get_llm_response
+from src.utils.logging_helpers import notify_console
+
+from .constants import CONSOLE_PREFIX, MAX_HISTORY_MESSAGES
+from .settings import (
+    get_conversation_settings,
+    get_or_create_group,
+    get_role_and_goal,
+    reset_message_counter,
+    update_message_counter_and_time,
+)
+from .utils import get_bot_display_name
+
+logger = logging.getLogger(__name__)
+
+router = Router()
+
+# In-memory lock to prevent overlapping processing per chat
+chat_processing_locks: dict[int, asyncio.Lock] = {}
+
+
+def _conversation_task_done(task: asyncio.Task) -> None:
+    """Log any unhandled exception from background tasks."""
+    try:
+        task.result()
+    except Exception:
+        logger.exception("Background conversation task failed")
+        notify_console("Background conversation task failed; check logs.", prefix=CONSOLE_PREFIX)
+
+
+async def conversation_processing_task(
+    bot: Bot,
+    chat_id: int,
+    group_id: int,
+    state: FSMContext,
+    initial_inactivity_timeout: int,
+) -> None:
+    """Background job that fires after inactivity and sends model response."""
+    try:
+        inactivity_timeout = max(initial_inactivity_timeout, 1)
+        logger.info("Start inactivity timer chat_id=%s timeout=%s", chat_id, inactivity_timeout)
+        await asyncio.sleep(inactivity_timeout)
+
+        async with chat_processing_locks[chat_id]:
+            settings = await get_conversation_settings(group_id)
+            last_msg_time = settings["last_message_time"]
+            current_timeout = max(settings["inactivity_timeout"], 1)
+
+            if not last_msg_time:
+                logger.info("No last_message_time recorded, aborting chat_id=%s", chat_id)
+                return
+
+            if datetime.now() - last_msg_time < timedelta(seconds=current_timeout):
+                logger.info("New activity detected, aborting response chat_id=%s", chat_id)
+                return
+
+            data = await state.get_data()
+            history = data.get("history") or []
+            pending_history = data.get("pending_history") or []
+
+            if not pending_history:
+                logger.info("No pending history to respond with chat_id=%s", chat_id)
+                return
+
+            relevant_history = history[-MAX_HISTORY_MESSAGES:]
+
+            bot_display_name = await get_bot_display_name(bot)
+            role, goal = await get_role_and_goal(group_id)
+            prompt_content = build_prompt_content(goal=goal, history=relevant_history, mode="initiative")
+            async with ChatActionSender(
+                bot=bot,
+                chat_id=chat_id,
+                action=ChatAction.TYPING,
+            ):
+                response = await get_llm_response(role, prompt_content)
+
+            if not response:
+                logger.error("LLM returned no response for inactivity trigger chat_id=%s", chat_id)
+                notify_console("LLM returned no response for inactivity trigger; check logs.", prefix=CONSOLE_PREFIX)
+                return
+
+            try:
+                await bot.send_message(chat_id, response)
+            except Exception:
+                logger.exception("Failed to send AI response chat_id=%s", chat_id)
+                notify_console("Failed to send AI response; check logs.", prefix=CONSOLE_PREFIX)
+                return
+
+            assistant_entry = {"role": "assistant", "content": f"{bot_display_name}: {response}"}
+            updated_history = (history + [assistant_entry])[-MAX_HISTORY_MESSAGES:]
+            await state.update_data(history=updated_history, pending_history=[])
+            logger.info("Sent AI response and cleared pending history chat_id=%s", chat_id)
+            await reset_message_counter(group_id)
+    except Exception:
+        logger.exception("Error in conversation processing task chat_id=%s", chat_id)
+        notify_console("Error in conversation processing task; check logs.", prefix=CONSOLE_PREFIX)
+
+
+@router.message(F.reply_to_message & F.chat.type.in_({"group", "supergroup"}))
+async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> None:
+    """Handle direct replies to the bot with an immediate model response."""
+    try:
+        if not message.reply_to_message or message.reply_to_message.from_user.id != bot.id:
+            return
+
+        group_id = await get_or_create_group(message.chat.id)
+        settings = await get_conversation_settings(group_id)
+
+        if not settings["is_active"]:
+            return
+
+        data = await state.get_data()
+        history = data.get("history") or []
+        pending_history = data.get("pending_history") or []
+
+        message_entry = {"role": "user", "content": f"{message.from_user.full_name}: {message.text}"}
+        updated_history = (history + [message_entry])[-MAX_HISTORY_MESSAGES:]
+        updated_pending = (pending_history + [message_entry])[-MAX_HISTORY_MESSAGES:]
+        await state.update_data(history=updated_history, pending_history=updated_pending)
+
+        await update_message_counter_and_time(group_id)
+
+        role, goal = await get_role_and_goal(group_id)
+        prompt_content = build_prompt_content(
+            goal=goal,
+            history=updated_history,
+            mode="direct",
+            reply_user=message.from_user.full_name,
+        )
+
+        bot_display_name = await get_bot_display_name(bot)
+
+        async with ChatActionSender(
+            bot=bot,
+            chat_id=message.chat.id,
+            action=ChatAction.TYPING,
+        ):
+            await asyncio.sleep(1)
+            response = await get_llm_response(role, prompt_content)
+
+        if not response:
+            logger.error("LLM returned no response for direct reply chat_id=%s", message.chat.id)
+            notify_console("LLM returned no response for direct reply; check logs.", prefix=CONSOLE_PREFIX)
+            return
+
+        await message.reply(response)
+        assistant_entry = {"role": "assistant", "content": f"{bot_display_name}: {response}"}
+        final_history = (updated_history + [assistant_entry])[-MAX_HISTORY_MESSAGES:]
+        await state.update_data(history=final_history, pending_history=[])
+        await reset_message_counter(group_id)
+    except Exception:
+        logger.exception("Failed to handle direct reply chat_id=%s", message.chat.id)
+        notify_console("Error while handling direct reply; check logs.", prefix=CONSOLE_PREFIX)
+
+
+@router.message(F.text & F.chat.type.in_({"group", "supergroup"}))
+async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -> None:
+    """Collect group messages and trigger AI responses when conditions are met."""
+    try:
+        group_id = await get_or_create_group(message.chat.id)
+        settings = await get_conversation_settings(group_id)
+        is_active = settings["is_active"]
+        msg_count = settings["message_count"]
+        message_period = max(settings["message_period"], 1)
+        logger.info(
+            "Group message received chat_id=%s user_id=%s msg_id=%s is_active=%s msg_count=%s period=%s",
+            message.chat.id,
+            message.from_user.id,
+            message.message_id,
+            is_active,
+            msg_count,
+            message_period,
+        )
+
+        if not is_active:
+            logger.info("Conversation mode inactive, ignoring chat_id=%s", message.chat.id)
+            return
+
+        if (
+            message.reply_to_message
+            and message.reply_to_message.from_user
+            and message.reply_to_message.from_user.id == bot.id
+        ):
+            logger.info("Direct reply detected; handled in dedicated handler chat_id=%s", message.chat.id)
+            return
+
+        data = await state.get_data()
+        history = data.get("history") or []
+        pending_history = data.get("pending_history") or []
+
+        message_entry = {"role": "user", "content": f"{message.from_user.full_name}: {message.text}"}
+        updated_history = (history + [message_entry])[-MAX_HISTORY_MESSAGES:]
+        updated_pending = (pending_history + [message_entry])[-MAX_HISTORY_MESSAGES:]
+        await state.update_data(history=updated_history, pending_history=updated_pending)
+        logger.info(
+            "Appended message to history chat_id=%s user_id=%s history_len=%s",
+            message.chat.id,
+            message.from_user.id,
+            len(updated_history),
+        )
+
+        await update_message_counter_and_time(group_id)
+
+        if msg_count + 1 < message_period:
+            logger.info(
+                "Still in pause window chat_id=%s msg_count=%s threshold=%s",
+                message.chat.id,
+                msg_count + 1,
+                message_period,
+            )
+            return
+
+        if message.chat.id not in chat_processing_locks:
+            chat_processing_locks[message.chat.id] = asyncio.Lock()
+            logger.info("Created lock for chat_id=%s", message.chat.id)
+
+        inactivity_timeout = max(settings["inactivity_timeout"], 1)
+        task = asyncio.create_task(
+            conversation_processing_task(
+                bot,
+                message.chat.id,
+                group_id,
+                state,
+                inactivity_timeout,
+            )
+        )
+        task.add_done_callback(_conversation_task_done)
+    except Exception:
+        logger.exception(
+            "Failed to handle incoming group message chat_id=%s msg_id=%s",
+            message.chat.id,
+            message.message_id,
+        )
+        notify_console("Error while handling group message; check logs.", prefix=CONSOLE_PREFIX)

@@ -1,99 +1,114 @@
 # ai-chating-bot
 
-Telegram-бот, который подключается к групповым чатам, собирает реплики участников и формирует ответы на основе VoidAI (совместимый с OpenAI chat completions). Бот ждёт паузу в разговоре, чтобы не перебивать диалог, и умеет отвечать мгновенно, если пользователь пишет реплай на его сообщение.
+Telegram bot that helps to facilitate conversations inside group chats. The bot tracks messages, asks the VoidAI LLM for answers, and reacts only when group administrators allow it.
 
-## Возможности
+## Key Features
 
-- Поддержка групп и супергрупп Telegram.
-- Настройка роли (`/role`) и цели общения (`/goal`) для LLM.
-- Отложенные ответы с ожиданием тишины (`INACTIVE_TIME_SEC`) и «пауза» после собственных сообщений (`COUNT_NEW_MSG`).
-- Мгновенные ответы на цитаты с показом индикатора `typing`.
-- Хранение до 50 последних сообщений в контексте, включая реплики бота.
-- Логирование отправленных промптов в `spec/prompting/final_prompt.md` для отладки.
+- Works only in group and supergroup chats.
+- Administrators can start or stop the conversational mode and adjust the bot persona and goal (`/startconv`, `/stopconv`, `/role`, `/goal`).
+- Per-group throttling without restarts:
+  - `/periodmsg <n>` — answer once every _n_ messages (fallback to `COUNT_NEW_MSG` from `.env`).
+  - `/stillsec <seconds>` — wait this long after the last message before answering on its own (fallback to `INACTIVE_TIME_SEC`).
+- `/statusconv` is available to everyone in the group and shows the current activation flag, message period, and inactivity timeout.
+- Direct replies to the bot trigger an immediate response, while the regular conversation flow runs in the background using a short inactivity timer.
+- Chat history is kept in FSM state (last 50 messages) and flushed when the bot answers, so the prompt stays compact.
 
-## Архитектура (высокоуровневый обзор)
+## Architecture Snapshot
 
-```mermaid
-graph TD
-    subgraph Telegram
-        T[Пользователи]
-    end
-    T --> H[handlers/conversation.py]
-    H -->|история| FSM[(MemoryStorage)]
-    H -->|SQL| DB[(AiConversationSettings)]
-    H --> PB[services/prompt_builder.py]
-    PB --> PG[prompt_goal.md]
-    PB --> PA[prompt_answering.md]
-    H --> VA[services/voidai_api.py]
-    VA --> FP[spec/prompting/final_prompt.md]
-    VA --> LLM[(VoidAI API)]
+```
+Telegram updates
+   │
+   ▼
+aiogram Dispatcher
+   │
+   ├─ src/handlers/common.py         – simple utility commands
+   └─ src/handlers/conversation/     – commands, message flow, background tasks
+          ├─ commands.py
+          ├─ messages.py
+          ├─ settings.py             – DB helpers for per-group config
+          ├─ utils.py
+          └─ constants.py
+        │
+        ├─ src/services/prompt_builder.py
+        ├─ src/services/voidai_api.py
+        ├─ src/database/database.py
+        └─ src/utils/logging_helpers.py
 ```
 
-## Быстрый старт
+## Getting Started
 
-1. Установите Python 3.11+.
-2. Создайте и активируйте виртуальное окружение:
+Requirements: Python 3.11+, Telegram bot token, VoidAI API key.
+
+1. Clone the repository and create a virtual environment.
    ```bash
    python -m venv .venv
-   source .venv/bin/activate  # Windows: .venv\Scripts\activate
+   .\.venv\Scripts\activate  # PowerShell on Windows
+   # or: source .venv/bin/activate
    ```
-3. Установите зависимости:
+2. Install dependencies.
    ```bash
    pip install -r requirements.txt
    ```
-4. Создайте файл `.env` и укажите обязательные переменные (см. ниже).
-5. Запустите бота:
+3. Create `.env` with the variables described below.
+4. Initialize the database on the first launch (happens automatically on start).
+5. Run the bot.
    ```bash
    python -m src.main
    ```
-   или
-   ```bash
-   python src/main.py
-   ```
 
-## Переменные окружения
+## Environment Variables
 
-| Переменная          | Назначение                                                  |
-|---------------------|-------------------------------------------------------------|
-| `BOT_TOKEN`         | Токен Telegram-бота.                                        |
-| `VOIDAI_API_KEY`    | API-ключ VoidAI.                                            |
-| `VOIDAI_MODEL`      | Идентификатор модели (по умолчанию `gpt-4o-mini`).          |
-| `DATABASE_PATH`     | Путь к SQLite-файлу (по умолчанию `db.sqlite3`).            |
-| `INACTIVE_TIME_SEC` | Время ожидания тишины перед ответом (по умолчанию `30`).    |
-| `COUNT_NEW_MSG`     | Количество новых сообщений, необходимых после ответа (по умолчанию `5`). |
+| Variable            | Description                                                        | Default            |
+|---------------------|--------------------------------------------------------------------|--------------------|
+| `BOT_TOKEN`         | Telegram bot token.                                                | _required_         |
+| `VOIDAI_API_KEY`    | VoidAI API key.                                                     | _required_         |
+| `VOIDAI_MODEL`      | Model name passed to VoidAI.                                        | `gpt-4o-mini`      |
+| `DATABASE_PATH`     | SQLite database path.                                               | `db.sqlite3`       |
+| `INACTIVE_TIME_SEC` | Default inactivity timeout for proactive replies (`/stillsec`).     | `30`               |
+| `COUNT_NEW_MSG`     | Default message period before answering (`/periodmsg`).             | `5`                |
 
-## Настройка промптов
+The defaults are used as fallbacks when a group has not yet overridden its settings through commands.
 
-- Файл `spec/prompting/prompt_goal.md` содержит статический блок, который добавляется в секцию `# Цель`.
-- Файл `spec/prompting/prompt_answering.md` описывает правила для секции `# Формат вывода`.
-- Последние отправленные промпты вместе с таймштампами записываются в `spec/prompting/final_prompt.md`. Каждая запись предваряется пятью пустыми строками и строкой вида `ПРОМПТ ОТПРАВЛЯЕТСЯ В 2025-01-01T00:00:00`.
+## Command Reference
 
-## Логирование и наблюдаемость
+| Command           | Scope                  | Description                                                                 |
+|-------------------|------------------------|-----------------------------------------------------------------------------|
+| `/startconv`      | group admins           | Enable conversation mode for the group.                                    |
+| `/stopconv`       | group admins           | Disable conversation mode.                                                 |
+| `/role <text>`    | group admins           | Set the persona that will be sent to the LLM.                              |
+| `/goal <text>`    | group admins           | Set the conversation goal.                                                 |
+| `/periodmsg <n>`  | group admins           | Set how many user messages should pass before the bot may respond.         |
+| `/stillsec <sec>` | group admins           | Set inactivity timeout (seconds) before the bot responds on its own.       |
+| `/statusconv`     | everyone in the group  | Show active flag, message period, and inactivity timeout for the group.    |
 
-- В консоль выводятся ключевые шаги (`Sending PROPMT !`, сообщения от `logging`).
-- Функция `notify_console` помогает быстро заметить ошибки (записывает в stderr).
-- Логи истории промптов можно использовать для воспроизведения обращений к VoidAI.
+All other text messages are used to build the conversation history when conversation mode is active.
 
-## Структура проекта
+## Project Structure Highlights
 
-Основные каталоги:
+```
+src/
+  config.py                 # loads .env values
+  database/database.py      # schema creation and migrations
+  handlers/
+    __init__.py             # exposes common and conversation routers
+    common.py               # basic commands (e.g. /start)
+    conversation/
+      __init__.py           # composed router
+      commands.py           # admin & status commands
+      messages.py           # message handling & background tasks
+      settings.py           # DB helpers for groups
+      constants.py          # shared constants and limits
+      utils.py              # helper functions (admin check, bot name cache)
+  services/
+    prompt_builder.py       # builds prompt content for VoidAI
+    voidai_api.py           # communicates with VoidAI API
+  utils/logging_helpers.py  # shared logging helper
+```
 
-- `src/` — исходный код бота (handlers, services, utils, database).
-- `spec/` — живые спецификации и статические части промптов.
-- `logs/` — может использоваться для журналов запуска (создаётся вручную).
+Specifications that drive prompt creation and functional behaviour live under `spec/`.
 
-Подробная схема проектной структуры и логики описана в спецификациях внутри каталога `spec/`.
+## Development Notes
 
-## Команды бота
-
-- `/start` — приветствие (личные и групповые чаты).
-- `/startconv` — включить сбор реплик и автоответов в группе.
-- `/stopconv` — остановить автоответы.
-- `/role <описание>` — задать роль модели.
-- `/goal <описание>` — задать цель общения.
-
-## Разработка
-
-- Перед запуском убедитесь, что база данных инициализирована (`initialize_db()` вызывается автоматически при старте).
-- Для исправления/дополнения правил достаточно изменить markdown-файлы в `spec/prompting` — перезапуск бота подхватит новые тексты.
-- Рекомендуется периодически просматривать `spec/prompting/final_prompt.md`, чтобы убедиться, что контекст и роль формируются корректно.
+- The database is initialized automatically on startup; when you add new columns, extend `initialize_db()` with migrations.
+- Use `/periodmsg` and `/stillsec` to modify throttling without restarting or editing `.env`.
+- History is stored in FSM (MemoryStorage). For production-scale deployments you may want to switch to Redis or another FSM backend supported by aiogram.

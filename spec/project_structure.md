@@ -1,19 +1,19 @@
-# Структура проекта
+# Project Structure Overview
 
-Актуальная структура репозитория `ai-chating-bot` на момент обновления:
+This document describes how the `ai-chating-bot` repository is organised and which responsibilities each module carries after the conversation handler refactor.
 
 ```
 ai-chating-bot/
-├── available_models.txt
-├── brief.md
-├── db.sqlite3
-├── logs/
+├── README.md
 ├── requirements.txt
+├── .env                # not committed; contains secrets
+├── db.sqlite3          # local SQLite database
+├── logs/
+│   └── bot.log
 ├── spec/
 │   ├── bot_logic_spec.md
 │   ├── database_schema.md
 │   ├── llm_api_spec.md
-│   ├── project_structure.md
 │   └── prompting/
 │       ├── final_prompt.md
 │       ├── prompt_answering.md
@@ -28,54 +28,67 @@ ai-chating-bot/
     ├── handlers/
     │   ├── __init__.py
     │   ├── common.py
-    │   └── conversation.py
+    │   └── conversation/
+    │       ├── __init__.py
+    │       ├── commands.py
+    │       ├── messages.py
+    │       ├── settings.py
+    │       ├── constants.py
+    │       └── utils.py
     ├── services/
     │   ├── __init__.py
     │   ├── prompt_builder.py
     │   └── voidai_api.py
     └── utils/
-        ├── __init__.py (может отсутствовать)
+        ├── __init__.py
         └── logging_helpers.py
 ```
 
-## 1. Корневые файлы
+## Root Files
 
-- `.env` — рабочие значения токенов и ключей (не коммитятся). Обязательные переменные перечислены в `src/config.py`.
-- `requirements.txt` — список Python-зависимостей (aiogram, aiosqlite, aiohttp, python-dotenv и др.).
-- `available_models.txt` — вспомогательный список моделей VoidAI (используется вручную для подбора модели).
-- `db.sqlite3` — локальная база данных по умолчанию.
-- `brief.md` — текстовое описание проекта.
+- `README.md` — quick start guide, feature overview, and command reference.
+- `.env` — environment configuration (not in VCS). Defaults loaded by `src/config.py`.
+- `requirements.txt` — Python dependencies (aiogram, aiosqlite, aiohttp, python-dotenv, etc.).
+- `db.sqlite3` — local SQLite database used for persistence in development.
+- `logs/` — runtime logs written by `main.py`.
+- `spec/` — functional documentation and prompt definitions that describe desired behaviour.
 
-## 2. Каталог `src/`
+## `src/` Packages
 
-| Путь                            | Назначение                                                                                                     |
-|---------------------------------|-----------------------------------------------------------------------------------------------------------------|
-| `src/main.py`                   | Точка входа: настройка логирования, инициализация БД, запуск `Dispatcher` и polling.                           |
-| `src/config.py`                 | Загружает переменные окружения (`BOT_TOKEN`, `VOIDAI_API_KEY`, `INACTIVE_TIME_SEC`, `COUNT_NEW_MSG` и др.).    |
-| `src/database/database.py`      | Создаёт таблицы `Groups`, `Users`, `GroupMembers`, `AiConversationSettings`, выполняет миграции (добавление `goal`). |
-| `src/handlers/common.py`        | Общие команды, например `/start`.                                                                              |
-| `src/handlers/conversation.py`  | Основная бизнес-логика: обработка команд, накопление истории, фоновые задачи, ответы на реплаи, typing-индикатор. |
-| `src/services/prompt_builder.py`| Собирает текст промпта: подтягивает цель и правила из `spec/prompting`, формирует секции `# Цель`, `# Контекст`, `# Формат вывода`. |
-| `src/services/voidai_api.py`    | Отправляет запросы к VoidAI, логирует промпты в `spec/prompting/final_prompt.md`, обрабатывает ошибки API.     |
-| `src/utils/logging_helpers.py`  | Вспомогательные функции для вывода сообщений в консоль (`notify_console`).                                     |
+| Path | Responsibility |
+|------|---------------|
+| `src/main.py` | Application entrypoint: configures logging, initialises DB, registers routers, starts polling. |
+| `src/config.py` | Loads environment variables used across the code base. |
+| `src/database/database.py` | Contains `initialize_db()` that creates tables and applies lightweight migrations (including new conversation settings columns). |
+| `src/handlers/common.py` | Simple public commands (`/start`, health checks, etc.). |
+| `src/handlers/conversation/` | Conversation logic split by responsibility: |
+| ├ `commands.py` | Admin and status commands (`/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/statusconv`). |
+| ├ `messages.py` | Group message/fsm processing, background tasks, direct reply handling. |
+| ├ `settings.py` | DB helper functions (get/set per-group settings, counters, roles/goals). |
+| ├ `constants.py` | Shared constants (limits, default values, admin status set, history length). |
+| └ `utils.py` | Utility helpers (`is_user_admin`, `get_bot_display_name`). |
+| `src/services/prompt_builder.py` | Builds prompt payloads using specs under `spec/prompting/`. |
+| `src/services/voidai_api.py` | Communicates with the VoidAI API for model responses. |
+| `src/utils/logging_helpers.py` | Shared helpers for logging to console and files. |
 
-## 3. Взаимосвязь основных модулей
+Routers are gathered in `src/handlers/__init__.py` and included from `src/main.py`.
 
-```mermaid
-graph TD
-    subgraph Telegram
-        A[aiogram Dispatcher]
-    end
-    A --> B[handlers/conversation.py]
-    B --> C[services/prompt_builder.py]
-    C --> D[spec/prompting/prompt_goal.md]
-    C --> E[spec/prompting/prompt_answering.md]
-    B --> F[services/voidai_api.py]
-    F --> G[(VoidAI API)]
-    B --> H[database/database.py]
-    H --> I[(AiConversationSettings)]
-    F --> J[spec/prompting/final_prompt.md]
-    B --> K[utils/logging_helpers.py]
+## Data & Control Flow Summary
+
+```
+Telegram update
+   │
+aiogram Dispatcher
+   │
+   ├─ handlers/common.py  → utility responses
+   └─ handlers/conversation/
+          ├─ commands.py  → admin & status commands
+          └─ messages.py  → FSM history, background tasks, LLM requests
+                 │
+                 ├─ services/prompt_builder.py
+                 ├─ services/voidai_api.py → VoidAI API
+                 ├─ handlers/conversation/settings.py → SQLite (AiConversationSettings, Groups)
+                 └─ utils/logging_helpers.py
 ```
 
-FSM-данные (`history`, `pending_history`) хранятся в памяти (`MemoryStorage`). Для продакшн-развёртывания рекомендуется заменить её на Redis или другую внешнюю память.
+`MemoryStorage` is used as FSM storage in development; production deployments can swap it for Redis or any other aiogram-compatible backend without touching conversation handlers.

@@ -1,134 +1,106 @@
-# Спецификация логики бота
+# Conversation Bot Behaviour Specification
 
-Документ описывает актуальное поведение Telegram‑бота `ai-chating-bot` согласно коду в каталоге `src/`.
+This document explains the runtime behaviour of the Telegram bot and the expectations that guide the code under `src/handlers/conversation/`.
 
-## 1. Назначение и обзор
+## 1. High-Level Goals
 
-- Бот работает в групповых и супергрупповых чатах Telegram и отвечает с задержкой, чтобы не мешать живому разговору.
-- После команды `/startconv` он копит реплики участников, ждёт период тишины `INACTIVE_TIME_SEC` и затем отправляет один ответ от LLM (VoidAI).
-- Режим «быстрого ответа» срабатывает, если пользователь отвечает на сообщение бота (reply): тогда запрос к LLM выполняется сразу, без ожидания тишины.
-- Пользователь может задать роль модели через `/role`, цель общения через `/goal`, а также остановить бота командой `/stopconv`.
-- История сообщений хранится в FSM‑состоянии и поддерживает до 50 последних записей (`MAX_HISTORY_MESSAGES`). Для отложенного ответа используется буфер `pending_history`, куда попадают свежие сообщения с момента последнего ответа.
+- Provide an AI-powered assistant that participates in group chats only when admins enable it.
+- Let admins tailor persona, goal, message period, and inactivity timeout per group without redeploying.
+- Keep memory of the last messages compact (50 entries) and suitable for prompt construction.
+- Handle both “initiative” replies (after inactivity) and direct replies to the bot in a predictable way.
 
-## 2. Машина состояний
+## 2. Command Overview
 
-```mermaid
-stateDiagram-v2
-    [*] --> Inactive
-    Inactive --> Listening: /startconv
-    Listening --> Inactive: /stopconv
+All commands work only inside group or supergroup chats. Commands marked *admin* require the sender to be creator/administrator in the chat.
 
-    state Listening {
-        [*] --> Collecting
-        Collecting --> WaitingSilence: таймер запущен
-        WaitingSilence --> Responding: тишина подтверждена
-        Responding --> Paused: ответ отправлен
-        Paused --> Collecting: накоплено COUNT_NEW_MSG сообщений
-    }
+| Command | Scope | Behaviour |
+|---------|-------|-----------|
+| `/startconv` | admin | Enables conversation mode. Resets message counter to 0. |
+| `/stopconv` | admin | Disables conversation mode. Message counter is reset. |
+| `/role <text>` | admin | Stores custom persona text for the group. |
+| `/goal <text>` | admin | Stores conversational goal. Empty text is rejected. |
+| `/periodmsg <n>` | admin | Sets messages-per-response threshold (`n` integer, bounded by `MIN_MESSAGE_PERIOD..MAX_MESSAGE_PERIOD`). Resets counter. |
+| `/stillsec <seconds>` | admin | Sets inactivity timeout in seconds (`MIN_INACTIVITY_TIMEOUT..MAX_INACTIVITY_TIMEOUT`). |
+| `/statusconv` | everyone | Displays whether the bot is active, current message period, and inactivity timeout (with defaults if unset). |
 
-    Listening --> ReplyFlow: пользователь ответил боту
-    Paused --> ReplyFlow
-    ReplyFlow --> Listening
+Validation: commands return an explanatory message if user is not an admin, arguments are missing, or validation fails.
+
+## 3. Data Model
+
+Two tables are used for the conversation feature:
+
+- `Groups`: maps Telegram `chat_id` to internal `group_id`.
+- `AiConversationSettings`: keyed by `group_id`, stores:
+  - `is_active` — whether conversation mode is enabled.
+  - `role`, `goal` — prompt modifiers.
+  - `message_count` — counter of messages since last bot reply.
+  - `message_period` — per-group threshold (fallback `COUNT_NEW_MSG`).
+  - `inactivity_timeout` — per-group inactivity period in seconds (fallback `INACTIVE_TIME_SEC`).
+  - `last_message_time` — timestamp of the most recent message contributing to the counter.
+
+Defaults from `.env` are used whenever a field is `NULL` or not yet configured by the group.
+
+## 4. Message Handling Flow
+
+```
+Incoming group message
+   │
+   ├─ If conversation disabled → ignore
+   ├─ If reply to bot message → handled by direct reply routine
+   └─ Otherwise:
+        ├─ Ensure group exists (get_or_create_group)
+        ├─ Append message to FSM history (trim to 50 entries)
+        ├─ Increment message counter + update last_message_time
+        ├─ If counter < message_period → stop
+        └─ Else:
+             ├─ Ensure AsyncLock exists for chat
+             └─ Spawn background task with current inactivity timeout
 ```
 
-## 3. Поток обработки группового сообщения
+### Direct Replies
 
-```mermaid
-flowchart TD
-    A[Новое сообщение] --> B{Ответ на бота?}
-    B -- Да --> R[Хендлер reply<br/>handle_reply_to_bot]
-    B -- Нет --> C[Хендлер группы<br/>handle_group_messages]
+- Triggered when a user directly replies to the bot’s message.
+- Immediately updates history/pending history, increments counters, builds a “direct” prompt, and sends typing action.
+- Fetches response from VoidAI and replies to the message in-thread.
+- Appends assistant response to history, clears pending history, and resets message counter.
 
-    C --> C1[history += сообщение<br/>обрезка до 50]
-    C1 --> C2[pending_history += сообщение]
-    C2 --> C3[UPDATE message_count<br/>и last_message_time]
-    C3 --> C4{msg_count+1 >= COUNT_NEW_MSG?}
-    C4 -- Нет --> C5[Выход]
-    C4 -- Да --> C6[Создать background task<br/>conversation_processing_task]
+### Inactivity Flow
 
-    R --> R1[history += сообщение<br/>pending_history += сообщение]
-    R1 --> R2[UPDATE message_count]
-    R2 --> R3[Формирование промпта]
-    R3 --> R4[Typing + запрос в VoidAI]
-    R4 --> R5[Ответ пользователю]
-    R5 --> R6[history += ответ бота,<br/>pending_history очищена,<br/>message_count сброшен]
-```
+1. Background task sleeps for the inactivity timeout captured when scheduled.
+2. After wakeup it re-reads settings:
+   - If `last_message_time` is missing → abort.
+   - If the most recent message is newer than the timeout → abort (new activity).
+3. Builds initiative prompt from history, sends typing indicator, requests response.
+4. Sends message to the group; on success appends assistant entry, clears pending history, resets counter.
 
-## 4. Отложенный ответ после периода тишины
+### Error Handling
 
-```mermaid
-sequenceDiagram
-    participant User as Участники
-    participant Bot as Bot
-    participant FSM as FSM storage
-    participant DB as SQLite
-    participant LLM as VoidAI
-    participant Log as final_prompt.md
+- Any exception in background task is logged and surfaced via `notify_console`.
+- Failures to fetch admin status or send messages are logged with context.
+- When VoidAI returns empty response, the bot logs an error and skips sending.
 
-    User->>Bot: Сообщения накапливаются
-    Bot->>FSM: pending_history += msg (до 50)
-    Bot->>DB: message_count += 1, last_message_time = now
-    Note over Bot: После достижения COUNT_NEW_MSG создаётся фон. задача
-    Bot->>Bot: conversation_processing_task
-    Bot->>DB: last_message_time <= now - INACTIVE_TIME_SEC ?
-    alt Тишина подтверждена
-        Bot->>FSM: history[-50]
-        Bot->>LLM: build_prompt_content(goal, history, "initiative")
-        Bot->>Log: Запись role/content + таймштамп
-        Bot->>LLM: POST /chat/completions
-        LLM-->>Bot: Ответ
-        Bot->>User: Сообщение в чат (reply/send_message)
-        Bot->>FSM: history += ответ бота, pending_history = []
-        Bot->>DB: message_count = 0
-    else Новые сообщения
-        Bot->>Bot: Задача завершается, pending_history сохраняется
-    end
-```
+## 5. State Management
 
-## 5. Быстрый ответ на реплай
+- FSM MemoryStorage keeps two arrays per chat (`history`, `pending_history`).
+  - `history` contains the last 50 message objects (role + author + text).
+  - `pending_history` tracks messages since the last bot reply; cleared after successful send.
+- The bot’s display name is cached (`get_bot_display_name`) to stabilise assistant entries in history.
 
-```mermaid
-sequenceDiagram
-    participant User as Пользователь
-    participant Bot as Bot
-    participant FSM as FSM storage
-    participant DB as SQLite
-    participant LLM as VoidAI
+## 6. Admin Detection
 
-    User->>Bot: Reply на сообщение бота
-    Bot->>DB: Проверка is_active
-    Bot->>FSM: history/pending_history += сообщение (до 50)
-    Bot->>DB: message_count += 1
-    Bot->>Bot: ChatActionSender (typing) + 1s delay
-    Bot->>LLM: build_prompt_content(goal, history, "direct")
-    LLM-->>Bot: Ответ
-    Bot->>User: Reply с ответом
-    Bot->>FSM: history += ответ бота, pending_history = []
-    Bot->>DB: message_count = 0
-```
+- `is_user_admin` uses `bot.get_chat_member` and treats `creator` and `administrator` as admins. Failures return `False` and produce a log entry.
 
-## 6. История и таймеры
+## 7. Integration Points
 
-- `MAX_HISTORY_MESSAGES = 50` ограничивает объём контекста, который передаётся LLM.
-- `history` хранит скользящее окно из сообщений участников и самого бота.
-- `pending_history` содержит только новые реплики после последнего ответа; если фоновой задаче не удалось отправить ответ (в чате была активность), буфер сохраняется.
-- `COUNT_NEW_MSG` определяет длину «паузы» после ответа (значение берётся из `.env`, например `2`).
-- `INACTIVE_TIME_SEC` задаёт минимальную тишину перед запуском LLM (настраивается через `.env`).
-- Все обновления `message_count` и `last_message_time` выполняются в БД, что позволяет перезапустить бот без потери счётчиков.
+- `prompt_builder.build_prompt_content`: merges stored goal, history, and mode (`direct` or `initiative`) into the payload described in `spec/prompting`.
+- `voidai_api.get_llm_response`: performs the API call to VoidAI and returns text.
+- `logging_helpers.notify_console`: lightweight notifier for console/log channel.
 
-## 7. Команды
+## 8. Limits and Defaults
 
-| Команда        | Где работает              | Действие                                                                                       |
-|----------------|---------------------------|--------------------------------------------------------------------------------------------------|
-| `/start`       | личные/группы             | Приветствие (обработчик `handlers/common.py`).                                                  |
-| `/startconv`   | только группы/супергруппы | Создаёт запись в `Groups`, включает `is_active = 1`, сбрасывает счётчик до `COUNT_NEW_MSG`.      |
-| `/stopconv`    | только группы/супергруппы | Выключает режим автоответов (`is_active = 0`).                                                   |
-| `/role <...>`  | только группы/супергруппы | Сохраняет роль модели в `AiConversationSettings.role`.                                          |
-| `/goal <...>`  | только группы/супергруппы | Сохраняет цель в `AiConversationSettings.goal` (используется в конструкторе промпта).           |
+- History length: 50 messages (`MAX_HISTORY_MESSAGES`).
+- Message period bounds: 1..500 (`MIN_MESSAGE_PERIOD`, `MAX_MESSAGE_PERIOD`).
+- Inactivity timeout bounds: 5..86_400 seconds (5 seconds to one day).
+- Defaults come from `.env` (`COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`).
 
-## 8. Дополнительные особенности
-
-- Бот показывает индикатор набора (typing) через `ChatActionSender` перед каждым обращением к VoidAI. В режиме reply добавлена принудительная задержка 1 секунда, чтобы индикатор был заметен в клиенте.
-- Перед отправкой запроса в VoidAI записывается лог в `spec/prompting/final_prompt.md`: пять пустых строк, строка `ПРОМПТ ОТПРАВЛЯЕТСЯ В <timestamp>`, затем поля `role` и `content`, после чего добавляются три пустых строки.
-- Конструктор промпта `build_prompt_content` подтягивает статические текстовые блоки из файлов `spec/prompting/prompt_goal.md` и `spec/prompting/prompt_answering.md`, что упрощает редактирование правил без изменений кода.
-- Имя бота для истории берётся через `get_me()` и кэшируется; ответы в history записываются в формате `<Имя бота>: <ответ>`, чтобы модель видела собственные реплики.
+These values are centralised in `src/handlers/conversation/constants.py`.

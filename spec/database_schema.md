@@ -1,102 +1,72 @@
-# Спецификация схемы базы данных
+# Database Schema
 
-Бот использует SQLite (через `aiosqlite`). Путь к файлу задаётся переменной окружения `DATABASE_PATH` (по умолчанию `db.sqlite3`). Все таблицы создаются функцией `initialize_db()` из `src/database/database.py`.
+The bot uses a lightweight SQLite database (accessed via `aiosqlite`). The database file path is controlled by `DATABASE_PATH` (defaults to `db.sqlite3`) and tables are created/migrated inside `src/database/database.py::initialize_db`.
 
-## 1. ER-диаграмма
+## 1. Entity-Relationship Diagram
 
-```mermaid
-erDiagram
-    Groups ||--o{ GroupMembers : "contains"
-    Users ||--o{ GroupMembers : "has"
-    Groups ||--|| AiConversationSettings : "has"
-
-    Groups {
-        INTEGER id PK "AUTOINCREMENT"
-        INTEGER telegram_chat_id UK "Telegram chat id"
-    }
-    Users {
-        INTEGER id PK "AUTOINCREMENT"
-        INTEGER telegram_user_id UK "Telegram user id"
-        TEXT username
-    }
-    GroupMembers {
-        INTEGER user_id PK, FK "-> Users.id"
-        INTEGER group_id PK, FK "-> Groups.id"
-        INTEGER karma "DEFAULT 0"
-    }
-    AiConversationSettings {
-        INTEGER group_id PK, FK "-> Groups.id"
-        BOOLEAN is_active "DEFAULT 0"
-        TEXT role "DEFAULT 'You are a helpful assistant.'"
-        TEXT goal "DEFAULT ''"
-        INTEGER message_count "DEFAULT 0"
-        TIMESTAMP last_message_time
-    }
+```
+Groups 1 ──── 1 AiConversationSettings
+   │               │
+   └─< GroupMembers >─┘
+   │
+Users
 ```
 
-> Примечание: на текущий момент код обращается только к `Groups` и `AiConversationSettings`, но таблицы `Users` и `GroupMembers` подготовлены для будущего расширения (учёт участников и кармы).
+| Table | Purpose |
+|-------|---------|
+| `Groups` | Stores Telegram chat identifiers. |
+| `Users` | Placeholder for future user-level features (karma, member metadata). |
+| `GroupMembers` | Junction table (`user_id`, `group_id`) prepared for future use. |
+| `AiConversationSettings` | Stores per-group configuration and counters for the conversation feature. |
 
-## 2. Таблицы
+Currently only `Groups` and `AiConversationSettings` are read/written by the runtime code; the other tables allow future extensions without migrations.
 
-### 2.1 Groups
+## 2. Table Definitions
 
-| Поле               | Тип     | Ограничения                     | Описание                                    |
-|--------------------|---------|---------------------------------|---------------------------------------------|
-| `id`               | INTEGER | PRIMARY KEY AUTOINCREMENT       | Внутренний идентификатор группы.            |
-| `telegram_chat_id` | INTEGER | UNIQUE, NOT NULL                | Идентификатор группового чата Telegram.     |
+### 2.1 `Groups`
 
-### 2.2 Users
+| Column | Type | Constraints | Notes |
+|--------|------|-------------|-------|
+| `id` | INTEGER | PRIMARY KEY AUTOINCREMENT | Internal group identifier. |
+| `telegram_chat_id` | INTEGER | UNIQUE NOT NULL | Telegram chat ID (can be negative for supergroups). |
 
-| Поле                 | Тип     | Ограничения               | Описание                                      |
-|----------------------|---------|---------------------------|-----------------------------------------------|
-| `id`                 | INTEGER | PRIMARY KEY AUTOINCREMENT | Внутренний идентификатор пользователя.        |
-| `telegram_user_id`   | INTEGER | UNIQUE, NOT NULL          | Telegram ID пользователя.                     |
-| `username`           | TEXT    | NULL                      | Username (без `@`), хранится при наличии.     |
+### 2.2 `Users`
 
-### 2.3 GroupMembers
+| Column | Type | Constraints | Notes |
+|--------|------|-------------|-------|
+| `id` | INTEGER | PRIMARY KEY AUTOINCREMENT | Internal user identifier. |
+| `telegram_user_id` | INTEGER | UNIQUE NOT NULL | Telegram user ID. |
+| `username` | TEXT | NULL | Telegram username (without `@`). |
 
-| Поле       | Тип     | Ограничения                                           | Описание                                              |
-|------------|---------|-------------------------------------------------------|-------------------------------------------------------|
-| `user_id`  | INTEGER | NOT NULL, REFERENCES `Users(id)`                      | Ссылка на пользователя.                               |
-| `group_id` | INTEGER | NOT NULL, REFERENCES `Groups(id)`                     | Ссылка на группу.                                     |
-| `karma`    | INTEGER | DEFAULT 0                                             | Значение кармы/рейтинга в группе.                     |
-|            |         | PRIMARY KEY (`user_id`, `group_id`)                   | Обеспечивает уникальность пары пользователь–группа.   |
+### 2.3 `GroupMembers`
 
-### 2.4 AiConversationSettings
+| Column | Type | Constraints | Notes |
+|--------|------|-------------|-------|
+| `user_id` | INTEGER | NOT NULL REFERENCES `Users(id)` | Linked user. |
+| `group_id` | INTEGER | NOT NULL REFERENCES `Groups(id)` | Linked group. |
+| `karma` | INTEGER | DEFAULT 0 | Placeholder metric. |
+| PK | (`user_id`, `group_id`) | | Prevents duplicates. |
 
-| Поле               | Тип       | Ограничения                             | Описание                                                                 |
-|--------------------|-----------|-----------------------------------------|--------------------------------------------------------------------------|
-| `group_id`         | INTEGER   | PRIMARY KEY, REFERENCES `Groups(id)`    | Ссылка на группу, для которой действуют настройки.                      |
-| `is_active`        | BOOLEAN   | DEFAULT 0                               | Флаг активности режима автоответов.                                     |
-| `role`             | TEXT      | DEFAULT `'You are a helpful assistant.'`| Системная подсказка (persona) для LLM.                                  |
-| `goal`             | TEXT      | DEFAULT `''`                            | Пользовательская цель разговора, используется в генерации промпта.      |
-| `message_count`    | INTEGER   | DEFAULT 0                               | Количество новых сообщений после последнего ответа бота.                |
-| `last_message_time`| TIMESTAMP | NULL                                    | Момент получения последнего учтённого сообщения (для таймера тишины).   |
+### 2.4 `AiConversationSettings`
 
-## 3. Особенности работы слоя данных
+| Column | Type | Constraints | Notes |
+|--------|------|-------------|-------|
+| `group_id` | INTEGER | PRIMARY KEY REFERENCES `Groups(id)` | One row per Telegram group. |
+| `is_active` | BOOLEAN | DEFAULT 0 | Whether conversation mode is enabled. |
+| `role` | TEXT | DEFAULT `'You are a helpful assistant.'` | Persona seed for prompts. |
+| `goal` | TEXT | DEFAULT `''` | Optional conversation goal. |
+| `message_count` | INTEGER | DEFAULT 0 | Counter of messages since last reply. |
+| `message_period` | INTEGER | NULL | Custom message-per-response threshold (`/periodmsg`). |
+| `inactivity_timeout` | INTEGER | NULL | Custom inactivity timeout in seconds (`/stillsec`). |
+| `last_message_time` | TIMESTAMP | NULL | When the last counted message arrived. |
 
-1. Все операции выполняются в асинхронном контексте при помощи `aiosqlite.connect(DATABASE_PATH)`.
-2. `Groups` создаётся «по требованию» при первом сообщении из чата или при вызове `/startconv`.
-3. `AiConversationSettings` создаётся/обновляется через `INSERT ... ON CONFLICT(group_id) DO UPDATE`, что позволяет одной командой менять статус и роль.
-4. При сбросе `message_count` (после ответа бота) значение устанавливается в `0`, что автоматически переводит чат в «паузу», пока не будет накоплено `COUNT_NEW_MSG` новых сообщений.
-5. Поле `last_message_time` хранится в ISO-формате строки (стандартный формат SQLite) и используется для проверки периода тишины.
-6. Колонка `goal` заполняется командами `/goal` и используется конструктором промпта; при обновлениях схемы происходит автоматическое добавление столбца (`ALTER TABLE`).
+> Defaults: when `message_period` or `inactivity_timeout` are `NULL`, the runtime falls back to environment defaults (`COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`).
 
-## 4. Основные операции с БД
+## 3. Access Patterns
 
-```mermaid
-flowchart LR
-    A[/Входящее сообщение/] --> B[SELECT is_active, message_count]
-    B --> C{is_active?}
-    C -- Нет --> Z[Выход]
-    C -- Да --> D[UPDATE message_count,<br/>last_message_time]
-    D --> E{Порог достигнут?}
-    E -- Нет --> Z
-    E -- Да --> F[conversation_processing_task]
-    F --> G[SELECT last_message_time]
-    G --> H{Тишина?}
-    H -- Нет --> Z
-    H -- Да --> I[SELECT role, goal]
-    I --> J[После ответа: UPDATE message_count=0]
-    J --> Z
-```
+- **Group bootstrap**: `get_or_create_group(chat_id)` inserts into `Groups` then ensures there is a corresponding `AiConversationSettings` row when settings are saved.
+- **Command writes**: all `/role`, `/goal`, `/startconv`, `/periodmsg`, `/stillsec` commands upsert their values with `INSERT ... ON CONFLICT(group_id) DO UPDATE`.
+- **Counters**: `update_message_counter_and_time` updates `message_count` and `last_message_time`; `reset_message_counter` sets `message_count` to zero after a bot reply.
+- **Reads**: `get_conversation_settings` returns a dict containing is_active, counts, per-group overrides, and the parsed timestamp.
+
+Migrations are handled by inspecting `PRAGMA table_info(AiConversationSettings)` and adding missing columns (e.g., `goal`, `message_period`, `inactivity_timeout`) so the bot keeps working across versions.

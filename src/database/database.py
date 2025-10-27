@@ -41,6 +41,8 @@ async def initialize_db():
                 role TEXT DEFAULT 'You are a helpful assistant.',
                 goal TEXT DEFAULT '',
                 message_count INTEGER DEFAULT 0,
+                message_period INTEGER,
+                inactivity_timeout INTEGER,
                 last_message_time TIMESTAMP,
                 FOREIGN KEY (group_id) REFERENCES Groups (id)
             );
@@ -51,5 +53,9 @@ async def initialize_db():
         existing_columns = {row[1] for row in await cursor.fetchall()}
         if "goal" not in existing_columns:
             await db.execute("ALTER TABLE AiConversationSettings ADD COLUMN goal TEXT DEFAULT '';")
+        if "message_period" not in existing_columns:
+            await db.execute("ALTER TABLE AiConversationSettings ADD COLUMN message_period INTEGER;")
+        if "inactivity_timeout" not in existing_columns:
+            await db.execute("ALTER TABLE AiConversationSettings ADD COLUMN inactivity_timeout INTEGER;")
 
         await db.commit()
