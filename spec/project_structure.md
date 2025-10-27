@@ -4,18 +4,20 @@
 
 ```
 ai-chating-bot/
-├── .env
-├── .gitattributes
-├── .gitignore
 ├── available_models.txt
 ├── brief.md
 ├── db.sqlite3
+├── logs/
 ├── requirements.txt
 ├── spec/
 │   ├── bot_logic_spec.md
 │   ├── database_schema.md
 │   ├── llm_api_spec.md
-│   └── project_structure.md
+│   ├── project_structure.md
+│   └── prompting/
+│       ├── final_prompt.md
+│       ├── prompt_answering.md
+│       └── prompt_goal.md
 └── src/
     ├── __init__.py
     ├── config.py
@@ -27,9 +29,13 @@ ai-chating-bot/
     │   ├── __init__.py
     │   ├── common.py
     │   └── conversation.py
-    └── services/
-        ├── __init__.py
-        └── voidai_api.py
+    ├── services/
+    │   ├── __init__.py
+    │   ├── prompt_builder.py
+    │   └── voidai_api.py
+    └── utils/
+        ├── __init__.py (может отсутствовать)
+        └── logging_helpers.py
 ```
 
 ## 1. Корневые файлы
@@ -42,24 +48,34 @@ ai-chating-bot/
 
 ## 2. Каталог `src/`
 
-| Путь                         | Назначение                                                                                         |
-|------------------------------|-----------------------------------------------------------------------------------------------------|
-| `src/main.py`                | Точка входа. Настраивает логирование, инициализирует БД, создаёт `Bot` и `Dispatcher`, регистрирует роутеры, запускает polling. |
-| `src/config.py`              | Загружает переменные окружения через `python-dotenv`, экспортирует константы для остальных модулей. |
-| `src/database/database.py`   | Содержит `initialize_db()` и SQL для создания всех таблиц (Groups, Users, GroupMembers, AiConversationSettings). |
-| `src/handlers/common.py`     | Простые хендлеры общего назначения (например, `/start`).                                           |
-| `src/handlers/conversation.py` | Основная бизнес-логика бота: команды `/startconv`, `/stopconv`, `/role`, сбор истории, таймеры тишины, обработка reply, вызовы LLM. |
-| `src/services/voidai_api.py` | Интеграция с VoidAI: функция `get_llm_response()` выполняет POST-запрос и возвращает текст ответа. |
+| Путь                            | Назначение                                                                                                     |
+|---------------------------------|-----------------------------------------------------------------------------------------------------------------|
+| `src/main.py`                   | Точка входа: настройка логирования, инициализация БД, запуск `Dispatcher` и polling.                           |
+| `src/config.py`                 | Загружает переменные окружения (`BOT_TOKEN`, `VOIDAI_API_KEY`, `INACTIVE_TIME_SEC`, `COUNT_NEW_MSG` и др.).    |
+| `src/database/database.py`      | Создаёт таблицы `Groups`, `Users`, `GroupMembers`, `AiConversationSettings`, выполняет миграции (добавление `goal`). |
+| `src/handlers/common.py`        | Общие команды, например `/start`.                                                                              |
+| `src/handlers/conversation.py`  | Основная бизнес-логика: обработка команд, накопление истории, фоновые задачи, ответы на реплаи, typing-индикатор. |
+| `src/services/prompt_builder.py`| Собирает текст промпта: подтягивает цель и правила из `spec/prompting`, формирует секции `# Цель`, `# Контекст`, `# Формат вывода`. |
+| `src/services/voidai_api.py`    | Отправляет запросы к VoidAI, логирует промпты в `spec/prompting/final_prompt.md`, обрабатывает ошибки API.     |
+| `src/utils/logging_helpers.py`  | Вспомогательные функции для вывода сообщений в консоль (`notify_console`).                                     |
 
-FSM-данные (история сообщений) хранятся в памяти (`aiogram.fsm.storage.memory.MemoryStorage`), поэтому для долгосрочной эксплуатации рекомендуется заменить её на Redis/БД.
+## 3. Взаимосвязь основных модулей
 
-## 3. Каталог `spec/`
+```mermaid
+graph TD
+    subgraph Telegram
+        A[aiogram Dispatcher]
+    end
+    A --> B[handlers/conversation.py]
+    B --> C[services/prompt_builder.py]
+    C --> D[spec/prompting/prompt_goal.md]
+    C --> E[spec/prompting/prompt_answering.md]
+    B --> F[services/voidai_api.py]
+    F --> G[(VoidAI API)]
+    B --> H[database/database.py]
+    H --> I[(AiConversationSettings)]
+    F --> J[spec/prompting/final_prompt.md]
+    B --> K[utils/logging_helpers.py]
+```
 
-Содержит синхронизированные спецификации:
-
-- `bot_logic_spec.md` — бизнес-логика бота и сценарии общения.
-- `database_schema.md` — схема SQLite и описание таблиц.
-- `llm_api_spec.md` — взаимодействие с VoidAI.
-- `project_structure.md` — текущий документ.
-
-Документы следует обновлять при каждом изменении поведения/архитектуры.
+FSM-данные (`history`, `pending_history`) хранятся в памяти (`MemoryStorage`). Для продакшн-развёртывания рекомендуется заменить её на Redis или другую внешнюю память.

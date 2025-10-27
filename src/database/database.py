@@ -39,10 +39,17 @@ async def initialize_db():
                 group_id INTEGER PRIMARY KEY,
                 is_active BOOLEAN DEFAULT 0,
                 role TEXT DEFAULT 'You are a helpful assistant.',
+                goal TEXT DEFAULT '',
                 message_count INTEGER DEFAULT 0,
                 last_message_time TIMESTAMP,
                 FOREIGN KEY (group_id) REFERENCES Groups (id)
             );
         """)
+
+        # Backfill new columns for existing installations
+        cursor = await db.execute("PRAGMA table_info(AiConversationSettings);")
+        existing_columns = {row[1] for row in await cursor.fetchall()}
+        if "goal" not in existing_columns:
+            await db.execute("ALTER TABLE AiConversationSettings ADD COLUMN goal TEXT DEFAULT '';")
 
         await db.commit()

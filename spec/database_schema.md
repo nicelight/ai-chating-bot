@@ -28,6 +28,7 @@ erDiagram
         INTEGER group_id PK, FK "-> Groups.id"
         BOOLEAN is_active "DEFAULT 0"
         TEXT role "DEFAULT 'You are a helpful assistant.'"
+        TEXT goal "DEFAULT ''"
         INTEGER message_count "DEFAULT 0"
         TIMESTAMP last_message_time
     }
@@ -68,6 +69,7 @@ erDiagram
 | `group_id`         | INTEGER   | PRIMARY KEY, REFERENCES `Groups(id)`    | Ссылка на группу, для которой действуют настройки.                      |
 | `is_active`        | BOOLEAN   | DEFAULT 0                               | Флаг активности режима автоответов.                                     |
 | `role`             | TEXT      | DEFAULT `'You are a helpful assistant.'`| Системная подсказка (persona) для LLM.                                  |
+| `goal`             | TEXT      | DEFAULT `''`                            | Пользовательская цель разговора, используется в генерации промпта.      |
 | `message_count`    | INTEGER   | DEFAULT 0                               | Количество новых сообщений после последнего ответа бота.                |
 | `last_message_time`| TIMESTAMP | NULL                                    | Момент получения последнего учтённого сообщения (для таймера тишины).   |
 
@@ -78,3 +80,23 @@ erDiagram
 3. `AiConversationSettings` создаётся/обновляется через `INSERT ... ON CONFLICT(group_id) DO UPDATE`, что позволяет одной командой менять статус и роль.
 4. При сбросе `message_count` (после ответа бота) значение устанавливается в `0`, что автоматически переводит чат в «паузу», пока не будет накоплено `COUNT_NEW_MSG` новых сообщений.
 5. Поле `last_message_time` хранится в ISO-формате строки (стандартный формат SQLite) и используется для проверки периода тишины.
+6. Колонка `goal` заполняется командами `/goal` и используется конструктором промпта; при обновлениях схемы происходит автоматическое добавление столбца (`ALTER TABLE`).
+
+## 4. Основные операции с БД
+
+```mermaid
+flowchart LR
+    A[/Входящее сообщение/] --> B[SELECT is_active, message_count]
+    B --> C{is_active?}
+    C -- Нет --> Z[Выход]
+    C -- Да --> D[UPDATE message_count,<br/>last_message_time]
+    D --> E{Порог достигнут?}
+    E -- Нет --> Z
+    E -- Да --> F[conversation_processing_task]
+    F --> G[SELECT last_message_time]
+    G --> H{Тишина?}
+    H -- Нет --> Z
+    H -- Да --> I[SELECT role, goal]
+    I --> J[После ответа: UPDATE message_count=0]
+    J --> Z
+```

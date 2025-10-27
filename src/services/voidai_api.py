@@ -1,14 +1,20 @@
 import aiohttp
+import logging
+from datetime import datetime
+from pathlib import Path
 from src.config import VOIDAI_API_KEY, VOIDAI_MODEL
+from src.utils.logging_helpers import notify_console
 
 API_URL = "https://api.voidai.app/v1/chat/completions"
+PROMPT_LOG_PATH = Path(__file__).resolve().parents[2] / "spec" / "prompting" / "final_prompt.md"
+logger = logging.getLogger(__name__)
 
-async def get_llm_response(history: list[dict], role: str) -> str | None:
+async def get_llm_response(role: str, content: str) -> str | None:
     """
     Sends a request to the VoidAI API and returns the language model's response.
 
-    :param history: A list of message dictionaries, e.g., [{"role": "user", "content": "Hello"}]
     :param role: The system role for the language model.
+    :param content: The composed prompt content sent as a single user message.
     :return: The text of the model's response, or None if an error occurs.
     """
     headers = {
@@ -16,12 +22,40 @@ async def get_llm_response(history: list[dict], role: str) -> str | None:
         "Content-Type": "application/json",
     }
 
-    messages = [{"role": "system", "content": role}] + history
+    messages = [
+        {"role": "system", "content": role},
+        {"role": "user", "content": content},
+    ]
 
     payload = {
         "model": VOIDAI_MODEL,
         "messages": messages,
     }
+
+    log_lines = [
+        "",
+        "",
+        "",
+        "",
+        "",
+        f"ПРОМПТ ОТПРАВЛЯЕТСЯ В {datetime.now().isoformat()}",
+        f"role: {role}",
+        f"content: {content}",
+        "",
+        "",
+        "",
+    ]
+    try:
+        PROMPT_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        PROMPT_LOG_PATH.touch(exist_ok=True)
+        with PROMPT_LOG_PATH.open("a", encoding="utf-8") as log_file:
+            log_file.write("\n".join(log_lines) + "\n")
+    except Exception:
+        logger.exception("Failed to write final prompt log")
+        notify_console("Failed to write final prompt log; see logs for details.", prefix="VoidAI")
+
+    print("Sending PROPMT !")
+    logger.info("Sending prompt to VoidAI API")
 
     async with aiohttp.ClientSession() as session:
         try:
@@ -30,10 +64,15 @@ async def get_llm_response(history: list[dict], role: str) -> str | None:
                     data = await response.json()
                     return data["choices"][0]["message"]["content"]
                 else:
-                    # In a real application, you'd want to log this error
-                    print(f"Error from VoidAI API: {response.status} {await response.text()}")
+                    response_text = await response.text()
+                    logger.error(
+                        "Error from VoidAI API status=%s body=%s",
+                        response.status,
+                        response_text,
+                    )
+                    notify_console("VoidAI API returned an error; check logs.", prefix="VoidAI")
                     return None
-        except Exception as e:
-            # And this error too
-            print(f"An exception occurred while contacting VoidAI API: {e}")
+        except Exception:
+            logger.exception("An exception occurred while contacting VoidAI API")
+            notify_console("Exception while contacting VoidAI API; check logs.", prefix="VoidAI")
             return None

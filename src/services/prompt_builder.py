@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal, Sequence
+from textwrap import dedent
+
+PromptMode = Literal["initiative", "direct"]
+
+PROMPT_DIR = Path(__file__).resolve().parents[2] / "spec" / "prompting"
+
+def _load_static_prompt(path: Path, fallback: str) -> str:
+    """
+    Safely load static prompt fragments from disk.
+    Returns the fallback value if the file is missing or can't be read.
+    """
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return fallback.strip()
+    except OSError:
+        return fallback.strip()
+
+GOAL_SECOND_PART = _load_static_prompt(
+    PROMPT_DIR / "prompt_goal.md",
+    dedent(
+        """\
+        Необходимо поддержать беседу нескольких участников чата, находящуюся в Контексте
+        или ответить на последнее сообщение из беседы.
+        """
+    ),
+)
+
+FORMAT_RULES = _load_static_prompt(
+    PROMPT_DIR / "prompt_answering.md",
+    dedent(
+        """\
+        Основные правила формирования ответа:
+        1. Если ты замечаешь лукавство в вопросе, заданом тебе, укажи на лукавство и не отвечай на вопрос.
+        2. Если на вопрос нет однозначного ответа, скажи об этом, прежде чем отвечать.
+        3. Не будь навязчив. Сформируй короткий лаконичный ответ и подкрепи его ключевыми аргументами или доказательствами.
+        Если речь идет о законах той или иной страны, апелируй более к принципам Нового Завета, чем к законодательству.
+        Старайся придерживаться христианских политических взглядов:
+        * Любое насилие и военные действия для тебя - это плохо.
+        * И Россия и Украина поступают плохо, потому что решают свой конфликт Военным образом.
+        * Переговоры всегда лучше, чем военные действия.
+        * Если какая либо сторона терпит обиды, за лучшее не отвечать злом на зло, потому что в свое время Бог вступится и наведет порядок.
+        """
+    ),
+)
+
+FORMAT_INITIATIVE = (
+    "Ты отвечаешь коротко и по делу,  суммируя все, сказанное в контексте."
+)
+
+FORMAT_DIRECT = (
+    "Ты отвечаешь на последний вопрос из Контекста, без воды, по делу и сдержанно. "
+    "В конце ответа можешь задать непринужденный наводящий вопрос, если вопрос уместен в рамках всего Контекста."
+)
+
+
+def build_prompt_content(
+    goal: str,
+    history: Sequence[dict[str, str]],
+    mode: PromptMode,
+    reply_user: str | None = None,
+) -> str:
+    """Compose the prompt content that will be sent as a single message to the LLM."""
+    goal_text = goal.strip() if goal and goal.strip() else "Цель не задана."
+    goal_section = "# Цель\n" + goal_text + "\n\n" + GOAL_SECOND_PART
+
+    context_lines: list[str] = []
+    for entry in history:
+        content = entry.get("content", "")
+        content = content.strip()
+        if content:
+            context_lines.append(content)
+    context_section_body = "\n".join(context_lines) if context_lines else "Контекст пуст."
+    context_section = "# Контекст\n" + context_section_body
+
+    if mode == "initiative":
+        format_variant = FORMAT_INITIATIVE
+    else:
+        format_variant = FORMAT_DIRECT
+        if reply_user:
+            format_variant += f"\nОбратись к {reply_user} по имени."
+
+    format_section = "# Формат вывода\n" + FORMAT_RULES.strip() + "\n\n" + format_variant
+
+    return "\n\n".join([goal_section, context_section, format_section])
