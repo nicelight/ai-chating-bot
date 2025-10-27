@@ -14,7 +14,7 @@ Users
 
 | Table | Purpose |
 |-------|---------|
-| `Groups` | Stores Telegram chat identifiers. |
+| `Groups` | Stores Telegram chat identifiers and cached flags for conversation mode. |
 | `Users` | Placeholder for future user-level features (karma, member metadata). |
 | `GroupMembers` | Junction table (`user_id`, `group_id`) prepared for future use. |
 | `AiConversationSettings` | Stores per-group configuration and counters for the conversation feature. |
@@ -29,6 +29,7 @@ Currently only `Groups` and `AiConversationSettings` are read/written by the run
 |--------|------|-------------|-------|
 | `id` | INTEGER | PRIMARY KEY AUTOINCREMENT | Internal group identifier. |
 | `telegram_chat_id` | INTEGER | UNIQUE NOT NULL | Telegram chat ID (can be negative for supergroups). |
+| `is_conversation_active` | INTEGER | NOT NULL DEFAULT 0 | Cached flag: whether the group left conversation mode enabled. |
 
 ### 2.2 `Users`
 
@@ -64,9 +65,9 @@ Currently only `Groups` and `AiConversationSettings` are read/written by the run
 
 ## 3. Access Patterns
 
-- **Group bootstrap**: `get_or_create_group(chat_id)` inserts into `Groups` then ensures there is a corresponding `AiConversationSettings` row when settings are saved.
-- **Command writes**: all `/role`, `/goal`, `/startconv`, `/periodmsg`, `/stillsec` commands upsert their values with `INSERT ... ON CONFLICT(group_id) DO UPDATE`.
+- **Group bootstrap**: `get_or_create_group(chat_id)` inserts into `Groups` (defaulting `is_conversation_active` to `0`) then ensures there is a corresponding `AiConversationSettings` row when settings are saved.
+- **Command writes**: all `/role`, `/goal`, `/startconv`, `/periodmsg`, `/stillsec` commands upsert their values with `INSERT ... ON CONFLICT(group_id) DO UPDATE`. `/startconv` and `/stopconv` additionally update `Groups.is_conversation_active` so the status survives restarts.
 - **Counters**: `update_message_counter_and_time` updates `message_count` and `last_message_time`; `reset_message_counter` sets `message_count` to zero after a bot reply.
 - **Reads**: `get_conversation_settings` returns a dict containing is_active, counts, per-group overrides, and the parsed timestamp.
 
-Migrations are handled by inspecting `PRAGMA table_info(AiConversationSettings)` and adding missing columns (e.g., `goal`, `message_period`, `inactivity_timeout`) so the bot keeps working across versions.
+Migrations are handled by inspecting `PRAGMA table_info(Groups)` / `PRAGMA table_info(AiConversationSettings)` and adding missing columns (e.g., `goal`, `message_period`, `inactivity_timeout`, `is_conversation_active`) so the bot keeps working across versions. When `is_conversation_active` is introduced, existing data is synchronised from `AiConversationSettings.is_active` to preserve the real status of each group.

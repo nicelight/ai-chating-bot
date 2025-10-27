@@ -6,6 +6,7 @@ This document explains the runtime behaviour of the Telegram bot and the expecta
 
 - Provide an AI-powered assistant that participates in group chats only when admins enable it.
 - Let admins tailor persona, goal, message period, and inactivity timeout per group without redeploying.
+- Persist the conversation activation state per group so restarts do not require re-running `/startconv`.
 - Keep memory of the last messages compact (50 entries) and suitable for prompt construction.
 - Handle both “initiative” replies (after inactivity) and direct replies to the bot in a predictable way.
 
@@ -15,8 +16,8 @@ All commands work only inside group or supergroup chats. Commands marked *admin*
 
 | Command | Scope | Behaviour |
 |---------|-------|-----------|
-| `/startconv` | admin | Enables conversation mode. Resets message counter to 0. |
-| `/stopconv` | admin | Disables conversation mode. Message counter is reset. |
+| `/startconv` | admin | Enables conversation mode, persists the active flag, and resets message counter to 0. |
+| `/stopconv` | admin | Disables conversation mode, persists the inactive state, and resets the message counter. |
 | `/role <text>` | admin | Stores custom persona text for the group. |
 | `/goal <text>` | admin | Stores conversational goal. Empty text is rejected. |
 | `/periodmsg <n>` | admin | Sets messages-per-response threshold (`n` integer, bounded by `MIN_MESSAGE_PERIOD..MAX_MESSAGE_PERIOD`). Resets counter. |
@@ -29,7 +30,7 @@ Validation: commands return an explanatory message if user is not an admin, argu
 
 Two tables are used for the conversation feature:
 
-- `Groups`: maps Telegram `chat_id` to internal `group_id`.
+- `Groups`: maps Telegram `chat_id` to internal `group_id` and caches whether conversation mode is currently active.
 - `AiConversationSettings`: keyed by `group_id`, stores:
   - `is_active` — whether conversation mode is enabled.
   - `role`, `goal` — prompt modifiers.
