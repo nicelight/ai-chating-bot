@@ -1,5 +1,6 @@
 import aiosqlite
 import asyncio
+import logging
 from datetime import datetime, timedelta
 
 from aiogram import Bot, Router, F
@@ -11,6 +12,7 @@ from src.config import DATABASE_PATH, INACTIVE_TIME_SEC, COUNT_NEW_MSG
 from src.services.voidai_api import get_llm_response
 
 router = Router()
+logger = logging.getLogger(__name__)
 
 # --- Database Helper Functions ---
 
@@ -60,7 +62,7 @@ async def cmd_start_conversation(message: Message):
 
     group_id = await get_or_create_group(message.chat.id)
     await set_conversation_status(group_id, True)
-    await message.answer("AI conversation mode is now **active**. I will start analyzing messages.")
+    await message.answer("Позвольте подключиться к беседе =)")
 
 @router.message(Command("stopconv"))
 async def cmd_stop_conversation(message: Message):
@@ -71,7 +73,7 @@ async def cmd_stop_conversation(message: Message):
         
     group_id = await get_or_create_group(message.chat.id)
     await set_conversation_status(group_id, False)
-    await message.answer("AI conversation mode is now **inactive**.")
+    await message.answer("С Вашего позволения, откланяюсь :)")
 
 @router.message(Command("role"))
 async def cmd_set_role(message: Message):
@@ -166,6 +168,7 @@ async def update_message_counter_and_time(group_id: int):
 
 async def conversation_processing_task(bot: Bot, chat_id: int, group_id: int, state: FSMContext):
     """The background task that waits for inactivity and processes the conversation."""
+    logger.info("Start inactivity timer chat_id=%s", chat_id)
     await asyncio.sleep(INACTIVE_TIME_SEC)
 
     async with chat_processing_locks[chat_id]:
@@ -182,6 +185,7 @@ async def conversation_processing_task(bot: Bot, chat_id: int, group_id: int, st
             
             # If a new message arrived while we were sleeping, abort
             if datetime.now() - last_msg_time < timedelta(seconds=INACTIVE_TIME_SEC):
+                logger.info("New activity detected, aborting response chat_id=%s", chat_id)
                 return
 
         # Inactivity confirmed, process the messages
@@ -189,6 +193,7 @@ async def conversation_processing_task(bot: Bot, chat_id: int, group_id: int, st
         history = data.get("history", [])
 
         if not history:
+            logger.info("No history to respond with chat_id=%s", chat_id)
             return
 
         async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -204,6 +209,7 @@ async def conversation_processing_task(bot: Bot, chat_id: int, group_id: int, st
         if response:
             await bot.send_message(chat_id, response)
             await state.update_data(history=[]) # Clear history
+            logger.info("Sent AI response and cleared history chat_id=%s", chat_id)
             # Reset message counter after responding
             async with aiosqlite.connect(DATABASE_PATH) as db:
                 await db.execute("UPDATE AiConversationSettings SET message_count = 0 WHERE group_id = ?", (group_id,))
@@ -215,12 +221,22 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot):
     """Handles all text messages in groups to build conversation history."""
     group_id = await get_or_create_group(message.chat.id)
     is_active, msg_count = await get_conversation_settings(group_id)
+    logger.info(
+        "Group message received chat_id=%s user_id=%s msg_id=%s is_active=%s msg_count=%s",
+        message.chat.id,
+        message.from_user.id,
+        message.message_id,
+        is_active,
+        msg_count,
+    )
     
     if not is_active:
+        logger.info("Conversation mode inactive, ignoring chat_id=%s", message.chat.id)
         return
 
     # If the bot is on "pause", just count the message
     if msg_count < COUNT_NEW_MSG:
+        logger.info("Still in pause window chat_id=%s msg_count=%s", message.chat.id, msg_count)
         await update_message_counter_and_time(group_id)
         return
 
@@ -229,6 +245,12 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot):
     history = data.get("history", [])
     history.append({"role": "user", "content": f"{message.from_user.full_name}: {message.text}"})
     await state.update_data(history=history)
+    logger.info(
+        "Appended message to history chat_id=%s user_id=%s history_len=%s",
+        message.chat.id,
+        message.from_user.id,
+        len(history),
+    )
 
     # Update timestamp. Counter is already updated or will be reset.
     await update_message_counter_and_time(group_id)
@@ -236,5 +258,6 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot):
     # Manage background task
     if message.chat.id not in chat_processing_locks:
         chat_processing_locks[message.chat.id] = asyncio.Lock()
+        logger.info("Created lock for chat_id=%s", message.chat.id)
 
     asyncio.create_task(conversation_processing_task(bot, message.chat.id, group_id, state))

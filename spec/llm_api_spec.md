@@ -1,4 +1,4 @@
-# Спецификация взаимодействия с LLM API (VoidAI)
+﻿ц# Спецификация взаимодействия с LLM API (VoidAI)
 
 ## 1. Общая информация
 
@@ -7,7 +7,7 @@
 *   **Провайдер:** VoidAI
 *   **Эндпоинт:** `https://api.voidai.app/v1/chat/completions`
 *   **Метод:** `POST`
-*   **Используемая модель:** `gemini-2.5-flash-preview-04-17`
+*   **Используемая модель:** `gpt-4o-mini`
 
 ## 2. Аутентификация
 
@@ -33,7 +33,7 @@
 ### Тело запроса (Body)
 ```json
 {
-  "model": "gemini-2.5-flash-preview-04-17",
+  "model": "gpt-4o-mini",
   "messages": [
     {
       "role": "system",
@@ -50,7 +50,7 @@
   ]
 }
 ```
-*   **`model`**: Строго `gemini-2.5-flash-preview-04-17`.
+*   **`model`**: Строго `gpt-4o-mini`.
 *   **`messages`**: Массив объектов, представляющих историю диалога.
     *   Первое сообщение всегда имеет `role: "system"` и содержит текст, установленный командой `/role`.
     *   Последующие сообщения имеют `role: "user"` и содержат текст сообщений из чата Telegram в формате `"ИмяПользователя: Текст"`.
@@ -65,7 +65,7 @@
   "id": "chatcmpl-...",
   "object": "chat.completion",
   "created": 1677652288,
-  "model": "gemini-2.5-flash-preview-04-17",
+  "model": "gpt-4o-mini",
   "choices": [
     {
       "index": 0,

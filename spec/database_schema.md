@@ -83,3 +83,4 @@ erDiagram
 | `role`              | TEXT      | DEFAULT 'You are a helpful assistant.' | Роль (системный промпт) для LLM.                                      |
 | `message_count`     | INTEGER   | DEFAULT 0                          | Счетчик новых сообщений для выхода из режима "паузы".                 |
 | `last_message_time` | TIMESTAMP |                                    | Время последнего сообщения для отслеживания неактивности.             |
+цц

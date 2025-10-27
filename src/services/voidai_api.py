@@ -1,8 +1,7 @@
 import aiohttp
-from src.config import VOIDAI_API_KEY
+from src.config import VOIDAI_API_KEY, VOIDAI_MODEL
 
 API_URL = "https://api.voidai.app/v1/chat/completions"
-MODEL = "gemini-2.5-flash-preview-04-17"
 
 async def get_llm_response(history: list[dict], role: str) -> str | None:
     """
@@ -20,7 +19,7 @@ async def get_llm_response(history: list[dict], role: str) -> str | None:
     messages = [{"role": "system", "content": role}] + history
 
     payload = {
-        "model": MODEL,
+        "model": VOIDAI_MODEL,
         "messages": messages,
     }
 
