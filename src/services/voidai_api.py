@@ -7,7 +7,7 @@ from src.utils.logging_helpers import notify_console
 
 API_URL = "https://api.voidai.app/v1/chat/completions"
 # PROMPT_LOG_PATH = Path(__file__).resolve().parents[2] / "spec" / "prompting" / "final_prompt.md"
-PROMPT_LOG_PATH = Path(__file__).resolve().parents[1] / "logs" / "final_prompt.md"
+PROMPT_LOG_PATH = Path(__file__).resolve().parents[2] / "logs" / "final_prompt.md"
 logger = logging.getLogger(__name__)
 
 async def get_llm_response(role: str, content: str) -> str | None:

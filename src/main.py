@@ -64,7 +64,7 @@ async def main():
         await initialize_db()
 
         # Bot and dispatcher setup
-        bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
+        bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties())
         storage = MemoryStorage()
         # Pass the bot instance to the dispatcher so it's available in handlers
         dp = Dispatcher(storage=storage, bot=bot)

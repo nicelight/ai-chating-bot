@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta
+from typing import Any
 
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction
 from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import Message
 from aiogram.utils.chat_action import ChatActionSender
 
@@ -33,6 +35,38 @@ router = Router()
 # In-memory lock to prevent overlapping processing per chat
 chat_processing_locks: dict[int, asyncio.Lock] = {}
 
+CHUNK_SIZE = 4000
+SEND_DELAY_SECONDS = 2
+BRIGADIER_TRIGGER = "бригадир"
+
+
+async def _send_text_in_chunks(
+    bot: Bot,
+    chat_id: int,
+    text: str,
+    *,
+    reply_to_message_id: int | None = None,
+) -> None:
+    """Deliver text to Telegram in fixed-size chunks with a delay between sends."""
+    if not text:
+        return
+
+    chunks = [text[i : i + CHUNK_SIZE] for i in range(0, len(text), CHUNK_SIZE)]
+    if not chunks:
+        return
+
+    if "```" in chunks[0]:
+        if not chunks[0].endswith("\n"):
+            chunks[0] += "\n"
+        chunks[0] += "```"
+
+    for idx, chunk in enumerate(chunks):
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+        send_kwargs: dict[str, int] = {}
+        if idx == 0 and reply_to_message_id is not None:
+            send_kwargs["reply_to_message_id"] = reply_to_message_id
+        await bot.send_message(chat_id, chunk, **send_kwargs)
+
 
 def _conversation_task_done(task: asyncio.Task) -> None:
     """Log any unhandled exception from background tasks."""
@@ -41,6 +75,99 @@ def _conversation_task_done(task: asyncio.Task) -> None:
     except Exception:
         logger.exception("Background conversation task failed")
         notify_console("Background conversation task failed; check logs.", prefix=CONSOLE_PREFIX)
+
+
+def _is_brigadier_trigger(text: str | None) -> bool:
+    """Return True when the text contains only the brigadier keyword."""
+    if not text:
+        return False
+    return text.strip().casefold() == BRIGADIER_TRIGGER
+
+
+def _chat_storage_key(bot: Bot, chat_id: int) -> StorageKey:
+    """Build a chat-level storage key so all participants share one context."""
+    return StorageKey(bot_id=bot.id, chat_id=chat_id, user_id=chat_id)
+
+
+async def _get_chat_data(state: FSMContext, bot: Bot, chat_id: int) -> dict[str, Any]:
+    """Fetch conversation data stored for the whole chat."""
+    data = await state.storage.get_data(_chat_storage_key(bot, chat_id))
+    return data or {}
+
+
+async def _update_chat_data(state: FSMContext, bot: Bot, chat_id: int, **kwargs: Any) -> None:
+    """Merge new values into the chat-level conversation data."""
+    key = _chat_storage_key(bot, chat_id)
+    existing = await state.storage.get_data(key) or {}
+    existing.update(kwargs)
+    await state.storage.set_data(key, existing)
+
+
+def _get_author_name(message: Message) -> str:
+    """Determine the display name for a message sender with sensible fallbacks."""
+    if message.from_user and message.from_user.full_name:
+        return message.from_user.full_name
+    if message.sender_chat and message.sender_chat.title:
+        return message.sender_chat.title
+    return "бродяга"
+
+
+async def _handle_brigadier_trigger(
+    message: Message,
+    state: FSMContext,
+    bot: Bot,
+    group_id: int,
+) -> None:
+    """Send an immediate model response using the current group history."""
+    try:
+        data = await _get_chat_data(state, bot, message.chat.id)
+        history = data.get("history") or []
+        relevant_history = history[-MAX_HISTORY_MESSAGES:]
+
+        await update_message_counter_and_time(group_id)
+
+        role, goal = await get_role_and_goal(group_id)
+        prompt_content = build_prompt_content(goal=goal, history=relevant_history, mode="initiative")
+        bot_display_name = await get_bot_display_name(bot)
+
+        async with ChatActionSender(
+            bot=bot,
+            chat_id=message.chat.id,
+            action=ChatAction.TYPING,
+        ):
+            await asyncio.sleep(1)
+            response = await get_llm_response(role, prompt_content)
+
+        if not response:
+            logger.error("LLM returned no response for brigadier trigger chat_id=%s", message.chat.id)
+            notify_console("LLM returned no response for brigadier trigger; check logs.", prefix=CONSOLE_PREFIX)
+            return
+
+        try:
+            await _send_text_in_chunks(
+                bot,
+                message.chat.id,
+                response,
+            )
+        except Exception:
+            logger.exception("Failed to send AI response for brigadier trigger chat_id=%s", message.chat.id)
+            notify_console("Failed to send AI response for brigadier trigger; check logs.", prefix=CONSOLE_PREFIX)
+            return
+
+        assistant_entry = {"role": "assistant", "content": f"{bot_display_name}: {response}"}
+        final_history = (history + [assistant_entry])[-MAX_HISTORY_MESSAGES:]
+        await _update_chat_data(
+            state,
+            bot,
+            message.chat.id,
+            history=final_history,
+            pending_history=[],
+        )
+        await reset_message_counter(group_id)
+        logger.info("Handled brigadier trigger chat_id=%s", message.chat.id)
+    except Exception:
+        logger.exception("Failed to handle brigadier trigger chat_id=%s", message.chat.id)
+        notify_console("Error while handling brigadier trigger; check logs.", prefix=CONSOLE_PREFIX)
 
 
 async def conversation_processing_task(
@@ -69,7 +196,7 @@ async def conversation_processing_task(
                 logger.info("New activity detected, aborting response chat_id=%s", chat_id)
                 return
 
-            data = await state.get_data()
+            data = await _get_chat_data(state, bot, chat_id)
             history = data.get("history") or []
             pending_history = data.get("pending_history") or []
 
@@ -95,7 +222,7 @@ async def conversation_processing_task(
                 return
 
             try:
-                await bot.send_message(chat_id, response)
+                await _send_text_in_chunks(bot, chat_id, response)
             except Exception:
                 logger.exception("Failed to send AI response chat_id=%s", chat_id)
                 notify_console("Failed to send AI response; check logs.", prefix=CONSOLE_PREFIX)
@@ -103,7 +230,7 @@ async def conversation_processing_task(
 
             assistant_entry = {"role": "assistant", "content": f"{bot_display_name}: {response}"}
             updated_history = (history + [assistant_entry])[-MAX_HISTORY_MESSAGES:]
-            await state.update_data(history=updated_history, pending_history=[])
+            await _update_chat_data(state, bot, chat_id, history=updated_history, pending_history=[])
             logger.info("Sent AI response and cleared pending history chat_id=%s", chat_id)
             await reset_message_counter(group_id)
     except Exception:
@@ -124,14 +251,21 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
         if not settings["is_active"]:
             return
 
-        data = await state.get_data()
+        data = await _get_chat_data(state, bot, message.chat.id)
         history = data.get("history") or []
         pending_history = data.get("pending_history") or []
 
-        message_entry = {"role": "user", "content": f"{message.from_user.full_name}: {message.text}"}
+        author_name = _get_author_name(message)
+        message_entry = {"role": "user", "content": f"{author_name}: {message.text}"}
         updated_history = (history + [message_entry])[-MAX_HISTORY_MESSAGES:]
         updated_pending = (pending_history + [message_entry])[-MAX_HISTORY_MESSAGES:]
-        await state.update_data(history=updated_history, pending_history=updated_pending)
+        await _update_chat_data(
+            state,
+            bot,
+            message.chat.id,
+            history=updated_history,
+            pending_history=updated_pending,
+        )
 
         await update_message_counter_and_time(group_id)
 
@@ -140,7 +274,7 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             goal=goal,
             history=updated_history,
             mode="direct",
-            reply_user=message.from_user.full_name,
+            reply_user=author_name,
         )
 
         bot_display_name = await get_bot_display_name(bot)
@@ -158,10 +292,26 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             notify_console("LLM returned no response for direct reply; check logs.", prefix=CONSOLE_PREFIX)
             return
 
-        await message.reply(response)
+        try:
+            await _send_text_in_chunks(
+                bot,
+                message.chat.id,
+                response,
+                reply_to_message_id=message.message_id,
+            )
+        except Exception:
+            logger.exception("Failed to send AI response chat_id=%s", message.chat.id)
+            notify_console("Failed to send AI response; check logs.", prefix=CONSOLE_PREFIX)
+            return
         assistant_entry = {"role": "assistant", "content": f"{bot_display_name}: {response}"}
         final_history = (updated_history + [assistant_entry])[-MAX_HISTORY_MESSAGES:]
-        await state.update_data(history=final_history, pending_history=[])
+        await _update_chat_data(
+            state,
+            bot,
+            message.chat.id,
+            history=final_history,
+            pending_history=[],
+        )
         await reset_message_counter(group_id)
     except Exception:
         logger.exception("Failed to handle direct reply chat_id=%s", message.chat.id)
@@ -177,10 +327,17 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
         is_active = settings["is_active"]
         msg_count = settings["message_count"]
         message_period = max(settings["message_period"], 1)
+        author_id = (
+            message.from_user.id
+            if message.from_user
+            else message.sender_chat.id
+            if message.sender_chat
+            else None
+        )
         logger.info(
             "Group message received chat_id=%s user_id=%s msg_id=%s is_active=%s msg_count=%s period=%s",
             message.chat.id,
-            message.from_user.id,
+            author_id,
             message.message_id,
             is_active,
             msg_count,
@@ -199,18 +356,29 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
             logger.info("Direct reply detected; handled in dedicated handler chat_id=%s", message.chat.id)
             return
 
-        data = await state.get_data()
+        if _is_brigadier_trigger(message.text):
+            await _handle_brigadier_trigger(message, state, bot, group_id)
+            return
+
+        data = await _get_chat_data(state, bot, message.chat.id)
         history = data.get("history") or []
         pending_history = data.get("pending_history") or []
 
-        message_entry = {"role": "user", "content": f"{message.from_user.full_name}: {message.text}"}
+        author_name = _get_author_name(message)
+        message_entry = {"role": "user", "content": f"{author_name}: {message.text}"}
         updated_history = (history + [message_entry])[-MAX_HISTORY_MESSAGES:]
         updated_pending = (pending_history + [message_entry])[-MAX_HISTORY_MESSAGES:]
-        await state.update_data(history=updated_history, pending_history=updated_pending)
+        await _update_chat_data(
+            state,
+            bot,
+            message.chat.id,
+            history=updated_history,
+            pending_history=updated_pending,
+        )
         logger.info(
             "Appended message to history chat_id=%s user_id=%s history_len=%s",
             message.chat.id,
-            message.from_user.id,
+            author_id,
             len(updated_history),
         )
 
