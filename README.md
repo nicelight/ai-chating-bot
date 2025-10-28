@@ -54,6 +54,34 @@
 
 Подробные спецификации лежат в каталоге `spec/`.
 
+```mermaid
+flowchart TD
+    A[Сообщение в группе] --> B{Команда?}
+    B -- Да --> C[handlers/conversation/commands.py]
+    C --> C1{Admin?}
+    C1 -- Нет --> C2[Ответ: доступ закрыт]
+    C1 -- Да --> C3[Обновление настроек в SQLite]
+    B -- Нет --> D[handlers/conversation/messages.py]
+    D --> E{Режим активен?}
+    E -- Нет --> F[Игнорировать сообщение]
+    E -- Да --> G[Обновить history/pending в FSM]
+    G --> H{Триггер /reply или слово «бригадир»?}
+    H -- Да --> I[Сформировать prompt (direct/initiative)]
+    H -- Нет --> J{Достигнут период?}
+    J -- Нет --> K[Ждать следующих сообщений]
+    J -- Да --> L[Запустить задачу ожидания тишины]
+    L --> M{Нет новых сообщений}
+    M -- Нет --> K
+    M -- Да --> I
+    I --> N[prompt_builder.build_prompt_content]
+    N --> O[get_llm_response → VoidAI API]
+    O --> P{Есть ответ?}
+    P -- Нет --> Q[notify_console и лог ошибки]
+    P -- Да --> R[_send_text_in_chunks → Telegram]
+    R --> S[Добавить ответ в history, сбросить счётчик]
+    C3 --> T[Статус выводится через /statusconv]
+```
+
 ## Логи и диагностика
 
 - Основной лог: `logs/bot.log` (INFO + ошибки).
