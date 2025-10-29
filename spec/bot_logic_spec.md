@@ -6,7 +6,7 @@ This document describes how the Telegram bot behaves at runtime and how the conv
 
 - Let group administrators enable or disable the AI assistant per chat without redeploying.
 - Persist persona (`role`), goal, message cadence, and inactivity timeout per group.
-- Keep a rolling history (50 entries) that is suitable for prompt construction.
+- Keep a rolling history (100 entries) that is suitable for prompt construction.
 - React immediately to direct replies while also supporting proactive answers after a quiet period.
 - Provide deterministic safeguards: admin-only commands, per-chat locks, bounded counters.
 
@@ -39,7 +39,7 @@ Validation failures (not a group chat, not an admin, missing argument, invalid r
 
 - FSM `MemoryStorage` keeps per-chat data keyed by `(bot_id, chat_id, user_id=chat_id)`.
 - Stored keys: `history` (list of dicts) and `pending_history`.
-- Messages are trimmed to `MAX_HISTORY_MESSAGES` (50). Each entry is `{"role": "user"|"assistant", "content": "<Author>: <text>"}`. Author name is taken from `from_user.full_name`, `sender_chat.title`, or falls back to a generic placeholder string.
+- Messages are trimmed to `MAX_HISTORY_MESSAGES` (100). Each entry is `{"role": "user"|"assistant", "content": "<Author>: <text>"}`. Author name is taken from `from_user.full_name`, `sender_chat.title`, or falls back to a generic placeholder string.
 
 ### 4.2 Counters and Timers
 
@@ -77,7 +77,7 @@ Validation failures (not a group chat, not an admin, missing argument, invalid r
 
 ## 8. Limits and Defaults
 
-- `MAX_HISTORY_MESSAGES = 50`.
+- `MAX_HISTORY_MESSAGES = 100`.
 - `MIN_MESSAGE_PERIOD = 1`, `MAX_MESSAGE_PERIOD = 500`.
 - `MIN_INACTIVITY_TIMEOUT = 5`, `MAX_INACTIVITY_TIMEOUT = 86_400` seconds (one day).
 - Environment defaults pulled once on start: `COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`.
