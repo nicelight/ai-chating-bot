@@ -19,6 +19,7 @@ from src.services.voidai_api import get_llm_response
 from src.utils.logging_helpers import notify_console
 
 from .constants import CONSOLE_PREFIX, MAX_HISTORY_MESSAGES
+from .history_registry import register_chat
 from .settings import (
     get_conversation_settings,
     get_or_create_group,
@@ -72,6 +73,8 @@ def _conversation_task_done(task: asyncio.Task) -> None:
     """Log any unhandled exception from background tasks."""
     try:
         task.result()
+    except asyncio.CancelledError:
+        logger.debug("Conversation background task cancelled")
     except Exception:
         logger.exception("Background conversation task failed")
         notify_console("Background conversation task failed; check logs.", prefix=CONSOLE_PREFIX)
@@ -98,6 +101,7 @@ async def _get_chat_data(state: FSMContext, bot: Bot, chat_id: int) -> dict[str,
 async def _update_chat_data(state: FSMContext, bot: Bot, chat_id: int, **kwargs: Any) -> None:
     """Merge new values into the chat-level conversation data."""
     key = _chat_storage_key(bot, chat_id)
+    register_chat(chat_id)
     existing = await state.storage.get_data(key) or {}
     existing.update(kwargs)
     await state.storage.set_data(key, existing)
@@ -110,6 +114,17 @@ def _get_author_name(message: Message) -> str:
     if message.sender_chat and message.sender_chat.title:
         return message.sender_chat.title
     return "бродяга"
+
+
+def _get_group_name(message: Message) -> str:
+    """Return the group's title or fall back to its chat identifier."""
+    chat = message.chat
+    if chat and chat.title:
+        return chat.title
+    full_name = getattr(chat, "full_name", None) if chat else None
+    if full_name:
+        return full_name
+    return str(chat.id if chat else "unknown")
 
 
 async def _handle_brigadier_trigger(
@@ -136,7 +151,11 @@ async def _handle_brigadier_trigger(
             action=ChatAction.TYPING,
         ):
             await asyncio.sleep(1)
-            response = await get_llm_response(role, prompt_content)
+            response = await get_llm_response(
+                role,
+                prompt_content,
+                group_name=_get_group_name(message),
+            )
 
         if not response:
             logger.error("LLM returned no response for brigadier trigger chat_id=%s", message.chat.id)
@@ -176,6 +195,8 @@ async def conversation_processing_task(
     group_id: int,
     state: FSMContext,
     initial_inactivity_timeout: int,
+    *,
+    group_name: str | None = None,
 ) -> None:
     """Background job that fires after inactivity and sends model response."""
     try:
@@ -214,7 +235,11 @@ async def conversation_processing_task(
                 chat_id=chat_id,
                 action=ChatAction.TYPING,
             ):
-                response = await get_llm_response(role, prompt_content)
+                response = await get_llm_response(
+                    role,
+                    prompt_content,
+                    group_name=group_name,
+                )
 
             if not response:
                 logger.error("LLM returned no response for inactivity trigger chat_id=%s", chat_id)
@@ -285,7 +310,11 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             action=ChatAction.TYPING,
         ):
             await asyncio.sleep(1)
-            response = await get_llm_response(role, prompt_content)
+            response = await get_llm_response(
+                role,
+                prompt_content,
+                group_name=_get_group_name(message),
+            )
 
         if not response:
             logger.error("LLM returned no response for direct reply chat_id=%s", message.chat.id)
@@ -405,6 +434,7 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
                 group_id,
                 state,
                 inactivity_timeout,
+                group_name=_get_group_name(message),
             )
         )
         task.add_done_callback(_conversation_task_done)

@@ -8,8 +8,9 @@
 import asyncio
 import logging
 import sys
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
+from typing import Optional
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -28,6 +29,8 @@ BOOTSTRAP_PREFIX = "Bootstrap"
 from src.config import BOT_TOKEN
 from src.database.database import initialize_db
 from src.handlers import common, conversation
+from src.handlers.conversation.history_registry import get_tracked_chat_ids
+from src.services.history_snapshot import dump_history_to_disk, load_history_from_disk
 from src.utils.logging_helpers import notify_console
 
 
@@ -59,13 +62,17 @@ async def main():
         logger.exception("Failed to write boot banner to log file")
     logger.info("Starting bot runtime")
 
+    bot: Optional[Bot] = None
+    storage: Optional[MemoryStorage] = None
     try:
         # Initialize the database
         await initialize_db()
 
         # Bot and dispatcher setup
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties())
+        await bot.get_me()
         storage = MemoryStorage()
+        await load_history_from_disk(bot, storage)
         # Pass the bot instance to the dispatcher so it's available in handlers
         dp = Dispatcher(storage=storage, bot=bot)
 
@@ -80,6 +87,11 @@ async def main():
         logger.exception("Fatal error during bot runtime")
         notify_console("Bot encountered a fatal error; check logs.", prefix=BOOTSTRAP_PREFIX)
         raise
+    finally:
+        if bot and storage:
+            chat_ids = get_tracked_chat_ids()
+            if chat_ids:
+                await dump_history_to_disk(bot, storage, chat_ids)
 
 if __name__ == "__main__":
     try:

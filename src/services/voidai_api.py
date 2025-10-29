@@ -10,7 +10,7 @@ API_URL = "https://api.voidai.app/v1/chat/completions"
 PROMPT_LOG_PATH = Path(__file__).resolve().parents[2] / "logs" / "final_prompt.md"
 logger = logging.getLogger(__name__)
 
-async def get_llm_response(role: str, content: str) -> str | None:
+async def get_llm_response(role: str, content: str, *, group_name: str | None = None) -> str | None:
     """
     Sends a request to the VoidAI API and returns the language model's response.
 
@@ -56,7 +56,8 @@ async def get_llm_response(role: str, content: str) -> str | None:
         notify_console("Failed to write final prompt log; see logs for details.", prefix="VoidAI")
 
     print("Sending PROPMT !")
-    logger.info("Sending prompt to VoidAI API")
+    group_label = group_name or "unknown"
+    logger.info('Sending prompt to VoidAI API group="%s"', group_label)
 
     async with aiohttp.ClientSession() as session:
         try:
