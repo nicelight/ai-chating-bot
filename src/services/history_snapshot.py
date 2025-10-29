@@ -14,7 +14,8 @@ from src.handlers.conversation.history_registry import bulk_register
 
 logger = logging.getLogger(__name__)
 
-HISTORY_DIRECTORY = Path("logs/history/for_startup")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+HISTORY_DIRECTORY = PROJECT_ROOT / "logs/chats_history/for_startup"
 HISTORY_LIMIT = 100
 
 
@@ -27,6 +28,8 @@ async def dump_history_to_disk(
 ) -> None:
     """Persist the latest chat history per chat into individual JSONL files."""
     HISTORY_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    chat_ids = list(chat_ids)
+    logger.info("Persisting history for %s chats", len(chat_ids))
     for chat_id in chat_ids:
         file_path = HISTORY_DIRECTORY / f"{chat_id}.jsonl"
         try:
@@ -36,6 +39,7 @@ async def dump_history_to_disk(
             if not history:
                 if file_path.exists():
                     file_path.unlink()
+                    logger.debug("Removed empty history file %s", file_path)
                 continue
 
             limited_history = history[-history_limit:]
@@ -46,6 +50,7 @@ async def dump_history_to_disk(
                 for entry in limited_history:
                     json.dump(entry, handle, ensure_ascii=False)
                     handle.write("\n")
+            logger.info("Wrote %s history entries to %s", len(limited_history), file_path)
         except Exception:
             logger.exception("Failed to dump history for chat_id=%s", chat_id)
 

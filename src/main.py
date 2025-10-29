@@ -20,6 +20,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 ROOT_DIR = Path(__file__).resolve().parent.parent
 LOG_DIR = ROOT_DIR / "logs"
 LOG_FILE = LOG_DIR / "bot.log"
+FINAL_PROMPT_FILE = LOG_DIR / "final_prompt.md"
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
@@ -31,6 +32,7 @@ from src.database.database import initialize_db
 from src.handlers import common, conversation
 from src.handlers.conversation.history_registry import get_tracked_chat_ids
 from src.services.history_snapshot import dump_history_to_disk, load_history_from_disk
+from src.utils.file_utils import trim_file_lines
 from src.utils.logging_helpers import notify_console
 
 
@@ -73,6 +75,7 @@ async def main():
         await bot.get_me()
         storage = MemoryStorage()
         await load_history_from_disk(bot, storage)
+        trim_file_lines(FINAL_PROMPT_FILE, 300)
         # Pass the bot instance to the dispatcher so it's available in handlers
         dp = Dispatcher(storage=storage, bot=bot)
 
@@ -91,6 +94,7 @@ async def main():
         if bot and storage:
             chat_ids = get_tracked_chat_ids()
             if chat_ids:
+                logger.info("Dumping history for chats: %s", chat_ids)
                 await dump_history_to_disk(bot, storage, chat_ids)
 
 if __name__ == "__main__":
