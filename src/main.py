@@ -75,7 +75,8 @@ async def main():
         await bot.get_me()
         storage = MemoryStorage()
         await load_history_from_disk(bot, storage)
-        trim_file_lines(FINAL_PROMPT_FILE, 300)
+        trim_file_lines(FINAL_PROMPT_FILE, 500)
+        trim_file_lines(LOG_FILE, 500)
         # Pass the bot instance to the dispatcher so it's available in handlers
         dp = Dispatcher(storage=storage, bot=bot)
 
