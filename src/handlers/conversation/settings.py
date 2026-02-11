@@ -9,7 +9,26 @@ import aiosqlite
 
 from src.config import DATABASE_PATH
 
-from .constants import DEFAULT_INACTIVITY_TIMEOUT, DEFAULT_MESSAGE_PERIOD
+from .constants import (
+    DEFAULT_INACTIVITY_TIMEOUT,
+    DEFAULT_MESSAGE_PERIOD,
+    DEFAULT_REDIRECTION_GROUP,
+    DEFAULT_REPLIES_CAP,
+)
+
+
+def normalize_group_username(raw_value: str | None) -> str | None:
+    """Normalize a Telegram group username to canonical '@name' form."""
+    if not raw_value:
+        return None
+    cleaned = raw_value.strip()
+    if not cleaned:
+        return None
+    username = cleaned[1:] if cleaned.startswith("@") else cleaned
+    username = username.strip()
+    if not username:
+        return None
+    return f"@{username.casefold()}"
 
 
 async def get_or_create_group(chat_id: int) -> int:
@@ -101,6 +120,37 @@ async def set_inactivity_timeout(group_id: int, timeout_seconds: int) -> None:
         await db.commit()
 
 
+async def set_replies_cap(group_id: int, replies_cap: int) -> None:
+    """Configure maximum direct replies per user in local history."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            """
+            INSERT INTO AiConversationSettings (group_id, replies_cap)
+            VALUES (?, ?)
+            ON CONFLICT(group_id) DO UPDATE SET replies_cap = excluded.replies_cap
+            """,
+            (group_id, replies_cap),
+        )
+        await db.commit()
+
+
+async def set_redirection_group(group_id: int, redirection_group: str) -> None:
+    """Persist canonical redirection group username."""
+    normalized = normalize_group_username(redirection_group)
+    if not normalized:
+        return
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            """
+            INSERT INTO AiConversationSettings (group_id, redirection_group)
+            VALUES (?, ?)
+            ON CONFLICT(group_id) DO UPDATE SET redirection_group = excluded.redirection_group
+            """,
+            (group_id, normalized),
+        )
+        await db.commit()
+
+
 async def get_conversation_settings(group_id: int) -> dict[str, Any]:
     """Fetch conversation settings for a group with environment defaults."""
     defaults = {
@@ -109,6 +159,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         "message_period": DEFAULT_MESSAGE_PERIOD,
         "inactivity_timeout": DEFAULT_INACTIVITY_TIMEOUT,
         "last_message_time": None,
+        "replies_cap": DEFAULT_REPLIES_CAP,
+        "redirection_group": DEFAULT_REDIRECTION_GROUP,
     }
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -120,6 +172,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
                 acs.message_period,
                 acs.inactivity_timeout,
                 acs.last_message_time,
+                acs.replies_cap,
+                acs.redirection_group,
                 g.is_conversation_active
             FROM Groups AS g
             LEFT JOIN AiConversationSettings AS acs ON acs.group_id = g.id
@@ -132,7 +186,16 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
     if not row:
         return defaults
 
-    stored_is_active, stored_message_count, stored_period, stored_timeout, last_message_time_raw, group_flag = row
+    (
+        stored_is_active,
+        stored_message_count,
+        stored_period,
+        stored_timeout,
+        last_message_time_raw,
+        stored_replies_cap,
+        stored_redirection_group,
+        group_flag,
+    ) = row
     is_active_value = stored_is_active if stored_is_active is not None else group_flag
     is_active = bool(is_active_value)
 
@@ -147,6 +210,11 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
     message_period = stored_period if stored_period and stored_period > 0 else DEFAULT_MESSAGE_PERIOD
     inactivity_timeout = stored_timeout if stored_timeout and stored_timeout > 0 else DEFAULT_INACTIVITY_TIMEOUT
     message_count_value = stored_message_count if stored_message_count is not None else 0
+    replies_cap = stored_replies_cap if stored_replies_cap and stored_replies_cap > 0 else DEFAULT_REPLIES_CAP
+    redirection_group = (
+        normalize_group_username(stored_redirection_group)
+        or DEFAULT_REDIRECTION_GROUP
+    )
 
     return {
         "is_active": is_active,
@@ -154,6 +222,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         "message_period": message_period,
         "inactivity_timeout": inactivity_timeout,
         "last_message_time": last_message_time,
+        "replies_cap": replies_cap,
+        "redirection_group": redirection_group,
     }
 
 
@@ -194,3 +264,24 @@ async def reset_message_counter(group_id: int) -> None:
             (group_id,),
         )
         await db.commit()
+
+
+async def is_global_redirection_group_chat(chat_username: str | None) -> bool:
+    """Return True when this chat is configured as redirection group in any group settings."""
+    normalized = normalize_group_username(chat_username)
+    if not normalized:
+        return False
+    if normalized == DEFAULT_REDIRECTION_GROUP:
+        return True
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        cursor = await db.execute(
+            """
+            SELECT 1
+            FROM AiConversationSettings
+            WHERE LOWER(redirection_group) = ?
+            LIMIT 1
+            """,
+            (normalized,),
+        )
+        return await cursor.fetchone() is not None

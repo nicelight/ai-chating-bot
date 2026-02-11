@@ -49,7 +49,7 @@ flowchart TD
     P -- Да --> R[_send_text_in_chunks → Telegram]
     R --> S[Добавить ответ в history, сбросить счётчик]
     C3 --> T[Статус выводится через /statusconv]
-```
+``` 
 
 ## Быстрый старт
 

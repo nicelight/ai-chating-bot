@@ -44,6 +44,8 @@ async def initialize_db():
                 message_count INTEGER DEFAULT 0,
                 message_period INTEGER,
                 inactivity_timeout INTEGER,
+                replies_cap INTEGER DEFAULT 10,
+                redirection_group TEXT DEFAULT '@deaf_gif_bot',
                 last_message_time TIMESTAMP,
                 FOREIGN KEY (group_id) REFERENCES Groups (id)
             );
@@ -65,6 +67,12 @@ async def initialize_db():
             await db.execute("ALTER TABLE AiConversationSettings ADD COLUMN message_period INTEGER;")
         if "inactivity_timeout" not in settings_columns:
             await db.execute("ALTER TABLE AiConversationSettings ADD COLUMN inactivity_timeout INTEGER;")
+        if "replies_cap" not in settings_columns:
+            await db.execute("ALTER TABLE AiConversationSettings ADD COLUMN replies_cap INTEGER DEFAULT 10;")
+        if "redirection_group" not in settings_columns:
+            await db.execute(
+                "ALTER TABLE AiConversationSettings ADD COLUMN redirection_group TEXT DEFAULT '@deaf_gif_bot';"
+            )
 
         # Sync the group activity flag with conversation settings state
         await db.execute(
@@ -79,6 +87,13 @@ async def initialize_db():
                 is_conversation_active,
                 0
             );
+            """
+        )
+        await db.execute(
+            """
+            UPDATE AiConversationSettings
+            SET replies_cap = COALESCE(replies_cap, 10),
+                redirection_group = COALESCE(redirection_group, '@deaf_gif_bot')
             """
         )
 

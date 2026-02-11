@@ -14,6 +14,7 @@ from typing import Optional
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
 # Ensure the project root is on sys.path when the file is executed directly
@@ -72,6 +73,7 @@ async def main():
 
         # Bot and dispatcher setup
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties())
+        # bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN)) не работает, когда бот отправляет код. 
         await bot.get_me()
         storage = MemoryStorage()
         await load_history_from_disk(bot, storage)

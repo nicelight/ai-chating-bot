@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import re
+
 from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.types import Message
 
 from .constants import (
+    ADMIN_STATUSES,
     ADMIN_ONLY_MESSAGE,
     MAX_INACTIVITY_TIMEOUT,
     MAX_MESSAGE_PERIOD,
+    MAX_REPLIES_CAP,
     MIN_INACTIVITY_TIMEOUT,
     MIN_MESSAGE_PERIOD,
+    MIN_REPLIES_CAP,
 )
 from .settings import (
     get_conversation_settings,
@@ -22,11 +27,14 @@ from .settings import (
     set_goal,
     set_inactivity_timeout,
     set_message_period,
+    set_redirection_group,
+    set_replies_cap,
     set_role,
 )
 from .utils import is_user_admin
 
 router = Router()
+GROUP_USERNAME_PATTERN = r"[A-Za-z0-9_]{5,32}"
 
 
 def _ensure_group_chat(message: Message) -> bool:
@@ -36,9 +44,39 @@ def _ensure_group_chat(message: Message) -> bool:
 
 async def _ensure_admin(message: Message, bot: Bot) -> bool:
     """Return True when the sender is an admin in the chat."""
+    if message.sender_chat and message.sender_chat.id == message.chat.id:
+        # Commands sent on behalf of the same group/supergroup come from admins.
+        return True
     if not message.from_user:
         return False
     return await is_user_admin(bot, message.chat.id, message.from_user.id)
+
+
+def _parse_redirection_group(raw_value: str) -> str | None:
+    """Extract canonical @groupname from supported input formats."""
+    value = raw_value.strip()
+    if not value:
+        return None
+
+    if value.startswith("@"):
+        username = value[1:].strip()
+        if re.fullmatch(GROUP_USERNAME_PATTERN, username):
+            return f"@{username.casefold()}"
+        return None
+
+    t_me_match = re.fullmatch(rf"https?://t\.me/({GROUP_USERNAME_PATTERN})/?", value, flags=re.IGNORECASE)
+    if t_me_match:
+        return f"@{t_me_match.group(1).casefold()}"
+
+    web_match = re.fullmatch(
+        rf"https?://web\.telegram\.org/k/#@({GROUP_USERNAME_PATTERN})/?",
+        value,
+        flags=re.IGNORECASE,
+    )
+    if web_match:
+        return f"@{web_match.group(1).casefold()}"
+
+    return None
 
 
 @router.message(Command("startconv"))
@@ -206,7 +244,136 @@ async def cmd_status_conversation(message: Message) -> None:
             f"Bot is {active_text}.\n"
             f"Responds after: {settings['message_period']} messages.\n"
             f"Inactivity timeout: {settings['inactivity_timeout']} seconds.\n"
+            f"Replies cap: {settings['replies_cap']} direct replies per user.\n"
+            f"Redirection group: {settings['redirection_group']}\n"
             f"Current role: {role_display}\n"
             f"Current goal: {goal_display}"
+        )
+    )
+
+
+@router.message(Command("repliescap"))
+async def cmd_set_replies_cap(message: Message, bot: Bot) -> None:
+    """Configure per-user direct reply cap before redirect message appears."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    parts = (message.text or "").split(maxsplit=1)
+    raw_value = parts[1].strip() if len(parts) > 1 else ""
+    if not raw_value:
+        settings = await get_conversation_settings(group_id)
+        await message.answer(
+            f"Current replies cap is {settings['replies_cap']}. Use `/repliescap <{MIN_REPLIES_CAP}-{MAX_REPLIES_CAP}>`."
+        )
+        return
+
+    try:
+        replies_cap = int(raw_value)
+    except ValueError:
+        await message.answer(f"A whole number is required. Example: `/repliescap {MIN_REPLIES_CAP}`.")
+        return
+
+    if not (MIN_REPLIES_CAP <= replies_cap <= MAX_REPLIES_CAP):
+        await message.answer(
+            f"Allowed values range from {MIN_REPLIES_CAP} to {MAX_REPLIES_CAP}."
+        )
+        return
+
+    await set_replies_cap(group_id, replies_cap)
+    await message.answer(f"Replies cap updated: {replies_cap}.")
+
+
+@router.message(Command("redirgroup"))
+async def cmd_set_redirection_group(message: Message, bot: Bot) -> None:
+    """Configure public redirection group used by anti-flood direct-reply rule."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    parts = (message.text or "").split(maxsplit=1)
+    raw_value = parts[1].strip() if len(parts) > 1 else ""
+    if not raw_value:
+        settings = await get_conversation_settings(group_id)
+        await message.answer(
+            (
+                f"Current redirection group: {settings['redirection_group']}.\n"
+                "Use `/redirgroup @groupname`, `/redirgroup https://t.me/groupname` "
+                "or `/redirgroup https://web.telegram.org/k/#@groupname`."
+            )
+        )
+        return
+
+    redirection_group = _parse_redirection_group(raw_value)
+    if not redirection_group:
+        await message.answer(
+            "Invalid format. Use @groupname, https://t.me/groupname or https://web.telegram.org/k/#@groupname."
+        )
+        return
+
+    try:
+        target_chat = await bot.get_chat(redirection_group)
+    except Exception:
+        await message.answer(
+            f"Failed to access {redirection_group}. Make sure this public group exists and the bot is a member."
+        )
+        return
+
+    if target_chat.type not in {"group", "supergroup"}:
+        await message.answer(f"{redirection_group} is not a group or supergroup.")
+        return
+
+    try:
+        me = await bot.get_me()
+        bot_member = await bot.get_chat_member(target_chat.id, me.id)
+    except Exception:
+        await message.answer(
+            f"Failed to verify bot permissions in {redirection_group}. Make sure the bot is an admin there."
+        )
+        return
+
+    if bot_member.status not in ADMIN_STATUSES:
+        await message.answer(f"The bot must be an admin in {redirection_group}.")
+        return
+
+    try:
+        await bot.send_message(target_chat.id, "я тут за старшего")
+    except Exception:
+        await message.answer(
+            f"The bot cannot send messages in {redirection_group}. Check group permissions."
+        )
+        return
+
+    await set_redirection_group(group_id, redirection_group)
+    await message.answer(f"Redirection group updated: {redirection_group}.")
+
+
+@router.message(Command("help"))
+async def cmd_help(message: Message) -> None:
+    """Show command reference for conversation mode configuration."""
+    await message.answer(
+        (
+            "Commands:\n"
+            "/start - basic bot greeting.\n"
+            "/startconv (admin) - enable conversation mode.\n"
+            "/stopconv (admin) - disable conversation mode.\n"
+            "/role <persona> (admin) - set role/persona.\n"
+            "/goal <text> (admin) - set conversation goal.\n"
+            "/periodmsg <n> (admin) - respond after n messages.\n"
+            "/stillsec <seconds> (admin) - inactivity timeout before proactive reply.\n"
+            "/repliescap <2..20> (admin) - direct reply cap per user.\n"
+            "/redirgroup <target> (admin) - set redirect group by @groupname or supported links.\n"
+            "/statusconv - show current conversation settings.\n"
+            "/help - show this help."
         )
     )

@@ -36,6 +36,7 @@ ai-chating-bot/
 |  |     |- utils.py
 |  |- services/
 |  |  |- __init__.py
+|  |  |- history_snapshot.py
 |  |  |- prompt_builder.py
 |  |  |- voidai_api.py
 |  |- utils/
@@ -58,6 +59,7 @@ ai-chating-bot/
   - `constants.py` — Shared limits, defaults, admin role set.
   - `utils.py` — Admin detection and bot display name caching.
 - `src/services/prompt_builder.py` — Assembles the final prompt using specs under `spec/prompting/`.
+- `src/services/history_snapshot.py` — Handles saving and loading chat history to/from `chats_history_dump.json`.
 - `src/services/voidai_api.py` — Sends prompts to the VoidAI API and returns model responses.
 - `src/utils/logging_helpers.py` — Provides `notify_console` for consistent stderr notifications.
 

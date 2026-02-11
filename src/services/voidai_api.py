@@ -55,7 +55,7 @@ async def get_llm_response(role: str, content: str, *, group_name: str | None = 
         logger.exception("Failed to write final prompt log")
         notify_console("Failed to write final prompt log; see logs for details.", prefix="VoidAI")
 
-    print("Sending PROPMT !")
+    print("\n\n \t\t\tSending PROPMT ! \n")
     group_label = group_name or "unknown"
     logger.info('Sending prompt to VoidAI API group="%s"', group_label)
 

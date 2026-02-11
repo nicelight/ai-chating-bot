@@ -33,6 +33,12 @@ Validation failures (not a group chat, not an admin, missing argument, invalid r
 - Lightweight migrations inside `initialize_db()` ensure columns exist and sync `Groups.is_conversation_active` from stored settings.
 - Settings readers (`get_conversation_settings`, `get_role_and_goal`) fall back to environment defaults (`COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`) and `role = "You are a helpful assistant."`, `goal = ""`.
 
+### 3.1 History Persistence (JSON Snapshot)
+
+- **On Shutdown**: The bot dumps the in-memory `MemoryStorage` history for all active chats to `chats_history_dump.json`. This ensures conversation continuity across restarts.
+- **On Startup**: The bot loads this file back into memory.
+- **Log Maintenance**: To prevent indefinite growth, `logs/bot.log` and `logs/final_prompt.md` are truncated to the last 500 lines on every startup (`trim_file_lines`).
+
 ## 4. Message Flow
 
 ### 4.1 History Management

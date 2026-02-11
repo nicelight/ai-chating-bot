@@ -24,6 +24,7 @@ from .settings import (
     get_conversation_settings,
     get_or_create_group,
     get_role_and_goal,
+    is_global_redirection_group_chat,
     reset_message_counter,
     update_message_counter_and_time,
 )
@@ -39,6 +40,10 @@ chat_processing_locks: dict[int, asyncio.Lock] = {}
 CHUNK_SIZE = 4000
 SEND_DELAY_SECONDS = 2
 BRIGADIER_TRIGGER = "бригадир"
+REDIRECT_REPLY_MESSAGE_TEMPLATE = (
+    "Давайте не будем флудить тут, предлагаю переместить наше общение в группу {redirection_group}, "
+    "где я буду Вашим покорным слугой сколь душе заблагорассудится :)"
+)
 
 
 async def _send_text_in_chunks(
@@ -125,6 +130,40 @@ def _get_group_name(message: Message) -> str:
     if full_name:
         return full_name
     return str(chat.id if chat else "unknown")
+
+
+def _get_author_id(message: Message) -> int | None:
+    """Return a stable sender identifier for users and sender chats."""
+    if message.from_user:
+        return message.from_user.id
+    if message.sender_chat:
+        return message.sender_chat.id
+    return None
+
+
+def _extract_message_text(message: Message) -> str:
+    """Extract text payload used for history and prompting."""
+    if message.text:
+        return message.text
+    if message.caption:
+        return message.caption
+    return ""
+
+
+def _count_user_direct_replies(history: list[dict[str, Any]], author_id: int | None) -> int:
+    """Count prior direct replies to bot from the same author in current history window."""
+    if author_id is None:
+        return 0
+
+    count = 0
+    for entry in history:
+        if entry.get("role") != "user":
+            continue
+        if entry.get("author_id") != author_id:
+            continue
+        if entry.get("is_reply_to_bot") is True:
+            count += 1
+    return count
 
 
 async def _handle_brigadier_trigger(
@@ -280,8 +319,45 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
         history = data.get("history") or []
         pending_history = data.get("pending_history") or []
 
+        message_text = _extract_message_text(message)
+        if not message_text.strip():
+            logger.info(
+                "Direct reply without text/caption ignored chat_id=%s msg_id=%s",
+                message.chat.id,
+                message.message_id,
+            )
+            return
+
+        author_id = _get_author_id(message)
+        is_global_redirection_chat = await is_global_redirection_group_chat(message.chat.username)
+        if not is_global_redirection_chat:
+            previous_direct_replies = _count_user_direct_replies(history, author_id)
+            if previous_direct_replies >= settings["replies_cap"]:
+                redirect_message = REDIRECT_REPLY_MESSAGE_TEMPLATE.format(
+                    redirection_group=settings["redirection_group"]
+                )
+                await _send_text_in_chunks(
+                    bot,
+                    message.chat.id,
+                    redirect_message,
+                    reply_to_message_id=message.message_id,
+                )
+                logger.info(
+                    "Direct reply blocked by replies_cap chat_id=%s author_id=%s previous_direct_replies=%s cap=%s",
+                    message.chat.id,
+                    author_id,
+                    previous_direct_replies,
+                    settings["replies_cap"],
+                )
+                return
+
         author_name = _get_author_name(message)
-        message_entry = {"role": "user", "content": f"{author_name}: {message.text}"}
+        message_entry = {
+            "role": "user",
+            "content": f"{author_name}: {message_text}",
+            "author_id": author_id,
+            "is_reply_to_bot": True,
+        }
         updated_history = (history + [message_entry])[-MAX_HISTORY_MESSAGES:]
         updated_pending = (pending_history + [message_entry])[-MAX_HISTORY_MESSAGES:]
         await _update_chat_data(
@@ -356,13 +432,7 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
         is_active = settings["is_active"]
         msg_count = settings["message_count"]
         message_period = max(settings["message_period"], 1)
-        author_id = (
-            message.from_user.id
-            if message.from_user
-            else message.sender_chat.id
-            if message.sender_chat
-            else None
-        )
+        author_id = _get_author_id(message)
         logger.info(
             "Group message received chat_id=%s user_id=%s msg_id=%s is_active=%s msg_count=%s period=%s",
             message.chat.id,
@@ -393,8 +463,22 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
         history = data.get("history") or []
         pending_history = data.get("pending_history") or []
 
+        message_text = _extract_message_text(message)
+        if not message_text.strip():
+            logger.info(
+                "Group message without text/caption ignored chat_id=%s msg_id=%s",
+                message.chat.id,
+                message.message_id,
+            )
+            return
+
         author_name = _get_author_name(message)
-        message_entry = {"role": "user", "content": f"{author_name}: {message.text}"}
+        message_entry = {
+            "role": "user",
+            "content": f"{author_name}: {message_text}",
+            "author_id": author_id,
+            "is_reply_to_bot": False,
+        }
         updated_history = (history + [message_entry])[-MAX_HISTORY_MESSAGES:]
         updated_pending = (pending_history + [message_entry])[-MAX_HISTORY_MESSAGES:]
         await _update_chat_data(
