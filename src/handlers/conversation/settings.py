@@ -8,6 +8,7 @@ from typing import Any
 import aiosqlite
 
 from src.config import DATABASE_PATH
+from src.contracts.telegram import normalize_group_username as normalize_telegram_group_username
 
 from .constants import (
     DEFAULT_INACTIVITY_TIMEOUT,
@@ -19,16 +20,7 @@ from .constants import (
 
 def normalize_group_username(raw_value: str | None) -> str | None:
     """Normalize a Telegram group username to canonical '@name' form."""
-    if not raw_value:
-        return None
-    cleaned = raw_value.strip()
-    if not cleaned:
-        return None
-    username = cleaned[1:] if cleaned.startswith("@") else cleaned
-    username = username.strip()
-    if not username:
-        return None
-    return f"@{username.casefold()}"
+    return normalize_telegram_group_username(raw_value)
 
 
 async def get_or_create_group(chat_id: int) -> int:

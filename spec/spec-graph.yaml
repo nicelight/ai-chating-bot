@@ -1,0 +1,38 @@
+version: 1
+
+description: >
+  Specification dependency graph. This graph describes dependencies between
+  spec artifacts only; it does not describe runtime control flow.
+
+allowed_edges:
+  - "schema -> schema"
+  - "api -> schema"
+  - "event -> schema"
+  - "policy -> api"
+  - "api -> errors"
+
+nodes:
+  - type: api
+    path: spec/api/telegram-interface.yaml
+  - type: schema
+    path: spec/schemas/conversation-session-core.json
+  - type: schema
+    path: spec/schemas/group-control-profile-core.json
+  - type: schema
+    path: spec/schemas/spam-assessment-core.json
+  - type: errors
+    path: spec/errors/errors.yaml
+
+edges:
+  - from: spec/api/telegram-interface.yaml
+    to: spec/schemas/conversation-session-core.json
+    type: uses
+  - from: spec/api/telegram-interface.yaml
+    to: spec/schemas/group-control-profile-core.json
+    type: uses
+  - from: spec/api/telegram-interface.yaml
+    to: spec/schemas/spam-assessment-core.json
+    type: uses
+  - from: spec/api/telegram-interface.yaml
+    to: spec/errors/errors.yaml
+    type: uses

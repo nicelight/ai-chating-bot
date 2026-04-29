@@ -1,6 +1,10 @@
 {
   "version": "0.1.0",
   "released_at": "2025-10-08",
+  "status": "legacy",
+  "scope": "legacy contracts reference metadata",
+  "superseded_by": "spec/VERSION.json",
+  "conflict_policy": "Superseded by the canonical spec-layer metadata in spec/VERSION.json. Do not use this file to override canonical L1 API, schemas, errors, architecture, or scope.",
   "changes": [
     {
       "scope": "api",

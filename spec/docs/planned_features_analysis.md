@@ -1,3 +1,5 @@
+> Status banner: Future feature analysis, non-canonical. Canonical artifacts win on conflict; read `spec/README.md`, `spec/intent.md`, `spec/architecture.md`, and `spec/l1-scope.md` first.
+
 # Анализ реализации новых функций с LangChain
 
 **Цель**: Детальная проработка архитектуры для внедрения Tools, RAG (Arduino + Закреп) и Аналитики.

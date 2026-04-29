@@ -14,7 +14,23 @@ from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import Message
 from aiogram.utils.chat_action import ChatActionSender
 
-from src.services.prompt_builder import build_prompt_content
+from src.infrastructure.telegram.message_sender import send_text_in_chunks
+from src.slices.conversation_assistant.application.history import (
+    drop_processed_pending,
+    is_brigadier_trigger,
+    is_no_reply_response,
+)
+from src.slices.conversation_assistant.application.message_flow import (
+    clear_processed_pending,
+    count_user_direct_replies,
+    decide_model_response,
+    finalize_assistant_response,
+    plan_direct_reply,
+    plan_group_message,
+    plan_inactivity_response,
+    plan_name_trigger,
+)
+from src.services.prompt_builder import PromptPayload, build_prompt
 from src.services.voidai_api import get_llm_response
 from src.utils.logging_helpers import notify_console
 
@@ -37,9 +53,6 @@ router = Router()
 # In-memory lock to prevent overlapping processing per chat
 chat_processing_locks: dict[int, asyncio.Lock] = {}
 
-CHUNK_SIZE = 4000
-SEND_DELAY_SECONDS = 2
-BRIGADIER_TRIGGER = "бригадир"
 REDIRECT_REPLY_MESSAGE_TEMPLATE = (
     "Давайте не будем флудить тут, предлагаю переместить наше общение в группу {redirection_group}, "
     "где я буду Вашим покорным слугой сколь душе заблагорассудится :)"
@@ -53,25 +66,13 @@ async def _send_text_in_chunks(
     *,
     reply_to_message_id: int | None = None,
 ) -> None:
-    """Deliver text to Telegram in fixed-size chunks with a delay between sends."""
-    if not text:
-        return
-
-    chunks = [text[i : i + CHUNK_SIZE] for i in range(0, len(text), CHUNK_SIZE)]
-    if not chunks:
-        return
-
-    if "```" in chunks[0]:
-        if not chunks[0].endswith("\n"):
-            chunks[0] += "\n"
-        chunks[0] += "```"
-
-    for idx, chunk in enumerate(chunks):
-        await asyncio.sleep(SEND_DELAY_SECONDS)
-        send_kwargs: dict[str, int] = {}
-        if idx == 0 and reply_to_message_id is not None:
-            send_kwargs["reply_to_message_id"] = reply_to_message_id
-        await bot.send_message(chat_id, chunk, **send_kwargs)
+    """Compatibility wrapper for the infrastructure Telegram sender."""
+    await send_text_in_chunks(
+        bot,
+        chat_id,
+        text,
+        reply_to_message_id=reply_to_message_id,
+    )
 
 
 def _conversation_task_done(task: asyncio.Task) -> None:
@@ -86,10 +87,44 @@ def _conversation_task_done(task: asyncio.Task) -> None:
 
 
 def _is_brigadier_trigger(text: str | None) -> bool:
-    """Return True when the text contains only the brigadier keyword."""
-    if not text:
-        return False
-    return text.strip().casefold() == BRIGADIER_TRIGGER
+    """Return True when the text contains the brigadier keyword as a word."""
+    return is_brigadier_trigger(text)
+
+
+def _is_no_reply_response(text: str) -> bool:
+    """Return True when the model explicitly chose not to speak."""
+    return is_no_reply_response(text)
+
+
+def _drop_processed_pending(
+    current_pending: list[dict[str, Any]],
+    processed_pending: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Remove the pending entries covered by a processed snapshot."""
+    return drop_processed_pending(current_pending, processed_pending, MAX_HISTORY_MESSAGES)
+
+
+async def _request_llm_response(
+    bot: Bot,
+    chat_id: int,
+    prompt: PromptPayload,
+    *,
+    group_name: str | None = None,
+    delay_before_request: float = 0,
+) -> str | None:
+    """Show typing and request a model response for a prepared prompt."""
+    async with ChatActionSender(
+        bot=bot,
+        chat_id=chat_id,
+        action=ChatAction.TYPING,
+    ):
+        if delay_before_request > 0:
+            await asyncio.sleep(delay_before_request)
+        return await get_llm_response(
+            prompt.system,
+            prompt.user,
+            group_name=group_name,
+        )
 
 
 def _chat_storage_key(bot: Bot, chat_id: int) -> StorageKey:
@@ -152,18 +187,7 @@ def _extract_message_text(message: Message) -> str:
 
 def _count_user_direct_replies(history: list[dict[str, Any]], author_id: int | None) -> int:
     """Count prior direct replies to bot from the same author in current history window."""
-    if author_id is None:
-        return 0
-
-    count = 0
-    for entry in history:
-        if entry.get("role") != "user":
-            continue
-        if entry.get("author_id") != author_id:
-            continue
-        if entry.get("is_reply_to_bot") is True:
-            count += 1
-    return count
+    return count_user_direct_replies(history, author_id)
 
 
 async def _handle_brigadier_trigger(
@@ -176,50 +200,87 @@ async def _handle_brigadier_trigger(
     try:
         data = await _get_chat_data(state, bot, message.chat.id)
         history = data.get("history") or []
-        relevant_history = history[-MAX_HISTORY_MESSAGES:]
+        pending_history = data.get("pending_history") or []
+        trigger_plan = plan_name_trigger(
+            history=history,
+            author_name=_get_author_name(message),
+            message_text=_extract_message_text(message),
+            author_id=_get_author_id(message),
+            message_id=message.message_id,
+            max_history_messages=MAX_HISTORY_MESSAGES,
+        )
+        if trigger_plan.entry is not None:
+            await _update_chat_data(state, bot, message.chat.id, history=trigger_plan.history)
 
         await update_message_counter_and_time(group_id)
 
         role, goal = await get_role_and_goal(group_id)
-        prompt_content = build_prompt_content(goal=goal, history=relevant_history, mode="initiative")
+        prompt = build_prompt(
+            role=role,
+            goal=goal,
+            history=trigger_plan.relevant_history,
+            mode=trigger_plan.prompt_mode,
+        )
         bot_display_name = await get_bot_display_name(bot)
 
-        async with ChatActionSender(
+        response = await _request_llm_response(
             bot=bot,
             chat_id=message.chat.id,
-            action=ChatAction.TYPING,
-        ):
-            await asyncio.sleep(1)
-            response = await get_llm_response(
-                role,
-                prompt_content,
-                group_name=_get_group_name(message),
-            )
+            prompt=prompt,
+            group_name=_get_group_name(message),
+            delay_before_request=1,
+        )
 
-        if not response:
+        response_decision = decide_model_response(
+            response,
+            mode=trigger_plan.prompt_mode,
+            allows_no_reply=prompt.allows_no_reply,
+        )
+
+        if response_decision.action == "missing":
             logger.error("LLM returned no response for brigadier trigger chat_id=%s", message.chat.id)
             notify_console("LLM returned no response for brigadier trigger; check logs.", prefix=CONSOLE_PREFIX)
+            await reset_message_counter(group_id)
             return
 
+        if response_decision.action == "skip":
+            await reset_message_counter(group_id)
+            logger.info("LLM chose no reply for brigadier trigger chat_id=%s", message.chat.id)
+            return
+
+        if response_decision.used_fallback:
+            logger.warning("LLM returned no-reply marker in name-trigger mode chat_id=%s", message.chat.id)
+        response_text = response_decision.text or ""
+
         try:
-            await _send_text_in_chunks(
+            await send_text_in_chunks(
                 bot,
                 message.chat.id,
-                response,
+                response_text,
             )
         except Exception:
             logger.exception("Failed to send AI response for brigadier trigger chat_id=%s", message.chat.id)
             notify_console("Failed to send AI response for brigadier trigger; check logs.", prefix=CONSOLE_PREFIX)
+            await reset_message_counter(group_id)
             return
 
-        assistant_entry = {"role": "assistant", "content": f"{bot_display_name}: {response}"}
-        final_history = (history + [assistant_entry])[-MAX_HISTORY_MESSAGES:]
+        current_data = await _get_chat_data(state, bot, message.chat.id)
+        current_history = current_data.get("history") or []
+        current_pending = current_data.get("pending_history") or []
+        finalization = finalize_assistant_response(
+            current_history=current_history,
+            current_pending=current_pending,
+            processed_pending=pending_history,
+            bot_display_name=bot_display_name,
+            response_text=response_text,
+            max_history_messages=MAX_HISTORY_MESSAGES,
+        )
         await _update_chat_data(
             state,
             bot,
             message.chat.id,
-            history=final_history,
-            pending_history=[],
+            history=finalization.history,
+            pending_history=finalization.pending_history,
         )
         await reset_message_counter(group_id)
         logger.info("Handled brigadier trigger chat_id=%s", message.chat.id)
@@ -259,42 +320,94 @@ async def conversation_processing_task(
             data = await _get_chat_data(state, bot, chat_id)
             history = data.get("history") or []
             pending_history = data.get("pending_history") or []
+            inactivity_plan = plan_inactivity_response(
+                history=history,
+                pending_history=pending_history,
+                max_history_messages=MAX_HISTORY_MESSAGES,
+            )
 
-            if not pending_history:
+            if inactivity_plan is None:
                 logger.info("No pending history to respond with chat_id=%s", chat_id)
                 return
 
-            relevant_history = history[-MAX_HISTORY_MESSAGES:]
-
             bot_display_name = await get_bot_display_name(bot)
             role, goal = await get_role_and_goal(group_id)
-            prompt_content = build_prompt_content(goal=goal, history=relevant_history, mode="initiative")
-            async with ChatActionSender(
+            prompt = build_prompt(
+                role=role,
+                goal=goal,
+                history=inactivity_plan.relevant_history,
+                mode=inactivity_plan.prompt_mode,
+            )
+            response = await _request_llm_response(
                 bot=bot,
                 chat_id=chat_id,
-                action=ChatAction.TYPING,
-            ):
-                response = await get_llm_response(
-                    role,
-                    prompt_content,
-                    group_name=group_name,
-                )
+                prompt=prompt,
+                group_name=group_name,
+            )
 
-            if not response:
+            response_decision = decide_model_response(
+                response,
+                mode=inactivity_plan.prompt_mode,
+                allows_no_reply=prompt.allows_no_reply,
+            )
+
+            if response_decision.action == "missing":
                 logger.error("LLM returned no response for inactivity trigger chat_id=%s", chat_id)
                 notify_console("LLM returned no response for inactivity trigger; check logs.", prefix=CONSOLE_PREFIX)
                 return
 
+            latest_settings = await get_conversation_settings(group_id)
+            latest_msg_time = latest_settings["last_message_time"]
+            if latest_msg_time and latest_msg_time > last_msg_time:
+                logger.info("New activity arrived during LLM response, aborting send chat_id=%s", chat_id)
+                return
+
+            if response_decision.action == "skip":
+                current_data = await _get_chat_data(state, bot, chat_id)
+                current_pending = current_data.get("pending_history") or []
+                await _update_chat_data(
+                    state,
+                    bot,
+                    chat_id,
+                    pending_history=clear_processed_pending(
+                        current_pending=current_pending,
+                        processed_pending=inactivity_plan.processed_pending,
+                        max_history_messages=MAX_HISTORY_MESSAGES,
+                    ),
+                )
+                logger.info("LLM chose no reply for inactivity trigger chat_id=%s", chat_id)
+                await reset_message_counter(group_id)
+                return
+
+            if response_decision.used_fallback:
+                logger.warning("LLM returned no-reply marker in non-inactivity mode chat_id=%s", chat_id)
+            response_text = response_decision.text or ""
+
             try:
-                await _send_text_in_chunks(bot, chat_id, response)
+                await send_text_in_chunks(bot, chat_id, response_text)
             except Exception:
                 logger.exception("Failed to send AI response chat_id=%s", chat_id)
                 notify_console("Failed to send AI response; check logs.", prefix=CONSOLE_PREFIX)
                 return
 
-            assistant_entry = {"role": "assistant", "content": f"{bot_display_name}: {response}"}
-            updated_history = (history + [assistant_entry])[-MAX_HISTORY_MESSAGES:]
-            await _update_chat_data(state, bot, chat_id, history=updated_history, pending_history=[])
+            current_data = await _get_chat_data(state, bot, chat_id)
+            current_history = current_data.get("history") or []
+            current_pending = current_data.get("pending_history") or []
+            finalization = finalize_assistant_response(
+                current_history=current_history,
+                current_pending=current_pending,
+                processed_pending=inactivity_plan.processed_pending,
+                bot_display_name=bot_display_name,
+                response_text=response_text,
+                max_history_messages=MAX_HISTORY_MESSAGES,
+            )
+            await _update_chat_data(
+                state,
+                bot,
+                chat_id,
+                history=finalization.history,
+                pending_history=finalization.pending_history,
+            )
             logger.info("Sent AI response and cleared pending history chat_id=%s", chat_id)
             await reset_message_counter(group_id)
     except Exception:
@@ -306,7 +419,11 @@ async def conversation_processing_task(
 async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> None:
     """Handle direct replies to the bot with an immediate model response."""
     try:
-        if not message.reply_to_message or message.reply_to_message.from_user.id != bot.id:
+        if (
+            not message.reply_to_message
+            or not message.reply_to_message.from_user
+            or message.reply_to_message.from_user.id != bot.id
+        ):
             return
 
         group_id = await get_or_create_group(message.chat.id)
@@ -317,7 +434,6 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
 
         data = await _get_chat_data(state, bot, message.chat.id)
         history = data.get("history") or []
-        pending_history = data.get("pending_history") or []
 
         message_text = _extract_message_text(message)
         if not message_text.strip():
@@ -329,93 +445,107 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             return
 
         author_id = _get_author_id(message)
-        is_global_redirection_chat = await is_global_redirection_group_chat(message.chat.username)
-        if not is_global_redirection_chat:
-            previous_direct_replies = _count_user_direct_replies(history, author_id)
-            if previous_direct_replies >= settings["replies_cap"]:
-                redirect_message = REDIRECT_REPLY_MESSAGE_TEMPLATE.format(
-                    redirection_group=settings["redirection_group"]
-                )
-                await _send_text_in_chunks(
-                    bot,
-                    message.chat.id,
-                    redirect_message,
-                    reply_to_message_id=message.message_id,
-                )
-                logger.info(
-                    "Direct reply blocked by replies_cap chat_id=%s author_id=%s previous_direct_replies=%s cap=%s",
-                    message.chat.id,
-                    author_id,
-                    previous_direct_replies,
-                    settings["replies_cap"],
-                )
-                return
-
         author_name = _get_author_name(message)
-        message_entry = {
-            "role": "user",
-            "content": f"{author_name}: {message_text}",
-            "author_id": author_id,
-            "is_reply_to_bot": True,
-        }
-        updated_history = (history + [message_entry])[-MAX_HISTORY_MESSAGES:]
-        updated_pending = (pending_history + [message_entry])[-MAX_HISTORY_MESSAGES:]
+        is_global_redirection_chat = await is_global_redirection_group_chat(message.chat.username)
+        direct_plan = plan_direct_reply(
+            history=history,
+            author_name=author_name,
+            message_text=message_text,
+            author_id=author_id,
+            message_id=message.message_id,
+            replies_cap=settings["replies_cap"],
+            is_redirection_group_chat=is_global_redirection_chat,
+            max_history_messages=MAX_HISTORY_MESSAGES,
+        )
+
+        if direct_plan.action == "redirect":
+            redirect_message = REDIRECT_REPLY_MESSAGE_TEMPLATE.format(
+                redirection_group=settings["redirection_group"]
+            )
+            await send_text_in_chunks(
+                bot,
+                message.chat.id,
+                redirect_message,
+                reply_to_message_id=message.message_id,
+            )
+            logger.info(
+                "Direct reply blocked by replies_cap chat_id=%s author_id=%s previous_direct_replies=%s cap=%s",
+                message.chat.id,
+                author_id,
+                direct_plan.previous_direct_replies,
+                settings["replies_cap"],
+            )
+            return
+
         await _update_chat_data(
             state,
             bot,
             message.chat.id,
-            history=updated_history,
-            pending_history=updated_pending,
+            history=direct_plan.history,
         )
 
         await update_message_counter_and_time(group_id)
 
         role, goal = await get_role_and_goal(group_id)
-        prompt_content = build_prompt_content(
+        prompt = build_prompt(
+            role=role,
             goal=goal,
-            history=updated_history,
-            mode="direct",
-            reply_user=author_name,
+            history=direct_plan.history,
+            mode=direct_plan.prompt_mode,
+            reply_user=direct_plan.reply_user,
         )
 
         bot_display_name = await get_bot_display_name(bot)
 
-        async with ChatActionSender(
+        response = await _request_llm_response(
             bot=bot,
             chat_id=message.chat.id,
-            action=ChatAction.TYPING,
-        ):
-            await asyncio.sleep(1)
-            response = await get_llm_response(
-                role,
-                prompt_content,
-                group_name=_get_group_name(message),
-            )
+            prompt=prompt,
+            group_name=_get_group_name(message),
+            delay_before_request=1,
+        )
 
-        if not response:
+        response_decision = decide_model_response(
+            response,
+            mode=direct_plan.prompt_mode,
+            allows_no_reply=prompt.allows_no_reply,
+        )
+
+        if response_decision.action == "missing":
             logger.error("LLM returned no response for direct reply chat_id=%s", message.chat.id)
             notify_console("LLM returned no response for direct reply; check logs.", prefix=CONSOLE_PREFIX)
+            await reset_message_counter(group_id)
             return
 
+        if response_decision.used_fallback:
+            logger.warning("LLM returned no-reply marker in direct mode chat_id=%s", message.chat.id)
+        response_text = response_decision.text or ""
+
         try:
-            await _send_text_in_chunks(
+            await send_text_in_chunks(
                 bot,
                 message.chat.id,
-                response,
+                response_text,
                 reply_to_message_id=message.message_id,
             )
         except Exception:
             logger.exception("Failed to send AI response chat_id=%s", message.chat.id)
             notify_console("Failed to send AI response; check logs.", prefix=CONSOLE_PREFIX)
+            await reset_message_counter(group_id)
             return
-        assistant_entry = {"role": "assistant", "content": f"{bot_display_name}: {response}"}
-        final_history = (updated_history + [assistant_entry])[-MAX_HISTORY_MESSAGES:]
+        current_data = await _get_chat_data(state, bot, message.chat.id)
+        current_history = current_data.get("history") or []
+        finalization = finalize_assistant_response(
+            current_history=current_history,
+            bot_display_name=bot_display_name,
+            response_text=response_text,
+            max_history_messages=MAX_HISTORY_MESSAGES,
+        )
         await _update_chat_data(
             state,
             bot,
             message.chat.id,
-            history=final_history,
-            pending_history=[],
+            history=finalization.history,
         )
         await reset_message_counter(group_id)
     except Exception:
@@ -464,7 +594,16 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
         pending_history = data.get("pending_history") or []
 
         message_text = _extract_message_text(message)
-        if not message_text.strip():
+        message_plan = plan_group_message(
+            history=history,
+            pending_history=pending_history,
+            author_name=_get_author_name(message),
+            message_text=message_text,
+            author_id=author_id,
+            message_id=message.message_id,
+            max_history_messages=MAX_HISTORY_MESSAGES,
+        )
+        if message_plan.action == "ignore_empty":
             logger.info(
                 "Group message without text/caption ignored chat_id=%s msg_id=%s",
                 message.chat.id,
@@ -472,27 +611,18 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
             )
             return
 
-        author_name = _get_author_name(message)
-        message_entry = {
-            "role": "user",
-            "content": f"{author_name}: {message_text}",
-            "author_id": author_id,
-            "is_reply_to_bot": False,
-        }
-        updated_history = (history + [message_entry])[-MAX_HISTORY_MESSAGES:]
-        updated_pending = (pending_history + [message_entry])[-MAX_HISTORY_MESSAGES:]
         await _update_chat_data(
             state,
             bot,
             message.chat.id,
-            history=updated_history,
-            pending_history=updated_pending,
+            history=message_plan.history,
+            pending_history=message_plan.pending_history,
         )
         logger.info(
             "Appended message to history chat_id=%s user_id=%s history_len=%s",
             message.chat.id,
             author_id,
-            len(updated_history),
+            len(message_plan.history),
         )
 
         await update_message_counter_and_time(group_id)

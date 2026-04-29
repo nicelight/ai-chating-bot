@@ -1,0 +1,89 @@
+# L1 Scope
+
+## Selected Vertical Slices
+
+L1.0 focuses on three vertical slices:
+
+| Slice | Capability | L1.0 role |
+| --- | --- | --- |
+| `conversation_assistant` | AI assistant answers direct calls and speaks after useful inactivity windows. | Current product core; must remain traceable. |
+| `admin_control` | Admins configure group behaviour and inspect status. | Operator control surface for current and future slices. |
+| `anti_spam` | Detect spam-like behaviour using deterministic and AI-based signals. | First safety slice for future growth. |
+
+Out of L1.0 scope:
+
+- `moderation`;
+- `participant_game`;
+- broad observability contracts beyond what is needed to inspect core decisions.
+
+## Candidate Domain Core
+
+The first L1.0 core should stay limited to 2-3 entities. Proposed entities:
+
+| Key entity | Owner | Where described |
+| --- | --- | --- |
+| `ConversationSession` | `conversation_assistant` | `spec/schemas/conversation-session-core.json` |
+| `GroupControlProfile` | `admin_control` | `spec/schemas/group-control-profile-core.json` |
+| `SpamAssessment` | `anti_spam` | `spec/schemas/spam-assessment-core.json` |
+
+## Core Entity Rationale
+
+The 2-3 entities that appear to be the L1.0 core are:
+
+- `ConversationSession`: captures the active group conversation capability, including assistant activation, goal/persona context, cadence, and history-related state.
+- `GroupControlProfile`: captures admin-owned configuration and controls that affect one Telegram group.
+- `SpamAssessment`: captures the observable result of anti-spam evaluation for a message or participant action.
+
+These entities are confirmed as the first L1.0 core and are described by `spec/schemas/*core*.json`.
+
+## Open Questions (P0)
+
+| ID | Status | Question | Why it blocks progress |
+| --- | --- | --- | --- |
+| L1-Q1 | resolved | Are `ConversationSession`, `GroupControlProfile`, and `SpamAssessment` the right first three L1 core entities? Answer: yes. | Core schemas must be limited to three artifacts. A wrong entity set will force churn in schema names, traceability, and future API contracts. |
+| L1-Q2 | resolved | What is the L1 API surface for this bot? Answer: Telegram commands/messages. | API contracts must describe the observable bot interface, not an accidental transport that the product does not expose. |
+| L1-Q3 | resolved | Does L1.0 need a separate anti-spam policy artifact? Answer: no, not yet. | Policy artifacts should be introduced only when verdict/action rules need to be stable independently from schemas and API contracts. |
+| L1-Q4 | resolved | Is L1 draft approved for stabilization? Answer: yes. | Stabilization tightens schema and API constraints and should only happen after the draft direction is accepted. |
+
+## API Surface Decision
+
+The L1 API surface is `Telegram commands/messages`.
+
+API artifacts under `spec/api/` describe Telegram bot interactions as public product contracts. They do not imply that the bot exposes an HTTP REST server.
+
+Public Telegram commands include `/help` and `/statusconv`. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, and `/redirgroup`, require a Telegram group admin actor.
+
+The literal conversation assistant name trigger for L1.0 is `бригадир`.
+
+## Policy Decision
+
+L1.0 does not introduce a separate `spec/policies/` artifact for anti-spam.
+
+Anti-spam is represented by:
+
+- `spec/schemas/spam-assessment-core.json`;
+- the Telegram interaction contract in `spec/api/telegram-interface.yaml`;
+- shared errors in `spec/errors/errors.yaml`.
+
+A dedicated anti-spam policy can be added later when verdict/action rules need to become stable product rules rather than draft capability shape.
+
+## Stabilization Decision
+
+L1.0 is approved for stabilization.
+
+Stabilization rules:
+
+- core schemas should reject unknown top-level fields;
+- nested objects should reject unknown fields unless an explicit extension point is required;
+- string identifiers should have bounded lengths and stable patterns;
+- Telegram interaction contracts should expose allowed error codes for each operation;
+- `spec/spec-graph.yaml` should contain all schema, API, and error artifacts introduced in L1.0.
+
+## Current-Compatible Control Decisions
+
+L1.0 intentionally models current observable group-control behaviour where it differs from broader target possibilities:
+
+- `/repliescap` is constrained to the runtime/legacy-compatible range `2..20`.
+- `redirection_group` is the current public Telegram group username form, for example `@groupname`, rather than a Telegram integer chat id.
+
+These are compatibility decisions for the L1.0 canonical layer. They do not introduce a target behaviour change during the code refactor.

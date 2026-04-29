@@ -1,0 +1,48 @@
+{
+  "version": "0.2.0",
+  "released_at": "2026-04-29",
+  "status": "draft-stabilized",
+  "scope": "canonical spec-layer",
+  "supersedes": [
+    "spec/contracts/VERSION.json"
+  ],
+  "conflict_policy": "When legacy/reference files under spec/docs/ or spec/contracts/ conflict with canonical artifacts indexed by spec/README.md, the canonical artifacts win.",
+  "changes": [
+    {
+      "scope": "architecture",
+      "type": "add",
+      "description": "Introduced layered monolith architecture organized around vertical slices."
+    },
+    {
+      "scope": "l0",
+      "type": "add",
+      "description": "Added product intent with goals, non-goals, constraints, assumptions, risks, and resolved L1.0 scope decision."
+    },
+    {
+      "scope": "l1",
+      "type": "add",
+      "description": "Added L1.0 scope for conversation_assistant, admin_control, and anti_spam."
+    },
+    {
+      "scope": "schemas",
+      "type": "add",
+      "description": "Added stabilized core schemas for ConversationSession, GroupControlProfile, and SpamAssessment."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added Telegram commands/messages interaction contract."
+    },
+    {
+      "scope": "errors",
+      "type": "add",
+      "description": "Added shared errors dictionary for L1 API contracts."
+    }
+  ],
+  "semver_policy": {
+    "major": "breaking changes to canonical schemas, API contracts, or architectural boundaries",
+    "minor": "backward-compatible feature additions or new spec artifacts",
+    "patch": "backward-compatible corrections, clarifications, and documentation updates"
+  },
+  "canonical_entrypoint": "spec/README.md"
+}

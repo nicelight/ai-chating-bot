@@ -1,5 +1,7 @@
 # Bot Command Interface Contract
 
+> Legacy/reference notice: this file is retained as a historical command reference from the current implementation. The canonical Telegram commands/messages API is `spec/api/telegram-interface.yaml`, with shared errors in `spec/errors/errors.yaml` and related L1 scope in `spec/l1-scope.md`. If this file conflicts with those canonical artifacts, the canonical artifacts win.
+
 **Version**: 1.0
 **Source**: `src/handlers/conversation/commands.py`
 
@@ -20,8 +22,12 @@ This document defines the public command interface exposed by the Telegram bot. 
 | `/goal` | `<text>` | Admin | Set the conversation goal. | "Goal updated." | "Provide a goal after the command..." |
 | `/periodmsg` | `<int>` | Admin | Set reply frequency (msgs). Range: 1-500. | "The bot will respond after {n} messages." | "A whole number is required..." / "Allowed values range..." |
 | `/stillsec` | `<int>` | Admin | Set inactivity timeout (sec). Range: 5-86400. | "Inactivity timeout updated: {n} seconds." | "A whole number is required..." / "Allowed values range..." |
+| `/repliescap` | `<int>` | Admin | Set direct reply cap per user. Range: 2-20. | "Replies cap updated: {n}." | "A whole number is required..." / "Allowed values range..." |
+| `/redirgroup` | `<target>` | Admin | Set redirection group for reply anti-flood. Accepts `@groupname`, `https://t.me/groupname`, `https://web.telegram.org/k/#@groupname`. | "Redirection group updated: {group}." | "Invalid format..." / "Failed to access..." / "The bot must be an admin..." |
 | `/statusconv` | None | Any | View current settings. | "Bot is {status}..." | "This command is only available in group chats." |
+| `/help` | None | Any | Show command reference for conversation mode. | "Commands: ..." | (N/A) |
 
 ## Constraints
 *   **Message Period**: 1 to 500 messages.
 *   **Inactivity Timeout**: 5 to 86,400 seconds (24 hours).
+*   **Replies Cap**: 2 to 20 direct replies per user (in the current history window).

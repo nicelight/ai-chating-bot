@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import re
-
 from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.types import Message
+from src.contracts.telegram import parse_public_group_username
+from src.slices.admin_control.application.admin_policy import (
+    can_mutate_group_configuration,
+    status_has_admin_rights,
+)
 
 from .constants import (
-    ADMIN_STATUSES,
     ADMIN_ONLY_MESSAGE,
     MAX_INACTIVITY_TIMEOUT,
     MAX_MESSAGE_PERIOD,
@@ -34,7 +36,6 @@ from .settings import (
 from .utils import is_user_admin
 
 router = Router()
-GROUP_USERNAME_PATTERN = r"[A-Za-z0-9_]{5,32}"
 
 
 def _ensure_group_chat(message: Message) -> bool:
@@ -44,39 +45,24 @@ def _ensure_group_chat(message: Message) -> bool:
 
 async def _ensure_admin(message: Message, bot: Bot) -> bool:
     """Return True when the sender is an admin in the chat."""
-    if message.sender_chat and message.sender_chat.id == message.chat.id:
+    sender_chat_id = message.sender_chat.id if message.sender_chat else None
+    user_id = message.from_user.id if message.from_user else None
+    if can_mutate_group_configuration(
+        chat_id=message.chat.id,
+        sender_chat_id=sender_chat_id,
+        user_id=user_id,
+        user_member_status=None,
+    ):
         # Commands sent on behalf of the same group/supergroup come from admins.
         return True
-    if not message.from_user:
+    if user_id is None:
         return False
-    return await is_user_admin(bot, message.chat.id, message.from_user.id)
+    return await is_user_admin(bot, message.chat.id, user_id)
 
 
 def _parse_redirection_group(raw_value: str) -> str | None:
     """Extract canonical @groupname from supported input formats."""
-    value = raw_value.strip()
-    if not value:
-        return None
-
-    if value.startswith("@"):
-        username = value[1:].strip()
-        if re.fullmatch(GROUP_USERNAME_PATTERN, username):
-            return f"@{username.casefold()}"
-        return None
-
-    t_me_match = re.fullmatch(rf"https?://t\.me/({GROUP_USERNAME_PATTERN})/?", value, flags=re.IGNORECASE)
-    if t_me_match:
-        return f"@{t_me_match.group(1).casefold()}"
-
-    web_match = re.fullmatch(
-        rf"https?://web\.telegram\.org/k/#@({GROUP_USERNAME_PATTERN})/?",
-        value,
-        flags=re.IGNORECASE,
-    )
-    if web_match:
-        return f"@{web_match.group(1).casefold()}"
-
-    return None
+    return parse_public_group_username(raw_value)
 
 
 @router.message(Command("startconv"))
@@ -342,7 +328,7 @@ async def cmd_set_redirection_group(message: Message, bot: Bot) -> None:
         )
         return
 
-    if bot_member.status not in ADMIN_STATUSES:
+    if not status_has_admin_rights(bot_member.status):
         await message.answer(f"The bot must be an admin in {redirection_group}.")
         return
 

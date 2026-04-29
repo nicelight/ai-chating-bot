@@ -1,0 +1,396 @@
+openapi: 3.1.0
+info:
+  title: Telegram Bot Interaction Contract
+  version: 0.1.0
+  description: >
+    L1 API contract for the observable Telegram commands/messages interface.
+    This document describes bot interactions, not an HTTP server exposed by the runtime.
+
+x-interface-kind: telegram-bot
+x-owned-slices:
+  - conversation_assistant
+  - admin_control
+  - anti_spam
+
+paths:
+  /telegram/commands/public:
+    post:
+      operationId: handlePublicCommand
+      summary: Handle public bot commands that do not require admin privileges.
+      description: >
+        Represents public Telegram commands such as /help and /statusconv.
+        /statusconv is available to non-admin actors in group and supergroup chats.
+      x-telegram-interaction: command
+      x-idempotent: true
+      x-idempotency-note: >
+        Public commands are read/help interactions and do not mutate group
+        configuration or conversation state.
+      x-error-codes:
+        - E400_INVALID_INPUT
+        - E503_TELEGRAM_PROVIDER_ERROR
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublicCommand"
+      responses:
+        "200":
+          description: Command accepted and bot response produced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicCommandResult"
+        "400":
+          description: Invalid command syntax or argument.
+          x-error-codes:
+            - E400_INVALID_INPUT
+        "503":
+          description: Telegram provider operation failed.
+          x-error-codes:
+            - E503_TELEGRAM_PROVIDER_ERROR
+
+  /telegram/commands/admin-control:
+    post:
+      operationId: handleAdminControlCommand
+      summary: Handle mutating admin commands for group control.
+      description: >
+        Represents admin-only Telegram commands such as /startconv, /stopconv,
+        /role, /goal, /periodmsg, /stillsec, /repliescap, and /redirgroup.
+      x-telegram-interaction: command
+      x-admin-required: true
+      x-idempotent: false
+      x-idempotency-note: >
+        This grouped command surface includes state mutations where repeated
+        calls may update state or perform Telegram permission checks.
+      x-error-codes:
+        - E400_INVALID_INPUT
+        - E403_ADMIN_REQUIRED
+        - E409_CONFLICT
+        - E503_TELEGRAM_PROVIDER_ERROR
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminControlCommand"
+      responses:
+        "200":
+          description: Command accepted and bot response produced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminControlCommandResult"
+        "400":
+          description: Invalid command syntax or argument.
+          x-error-codes:
+            - E400_INVALID_INPUT
+        "403":
+          description: Admin-only command was issued by a non-admin actor.
+          x-error-codes:
+            - E403_ADMIN_REQUIRED
+        "409":
+          description: Command conflicts with the current group control state.
+          x-error-codes:
+            - E409_CONFLICT
+        "503":
+          description: Telegram provider operation failed.
+          x-error-codes:
+            - E503_TELEGRAM_PROVIDER_ERROR
+
+  /telegram/messages/conversation:
+    post:
+      operationId: handleConversationMessage
+      summary: Handle group text messages for the conversation assistant.
+      description: >
+        Represents incoming Telegram group messages, direct replies to the bot,
+        name-trigger messages using the literal trigger "бригадир", and regular
+        messages that may contribute to an inactivity response.
+      x-telegram-interaction: message
+      x-idempotent: false
+      x-idempotency-note: >
+        Replaying a message may append duplicate history entries or produce a
+        duplicate assistant response unless the application layer adds a
+        message-id deduplication policy.
+      x-error-codes:
+        - E400_INVALID_INPUT
+        - E423_CONVERSATION_INACTIVE
+        - E429_RATE_LIMITED
+        - E502_LLM_PROVIDER_ERROR
+        - E503_TELEGRAM_PROVIDER_ERROR
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TelegramConversationMessage"
+      responses:
+        "200":
+          description: Message processed; a bot response may or may not be produced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationMessageResult"
+        "400":
+          description: Invalid message shape.
+          x-error-codes:
+            - E400_INVALID_INPUT
+        "423":
+          description: Conversation assistant is inactive for the group.
+          x-error-codes:
+            - E423_CONVERSATION_INACTIVE
+        "429":
+          description: Direct reply or message interaction exceeded configured limits.
+          x-error-codes:
+            - E429_RATE_LIMITED
+        "502":
+          description: LLM provider failed or returned unusable output.
+          x-error-codes:
+            - E502_LLM_PROVIDER_ERROR
+        "503":
+          description: Telegram provider operation failed.
+          x-error-codes:
+            - E503_TELEGRAM_PROVIDER_ERROR
+
+  /telegram/messages/spam-assessment:
+    post:
+      operationId: assessTelegramMessageSpam
+      summary: Produce an anti-spam assessment for a Telegram message or participant action.
+      description: >
+        Represents the future anti-spam evaluation surface for group messages
+        and participant actions. The result is a SpamAssessment contract object.
+      x-telegram-interaction: message-assessment
+      x-idempotent: false
+      x-idempotency-note: >
+        Initial L1 does not guarantee that repeated assessment of the same
+        target is idempotent because AI-based signals and policy versions may
+        change.
+      x-error-codes:
+        - E400_INVALID_INPUT
+        - E422_POLICY_REJECTED
+        - E429_RATE_LIMITED
+        - E502_LLM_PROVIDER_ERROR
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TelegramSpamAssessmentInput"
+      responses:
+        "200":
+          description: Anti-spam assessment produced.
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/spam-assessment-core.json"
+        "400":
+          description: Invalid assessment input.
+          x-error-codes:
+            - E400_INVALID_INPUT
+        "422":
+          description: Assessment rejected by anti-spam policy.
+          x-error-codes:
+            - E422_POLICY_REJECTED
+        "429":
+          description: Anti-spam assessment is rate limited.
+          x-error-codes:
+            - E429_RATE_LIMITED
+        "502":
+          description: LLM provider failed or returned unusable output.
+          x-error-codes:
+            - E502_LLM_PROVIDER_ERROR
+
+components:
+  schemas:
+    TelegramActor:
+      type: object
+      required:
+        - telegram_chat_id
+      additionalProperties: false
+      properties:
+        telegram_user_id:
+          type: integer
+        telegram_chat_id:
+          type: integer
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        sender_chat_id:
+          type: integer
+
+    PublicCommand:
+      type: object
+      required:
+        - command
+        - telegram_chat_id
+        - actor
+      additionalProperties: false
+      properties:
+        command:
+          type: string
+          enum:
+            - help
+            - statusconv
+        telegram_chat_id:
+          type: integer
+        actor:
+          $ref: "#/components/schemas/TelegramActor"
+
+    PublicCommandResult:
+      type: object
+      required:
+        - outcome
+        - visible_reply
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum:
+            - accepted
+            - rejected
+        visible_reply:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        group_control_profile:
+          $ref: "../schemas/group-control-profile-core.json"
+        conversation_session:
+          $ref: "../schemas/conversation-session-core.json"
+
+    AdminControlCommand:
+      type: object
+      required:
+        - command
+        - telegram_chat_id
+        - actor
+      additionalProperties: false
+      properties:
+        command:
+          type: string
+          enum:
+            - startconv
+            - stopconv
+            - role
+            - goal
+            - periodmsg
+            - stillsec
+            - repliescap
+            - redirgroup
+        telegram_chat_id:
+          type: integer
+        actor:
+          $ref: "#/components/schemas/TelegramActor"
+        argument_text:
+          type: string
+          maxLength: 4096
+        affects:
+          $ref: "../schemas/group-control-profile-core.json"
+
+    AdminControlCommandResult:
+      type: object
+      required:
+        - outcome
+        - visible_reply
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum:
+            - accepted
+            - rejected
+            - no_change
+        visible_reply:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        group_control_profile:
+          $ref: "../schemas/group-control-profile-core.json"
+        conversation_session:
+          $ref: "../schemas/conversation-session-core.json"
+
+    TelegramConversationMessage:
+      type: object
+      required:
+        - telegram_chat_id
+        - telegram_message_id
+        - actor
+        - text
+      additionalProperties: false
+      properties:
+        telegram_chat_id:
+          type: integer
+        telegram_message_id:
+          type: integer
+        actor:
+          $ref: "#/components/schemas/TelegramActor"
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        reply_to_bot:
+          type: boolean
+        contains_name_trigger:
+          type: boolean
+          description: True when text contains the configured literal assistant name trigger.
+        name_trigger:
+          type: string
+          const: "бригадир"
+          description: Literal assistant name trigger recognized in group messages.
+        conversation_session:
+          $ref: "../schemas/conversation-session-core.json"
+
+    ConversationMessageResult:
+      type: object
+      required:
+        - outcome
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum:
+            - ignored
+            - stored
+            - response_sent
+            - response_suppressed
+            - redirected
+        visible_reply:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        conversation_session:
+          $ref: "../schemas/conversation-session-core.json"
+
+    TelegramSpamAssessmentInput:
+      type: object
+      required:
+        - telegram_chat_id
+        - target
+        - actor
+      additionalProperties: false
+      properties:
+        telegram_chat_id:
+          type: integer
+        actor:
+          $ref: "#/components/schemas/TelegramActor"
+        target:
+          type: object
+          required:
+            - type
+          additionalProperties: false
+          properties:
+            type:
+              type: string
+              enum:
+                - message
+                - participant_action
+            telegram_message_id:
+              type: integer
+            telegram_user_id:
+              type: integer
+            text:
+              type: string
+              minLength: 1
+              maxLength: 4096
+        group_control_profile:
+          $ref: "../schemas/group-control-profile-core.json"

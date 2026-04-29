@@ -1,5 +1,7 @@
 # VoidAI External Service Contract
 
+> Reference notice: this file describes the upstream VoidAI-compatible provider integration used by the implementation. It is not the canonical public product API. The canonical L1 product API is `spec/api/telegram-interface.yaml`; canonical L1 schemas are in `spec/schemas/`; shared errors are in `spec/errors/errors.yaml`. If this file conflicts with canonical L1 artifacts, the canonical artifacts win.
+
 **Version**: 1.0
 **Source**: `src/services/voidai_api.py`
 
@@ -10,20 +12,21 @@ This document defines the contract for the upstream LLM service provider `VoidAI
 *   **Endpoint**: `POST https://api.voidai.app/v1/chat/completions`
 *   **Auth Header**: `Authorization: Bearer <VOIDAI_API_KEY>`
 *   **Content-Type**: `application/json`
+*   **Timeout**: total 120s, connect 15s, socket read 120s
 
 ## Request Schema
 
 ```json
 {
-  "model": "gpt-4o-mini",  // Configurable via VOIDAI_MODEL env var
+  "model": "gpt-4o-mini",  // Configurable via VOIDAI_MODEL env var (default comes from src/config.py)
   "messages": [
     {
       "role": "system",
-      "content": "<string>" // Derived from AiConversationSettings.role
+      "content": "<string>" // PromptPayload.system: group role + stable behaviour rules + shared answer rules
     },
     {
       "role": "user",
-      "content": "<string>" // Constructed prompt from history + goal + rules
+      "content": "<string>" // PromptPayload.user: goal + history + one mode-specific instruction block
     }
   ]
 }
@@ -45,4 +48,5 @@ This document defines the contract for the upstream LLM service provider `VoidAI
 
 ## Error Handling
 *   **Non-200 Status**: Logged as error, returns `None` to internal logic.
-*   **Network Exception**: Logged as exception, returns `None`.
+*   **Network/Timeout Exception**: Logged as exception, returns `None`.
+*   **No-op Marker**: For inactivity prompts only, the internal caller may suppress Telegram output when the successful response content is exactly `__NO_REPLY__`.

@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/schemas/spam-assessment-core.json",
+  "title": "SpamAssessment",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Observable anti-spam assessment for a message or participant action in a Telegram group.",
+  "required": [
+    "id",
+    "assessment_key",
+    "created_at",
+    "owner",
+    "actor",
+    "target",
+    "verdict",
+    "confidence",
+    "recommended_action"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 160,
+      "description": "Stable technical identifier of the spam assessment."
+    },
+    "assessment_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:(message:[0-9]+|participant:[0-9]+):spam-assessment$",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Business key for one assessment, for example telegram-group:<chat_id>:message:<message_id>:spam-assessment."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "owner": {
+      "type": "object",
+      "required": [
+        "type",
+        "telegram_chat_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "telegram_group"
+        },
+        "telegram_chat_id": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "actor": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "system",
+            "admin",
+            "assistant"
+          ]
+        },
+        "telegram_user_id": {
+          "type": "integer"
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": [
+        "type",
+        "telegram_chat_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "message",
+            "participant_action"
+          ]
+        },
+        "telegram_chat_id": {
+          "type": "integer"
+        },
+        "telegram_message_id": {
+          "type": "integer"
+        },
+        "telegram_user_id": {
+          "type": "integer"
+        }
+      }
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "suspicious",
+        "spam",
+        "needs_review"
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "reasons": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+      }
+    },
+    "recommended_action": {
+      "type": "string",
+      "enum": [
+        "none",
+        "warn",
+        "hide",
+        "delete",
+        "restrict",
+        "escalate_to_admin"
+      ]
+    }
+  }
+}

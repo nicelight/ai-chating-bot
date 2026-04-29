@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+import re
+from typing import Literal
+
+from src.contracts._validation import (
+    validate_const,
+    validate_enum,
+    validate_identifier,
+    validate_pattern,
+    validate_unique,
+)
+from src.contracts.telegram import TelegramGroupOwner, is_public_group_username
+
+
+_PROFILE_KEY_PATTERN = re.compile(r"^telegram-group:-?[0-9]+:control$")
+_CONTROLLED_SLICES = {"conversation_assistant", "admin_control", "anti_spam"}
+_ADMIN_ROLES = {"creator", "administrator"}
+
+ControlledSlice = Literal["conversation_assistant", "admin_control", "anti_spam"]
+AdminRole = Literal["creator", "administrator"]
+
+
+@dataclass(frozen=True)
+class AdminPolicy:
+    configuration_requires_admin: Literal[True] = True
+    accepted_admin_roles: tuple[AdminRole, ...] | None = None
+
+    def __post_init__(self) -> None:
+        validate_const(
+            "configuration_requires_admin",
+            self.configuration_requires_admin,
+            True,
+        )
+        if self.accepted_admin_roles is None:
+            return
+        if len(self.accepted_admin_roles) < 1:
+            raise ValueError("accepted_admin_roles must contain at least 1 item")
+        validate_unique("accepted_admin_roles", self.accepted_admin_roles)
+        for role in self.accepted_admin_roles:
+            validate_enum("accepted_admin_roles", role, _ADMIN_ROLES)
+
+
+@dataclass(frozen=True)
+class GroupControlProfile:
+    id: str
+    profile_key: str
+    created_at: datetime
+    owner: TelegramGroupOwner
+    telegram_chat_id: int
+    controlled_slices: tuple[ControlledSlice, ...]
+    admin_policy: AdminPolicy
+    status_visible_to_members: bool | None = None
+    replies_cap: int | None = None
+    redirection_group: str | None = None
+
+    def __post_init__(self) -> None:
+        validate_identifier("id", self.id, max_length=128)
+        validate_pattern(
+            "profile_key",
+            self.profile_key,
+            _PROFILE_KEY_PATTERN,
+            min_length=1,
+            max_length=128,
+        )
+        if len(self.controlled_slices) < 1:
+            raise ValueError("controlled_slices must contain at least 1 item")
+        validate_unique("controlled_slices", self.controlled_slices)
+        for controlled_slice in self.controlled_slices:
+            validate_enum("controlled_slices", controlled_slice, _CONTROLLED_SLICES)
+        if self.replies_cap is not None and not 2 <= self.replies_cap <= 20:
+            raise ValueError("replies_cap must be between 2 and 20")
+        if (
+            self.redirection_group is not None
+            and not is_public_group_username(self.redirection_group)
+        ):
+            raise ValueError(
+                "redirection_group must match ^@[A-Za-z0-9_]{5,32}$"
+            )

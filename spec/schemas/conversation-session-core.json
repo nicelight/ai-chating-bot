@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/schemas/conversation-session-core.json",
+  "title": "ConversationSession",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Core state of the AI conversation assistant for one Telegram group.",
+  "required": [
+    "id",
+    "session_key",
+    "created_at",
+    "owner",
+    "telegram_chat_id",
+    "assistant_status",
+    "cadence"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Stable technical identifier of the conversation session."
+    },
+    "session_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:conversation$",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Business key for one group conversation assistant session, for example telegram-group:<chat_id>:conversation."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "owner": {
+      "type": "object",
+      "required": [
+        "type",
+        "telegram_chat_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "telegram_group"
+        },
+        "telegram_chat_id": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "telegram_chat_id": {
+      "type": "integer",
+      "description": "Telegram group or supergroup identifier."
+    },
+    "assistant_status": {
+      "type": "string",
+      "enum": [
+        "inactive",
+        "active",
+        "suspended"
+      ]
+    },
+    "role": {
+      "type": "string",
+      "maxLength": 4000,
+      "description": "Group-specific persona seed for the assistant."
+    },
+    "goal": {
+      "type": "string",
+      "maxLength": 4000,
+      "description": "Group-specific conversation goal."
+    },
+    "cadence": {
+      "type": "object",
+      "required": [
+        "message_period",
+        "inactivity_timeout_seconds"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "message_period": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "inactivity_timeout_seconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 86400
+        }
+      }
+    },
+    "history_window_limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "default": 100
+    },
+    "name_trigger": {
+      "type": "string",
+      "const": "бригадир",
+      "description": "Literal assistant name trigger recognized in group messages."
+    },
+    "last_message_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

@@ -1,3 +1,5 @@
+> Status banner: Future architecture analysis, non-canonical. Canonical artifacts win on conflict; read `spec/README.md`, `spec/intent.md`, `spec/architecture.md`, and `spec/l1-scope.md` first.
+
 # Анализ архитектуры: Агенты и Инструменты (Tools)
 
 **Статус**: Черновик / Анализ

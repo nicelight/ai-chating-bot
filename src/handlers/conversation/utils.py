@@ -7,7 +7,7 @@ from typing import Optional
 
 from aiogram import Bot
 
-from .constants import ADMIN_STATUSES
+from src.slices.admin_control.application.admin_policy import status_has_admin_rights
 
 logger = logging.getLogger(__name__)
 
@@ -35,4 +35,4 @@ async def is_user_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
         )
         return False
 
-    return member.status in ADMIN_STATUSES
+    return status_has_admin_rights(member.status)

@@ -1,0 +1,1 @@
+"""Anti-spam vertical slice."""

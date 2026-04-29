@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/schemas/group-control-profile-core.json",
+  "title": "GroupControlProfile",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Admin-owned control profile for one Telegram group.",
+  "required": [
+    "id",
+    "profile_key",
+    "created_at",
+    "owner",
+    "telegram_chat_id",
+    "controlled_slices",
+    "admin_policy"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Stable technical identifier of the group control profile."
+    },
+    "profile_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:control$",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Business key for the group control profile, for example telegram-group:<chat_id>:control."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "owner": {
+      "type": "object",
+      "required": [
+        "type",
+        "telegram_chat_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "telegram_group"
+        },
+        "telegram_chat_id": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "telegram_chat_id": {
+      "type": "integer",
+      "description": "Telegram group or supergroup identifier."
+    },
+    "controlled_slices": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "conversation_assistant",
+          "admin_control",
+          "anti_spam"
+        ]
+      }
+    },
+    "admin_policy": {
+      "type": "object",
+      "required": [
+        "configuration_requires_admin"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "configuration_requires_admin": {
+          "type": "boolean",
+          "const": true
+        },
+        "accepted_admin_roles": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": [
+              "creator",
+              "administrator"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "status_visible_to_members": {
+      "type": "boolean",
+      "description": "Whether non-admin group members may inspect the current control state."
+    },
+    "replies_cap": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 20,
+      "description": "Maximum number of direct reply/name-trigger assistant responses allowed within the runtime limit window."
+    },
+    "redirection_group": {
+      "type": "string",
+      "pattern": "^@[A-Za-z0-9_]{5,32}$",
+      "description": "Canonical public Telegram group username, for example @groupname, where assistant responses may be redirected when the group is configured for redirection."
+    }
+  }
+}

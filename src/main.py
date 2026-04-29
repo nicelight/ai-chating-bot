@@ -30,8 +30,8 @@ BOOTSTRAP_PREFIX = "Bootstrap"
 
 from src.config import BOT_TOKEN
 from src.database.database import initialize_db
-from src.handlers import common, conversation
-from src.handlers.conversation.history_registry import get_tracked_chat_ids
+from src.infrastructure.telegram.history import get_tracked_chat_ids
+from src.infrastructure.telegram.routes import build_application_router
 from src.services.history_snapshot import dump_history_to_disk, load_history_from_disk
 from src.utils.file_utils import trim_file_lines
 from src.utils.logging_helpers import notify_console
@@ -83,8 +83,7 @@ async def main():
         dp = Dispatcher(storage=storage, bot=bot)
 
         # Register handlers (routers)
-        dp.include_router(common.router)
-        dp.include_router(conversation.router)
+        dp.include_router(build_application_router())
 
         # Start polling
         await bot.delete_webhook(drop_pending_updates=True)

@@ -1,0 +1,38 @@
+version: 1
+
+errors:
+  E400_INVALID_INPUT:
+    http: 400
+    meaning: "Request or command input has an invalid format."
+
+  E403_ADMIN_REQUIRED:
+    http: 403
+    meaning: "The actor is not allowed to mutate group configuration."
+
+  E404_NOT_FOUND:
+    http: 404
+    meaning: "The requested entity does not exist."
+
+  E409_CONFLICT:
+    http: 409
+    meaning: "The requested change conflicts with the current entity state."
+
+  E423_CONVERSATION_INACTIVE:
+    http: 423
+    meaning: "The conversation assistant is disabled for the group."
+
+  E429_RATE_LIMITED:
+    http: 429
+    meaning: "The actor exceeded a configured interaction or anti-spam limit."
+
+  E422_POLICY_REJECTED:
+    http: 422
+    meaning: "The input is syntactically valid but rejected by a product policy."
+
+  E502_LLM_PROVIDER_ERROR:
+    http: 502
+    meaning: "The upstream LLM provider failed or returned an unusable response."
+
+  E503_TELEGRAM_PROVIDER_ERROR:
+    http: 503
+    meaning: "Telegram API access failed or the bot cannot complete the requested operation."

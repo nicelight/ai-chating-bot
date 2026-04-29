@@ -8,13 +8,14 @@ from src.utils.logging_helpers import notify_console
 API_URL = "https://api.voidai.app/v1/chat/completions"
 # PROMPT_LOG_PATH = Path(__file__).resolve().parents[2] / "spec" / "prompting" / "final_prompt.md"
 PROMPT_LOG_PATH = Path(__file__).resolve().parents[2] / "logs" / "final_prompt.md"
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=120, connect=15, sock_read=120)
 logger = logging.getLogger(__name__)
 
-async def get_llm_response(role: str, content: str, *, group_name: str | None = None) -> str | None:
+async def get_llm_response(system_prompt: str, content: str, *, group_name: str | None = None) -> str | None:
     """
     Sends a request to the VoidAI API and returns the language model's response.
 
-    :param role: The system role for the language model.
+    :param system_prompt: The system prompt for the language model.
     :param content: The composed prompt content sent as a single user message.
     :return: The text of the model's response, or None if an error occurs.
     """
@@ -24,7 +25,7 @@ async def get_llm_response(role: str, content: str, *, group_name: str | None = 
     }
 
     messages = [
-        {"role": "system", "content": role},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": content},
     ]
 
@@ -40,7 +41,7 @@ async def get_llm_response(role: str, content: str, *, group_name: str | None = 
         "",
         "",
         f"ПРОМПТ ОТПРАВЛЯЕТСЯ В {datetime.now().isoformat()}",
-        f"role: {role}",
+        f"system: {system_prompt}",
         f"content: {content}",
         "",
         "",
@@ -59,7 +60,7 @@ async def get_llm_response(role: str, content: str, *, group_name: str | None = 
     group_label = group_name or "unknown"
     logger.info('Sending prompt to VoidAI API group="%s"', group_label)
 
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(timeout=REQUEST_TIMEOUT) as session:
         try:
             async with session.post(API_URL, headers=headers, json=payload) as response:
                 if response.status == 200:

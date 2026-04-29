@@ -1,0 +1,13 @@
+.git
+.memory
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.venv
+logs/
+data/
+db.sqlite3
+src/db.sqlite3
+*.sqlite3
+.env
+

@@ -1,3 +1,5 @@
+> Status banner: Current SQLite implementation reference. Canonical artifacts win on conflict; read `spec/README.md`, `spec/l1-scope.md`, `spec/l1-trace.md`, and the canonical entity schemas in `spec/schemas/` first.
+
 # Database Schema
 
 The bot uses SQLite via `aiosqlite`. The file path is controlled by `DATABASE_PATH` (default `db.sqlite3`). Tables are created and migrated in `src/database/database.py::initialize_db`.
@@ -55,6 +57,8 @@ At runtime only `Groups` and `AiConversationSettings` are touched. The other tab
 | `message_count` | INTEGER | DEFAULT 0 | Number of messages since last reply. |
 | `message_period` | INTEGER | NULL | Override for `/periodmsg`. |
 | `inactivity_timeout` | INTEGER | NULL | Override for `/stillsec`. |
+| `replies_cap` | INTEGER | DEFAULT 10 | Direct reply cap per user (used by `/repliescap`). |
+| `redirection_group` | TEXT | DEFAULT `"@deaf_gif_bot"` | Public group for redirect replies (used by `/redirgroup`). |
 | `last_message_time` | TIMESTAMP | NULL | Timestamp of the last counted message. |
 
 > When `message_period` or `inactivity_timeout` is `NULL`, the runtime falls back to environment defaults (`COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`).
@@ -62,10 +66,10 @@ At runtime only `Groups` and `AiConversationSettings` are touched. The other tab
 ## 3. Access Patterns
 
 - **Bootstrap**: `get_or_create_group(chat_id)` inserts into `Groups`. Subsequent settings updates upsert into `AiConversationSettings`.
-- **Command writes**: `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec` all use `INSERT ... ON CONFLICT(group_id) DO UPDATE` to keep rows in sync. `/startconv` and `/stopconv` also update `Groups.is_conversation_active`.
+- **Command writes**: `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup` all use `INSERT ... ON CONFLICT(group_id) DO UPDATE` to keep rows in sync. `/startconv` and `/stopconv` also update `Groups.is_conversation_active`.
 - **Counters**: `update_message_counter_and_time` increases `message_count` and stores `datetime.now()`. `reset_message_counter` sets the counter back to zero.
 - **Reads**: `get_conversation_settings` joins `Groups` and `AiConversationSettings`, merges defaults, and parses ISO timestamps. `get_role_and_goal` returns persona text for prompt construction.
 
 ## 4. Migrations
 
-`initialize_db()` checks `PRAGMA table_info` for both tables. If new columns (`is_conversation_active`, `goal`, `message_period`, `inactivity_timeout`) are missing, it adds them in place. After migrations it synchronises `Groups.is_conversation_active` with `AiConversationSettings.is_active` so existing groups keep their state.
+`initialize_db()` checks `PRAGMA table_info` for both tables. If new columns (`is_conversation_active`, `goal`, `message_period`, `inactivity_timeout`, `replies_cap`, `redirection_group`) are missing, it adds them in place. After migrations it synchronises `Groups.is_conversation_active` with `AiConversationSettings.is_active` and backfills `replies_cap`/`redirection_group` defaults via `COALESCE` updates so existing installations keep consistent state.

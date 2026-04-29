@@ -1,0 +1,16 @@
+services:
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai-chating-bot
+    restart: unless-stopped
+    environment:
+      DATABASE_PATH: /data/db.sqlite3
+      PYTHONUNBUFFERED: "1"
+    env_file:
+      - ./.env
+    volumes:
+      - ./data:/data
+      - ./logs:/app/logs
+

@@ -5,7 +5,7 @@
 | **Project Name** | AI Chat Assistant (Telegram) |
 | **Version** | 1.0 |
 | **Status** | Active / In Development |
-| **Last Updated** | 2025-12-26 |
+| **Last Updated** | 2026-02-12 |
 
 ---
 
@@ -71,6 +71,8 @@ To create an "alive" chat participant that feels like a helpful senior member of
 | **FR-09** | Role Customization | Admin can change system prompt/persona via `/role`. | P2 |
 | **FR-10** | Timeout Config | Admin can adjust inactivity timer via `/stillsec`. | P2 |
 | **FR-11** | Status View | Admin can view current settings via `/statusconv`. | P3 |
+| **FR-12** | Direct Reply Cap | Admin can limit per-user direct reply spam via `/repliescap`; overflow replies are redirected instead of sent to the LLM. | P2 |
+| **FR-13** | Redirection Group | Admin can configure a public redirection group via `/redirgroup` used by the direct-reply cap mechanism. | P2 |
 
 ---
 
