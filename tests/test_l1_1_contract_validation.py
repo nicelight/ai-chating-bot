@@ -3,13 +3,20 @@ from datetime import datetime, timezone
 
 from src.contracts import (
     ParticipantReputation,
+    ParticipantReputationSource,
     SpamClassifierReview,
     SpamReview,
+    SpamReviewAction,
     SpamReviewAuthor,
     SpamReviewEligibility,
+    SpamReviewVerdict,
     SpamVote,
+    SpamVoteChoice,
+    SpamVoteResolutionAction,
+    SpamVoteResolutionActionStatus,
     SpamVoteSession,
     SpamVoteSessionAuthor,
+    SpamVoteSessionStatus,
     SpamVoteTally,
     SpamVoteThresholds,
     TelegramGroupOwner,
@@ -108,6 +115,9 @@ def make_spam_vote_session(**overrides):
 
 
 class ParticipantReputationValidationTests(unittest.TestCase):
+    def test_top_level_exports_reputation_type_alias(self):
+        self.assertIsNotNone(ParticipantReputationSource)
+
     def test_accepts_valid_contract(self):
         reputation = make_participant_reputation(
             updated_at=EXPIRES_AT,
@@ -154,6 +164,10 @@ class ParticipantReputationValidationTests(unittest.TestCase):
 
 
 class SpamReviewValidationTests(unittest.TestCase):
+    def test_top_level_exports_review_type_aliases(self):
+        self.assertIsNotNone(SpamReviewAction)
+        self.assertIsNotNone(SpamReviewVerdict)
+
     def test_accepts_classifier_failed_contract(self):
         review = make_spam_review(
             verdict="classifier_failed",
@@ -201,6 +215,7 @@ class SpamReviewValidationTests(unittest.TestCase):
             {"verdict": "maybe"},
             {"recommended_action": "ban"},
             {"category": "malware"},
+            {"short_reason": ""},
             {"short_reason": "a" * 241},
             {"action_status": "failed"},
         )
@@ -244,6 +259,7 @@ class SpamReviewValidationTests(unittest.TestCase):
 
     def test_requires_provider_error_for_classifier_failed(self):
         invalid_values = (
+            {"classifier_failure_error_code": None},
             {"classifier_failure_error_code": "E500_UNKNOWN"},
             {"recommended_action": "warn_and_vote"},
             {"action_status": "not_attempted"},
@@ -313,6 +329,20 @@ class SpamReviewValidationTests(unittest.TestCase):
 
 
 class SpamVoteSessionValidationTests(unittest.TestCase):
+    def test_top_level_exports_vote_type_aliases(self):
+        self.assertIsNotNone(SpamVoteChoice)
+        self.assertIsNotNone(SpamVoteResolutionAction)
+        self.assertIsNotNone(SpamVoteResolutionActionStatus)
+        self.assertIsNotNone(SpamVoteSessionStatus)
+
+    def test_accepts_active_session_without_resolution_fields(self):
+        session = make_spam_vote_session()
+
+        self.assertEqual(session.status, "active")
+        self.assertIsNone(session.resolution_action)
+        self.assertIsNone(session.resolution_action_status)
+        self.assertIsNone(session.failure_error_code)
+
     def test_accepts_closed_failed_resolution_with_error_code(self):
         session = make_spam_vote_session(
             status="resolved_spam",
@@ -355,6 +385,18 @@ class SpamVoteSessionValidationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     SpamVoteTally(**values)
 
+        duplicate_voter = SpamVote(
+            telegram_user_id=42,
+            choice="spam",
+            voted_at=CREATED_AT,
+        )
+        with self.assertRaises(ValueError):
+            SpamVoteTally(
+                spam_count=2,
+                not_spam_count=0,
+                voters=(duplicate_voter, duplicate_voter),
+            )
+
         with self.assertRaises(ValueError):
             SpamVote(telegram_user_id=0, choice="spam", voted_at=CREATED_AT)
         with self.assertRaises(ValueError):
@@ -378,9 +420,17 @@ class SpamVoteSessionValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             SpamVoteSessionAuthor(telegram_user_id=42, display_name="")
 
-    def test_rejects_invalid_threshold_constants(self):
+    def test_rejects_invalid_vote_thresholds(self):
         with self.assertRaises(ValueError):
             SpamVoteThresholds(spam_min_votes=4)
+        with self.assertRaises(ValueError):
+            SpamVoteThresholds(check_interval_seconds=0)
+        with self.assertRaises(ValueError):
+            SpamVoteThresholds(timeout_minutes=0)
+
+        thresholds = SpamVoteThresholds(check_interval_seconds=5, timeout_minutes=15)
+        self.assertEqual(thresholds.check_interval_seconds, 5)
+        self.assertEqual(thresholds.timeout_minutes, 15)
 
     def test_requires_resolution_fields_for_closed_statuses(self):
         closed_statuses = ("resolved_spam", "resolved_not_spam", "expired")
@@ -414,6 +464,18 @@ class SpamVoteSessionValidationTests(unittest.TestCase):
                 "resolution_action_status": "failed_provider_error",
                 "failure_error_code": "E500_UNKNOWN",
             },
+        )
+
+        for overrides in invalid_values:
+            with self.subTest(overrides=overrides):
+                with self.assertRaises(ValueError):
+                    make_spam_vote_session(**overrides)
+
+    def test_rejects_invalid_active_resolution_enums_and_failure_codes(self):
+        invalid_values = (
+            {"resolution_action": "delete_and_ban"},
+            {"resolution_action_status": "failed"},
+            {"failure_error_code": "E500_UNKNOWN"},
         )
 
         for overrides in invalid_values:

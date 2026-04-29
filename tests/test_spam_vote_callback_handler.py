@@ -1,6 +1,5 @@
 import importlib.util
 import unittest
-from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,6 +40,7 @@ class MemoryVoteRepository:
         self.saved = []
         self.preclaimed_keys = set()
         self.claimed = []
+        self.inflight_claims = set()
 
     async def get_session(self, vote_session_key):
         if self.session and self.session.vote_session_key == vote_session_key:
@@ -50,6 +50,8 @@ class MemoryVoteRepository:
     async def save_session(self, session):
         self.session = session
         self.saved.append(session)
+        if session.resolution_action_status != "not_attempted":
+            self.inflight_claims.discard(session.vote_session_key)
         return session
 
     async def claim_pending_resolution_action(self, vote_session_key, *, claimed_at=None):
@@ -57,16 +59,14 @@ class MemoryVoteRepository:
             self.session is None
             or self.session.vote_session_key != vote_session_key
             or vote_session_key in self.preclaimed_keys
+            or vote_session_key in self.inflight_claims
             or self.session.status not in {"resolved_spam", "resolved_not_spam", "expired"}
             or self.session.resolution_action_status != "not_attempted"
             or self.session.failure_error_code is not None
         ):
             return None
-        claimed = replace(
-            self.session,
-            failure_error_code=f"pending-action-claim:{claimed_at.isoformat()}",
-        )
-        self.session = claimed
+        claimed = self.session
+        self.inflight_claims.add(vote_session_key)
         self.claimed.append(vote_session_key)
         return claimed
 
@@ -105,9 +105,10 @@ class FakeCallbackQuery:
 
 
 class FakeBot:
-    def __init__(self, *, delete_errors=None, ban_error=None):
+    def __init__(self, *, delete_errors=None, ban_error=None, send_error=None):
         self.delete_errors = delete_errors or {}
         self.ban_error = ban_error
+        self.send_error = send_error
         self.deleted_messages = []
         self.banned_members = []
         self.sent_messages = []
@@ -125,6 +126,8 @@ class FakeBot:
 
     async def send_message(self, *args, **kwargs):
         self.sent_messages.append((args, kwargs))
+        if self.send_error is not None:
+            raise self.send_error
 
 
 def make_session():
@@ -346,6 +349,34 @@ class SpamVoteCallbackHandlerTests(unittest.IsolatedAsyncioTestCase):
             any(
                 event["action"] == "send_missing_permission_warning"
                 and event["status"] == "succeeded"
+                for event in events
+                if event["event_type"] == "spam_action_attempted"
+            )
+        )
+
+    async def test_not_spam_apology_send_failure_is_saved_as_provider_error(self):
+        repo = MemoryVoteRepository(make_session())
+        bot = FakeBot(send_error=FakeTelegramError("telegram unavailable"))
+
+        events = ()
+        for user_id in (7, 8, 9, 10):
+            events = await process_spam_vote_callback(
+                FakeCallbackQuery(
+                    user_id=user_id,
+                    data=f"spam_vote:not_spam:{CHAT_ID}:{MESSAGE_ID}",
+                ),
+                bot,
+                repository=repo,
+                now=NOW,
+            )
+
+        self.assertEqual(repo.session.status, "resolved_not_spam")
+        self.assertEqual(repo.session.resolution_action_status, "failed_provider_error")
+        self.assertEqual(repo.session.failure_error_code, "E503_TELEGRAM_PROVIDER_ERROR")
+        self.assertTrue(
+            any(
+                event["action"] == "send_apology"
+                and event["status"] == "failed_provider_error"
                 for event in events
                 if event["event_type"] == "spam_action_attempted"
             )

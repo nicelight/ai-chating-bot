@@ -227,6 +227,57 @@ class L11DbCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(expired[0].status, "expired")
         self.assertEqual(expired[0].resolution_action, "delete_vote_expired")
 
+    async def test_spam_vote_resolution_claim_can_be_reclaimed_after_lease(self):
+        await database_module.initialize_db()
+        repository = vote_module.SpamVoteSessionRepository()
+        pending = replace(
+            make_vote_session(),
+            status="resolved_spam",
+            closed_at=NOW,
+            resolution_action="delete_message_and_ban_author",
+            resolution_action_status="not_attempted",
+        )
+        await repository.save_session(pending)
+
+        claimed = await repository.claim_pending_resolution_action(
+            VOTE_SESSION_KEY,
+            claimed_at=NOW,
+        )
+        blocked = await repository.claim_pending_resolution_action(
+            VOTE_SESSION_KEY,
+            claimed_at=NOW + timedelta(minutes=1),
+        )
+        reclaimed = await repository.claim_pending_resolution_action(
+            VOTE_SESSION_KEY,
+            claimed_at=NOW + timedelta(minutes=6),
+        )
+
+        self.assertIsNotNone(claimed)
+        self.assertIsNone(blocked)
+        self.assertIsNotNone(reclaimed)
+        self.assertIn(
+            reclaimed,
+            await repository.list_sessions_for_lifecycle(NOW + timedelta(minutes=6)),
+        )
+
+    async def test_spam_vote_save_does_not_downgrade_final_resolution(self):
+        await database_module.initialize_db()
+        repository = vote_module.SpamVoteSessionRepository()
+        finalized = replace(
+            make_vote_session(),
+            status="resolved_not_spam",
+            closed_at=NOW,
+            resolution_action="delete_vote_only",
+            resolution_action_status="succeeded",
+        )
+        stale = replace(finalized, resolution_action_status="not_attempted")
+
+        await repository.save_session(finalized)
+        saved = await repository.save_session(stale)
+
+        self.assertEqual(saved.resolution_action_status, "succeeded")
+        self.assertIsNone(saved.failure_error_code)
+
     async def _table_names(self, db: aiosqlite.Connection) -> set[str]:
         cursor = await db.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"

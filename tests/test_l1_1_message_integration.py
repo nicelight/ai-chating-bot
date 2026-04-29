@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import aiosqlite
 
-from src.contracts import ParticipantReputation, TelegramUserActor
+from src.contracts import ParticipantReputation, SpamVoteThresholds, TelegramUserActor
 from src.database.database import _initialize_l1_1_tables
 from src.handlers.anti_spam.integration import (
     process_reaction_reputation_signal,
@@ -17,6 +17,7 @@ from src.handlers.anti_spam.integration import (
     review_message_for_spam,
 )
 from src.infrastructure.telegram.moderation import TelegramModerationResult
+from src.slices.anti_spam.application.policy_decisions import SpamReviewThresholds
 from src.slices.participant_reputation.infrastructure.reputation_repository import (
     ParticipantReputationRepository,
 )
@@ -97,19 +98,35 @@ class FakeReviewRepository:
 
 
 class FakeVoteRepository:
-    def __init__(self):
+    def __init__(self, *, existing_session=None):
         self.sessions = []
+        self.existing_session = existing_session
+
+    async def get_session(self, vote_session_key):
+        if (
+            self.existing_session is not None
+            and self.existing_session.vote_session_key == vote_session_key
+        ):
+            return self.existing_session
+        for session in self.sessions:
+            if session.vote_session_key == vote_session_key:
+                return session
+        return None
 
     async def save_session(self, session):
         self.sessions.append(session)
+        self.existing_session = session
         return session
 
 
 class FakeBot:
-    def __init__(self):
+    def __init__(self, *, send_error=None):
         self.sent_messages = []
+        self.send_error = send_error
 
     async def send_message(self, *args, **kwargs):
+        if self.send_error is not None:
+            raise self.send_error
         self.sent_messages.append((args, kwargs))
         return SimpleNamespace(message_id=777)
 
@@ -379,6 +396,122 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
             review_event["high_risk_signals"],
             ("contains_url", "contains_scam_keyword"),
         )
+        self.assertTrue(result.stopped_message_flow)
+
+    async def test_configured_review_thresholds_are_used_for_vote_decision(self):
+        message = make_message(text="airdrop https://example.com")
+        bot = FakeBot()
+        vote_repo = FakeVoteRepository()
+        classifier = AsyncMock(return_value=classifier_result(0.5))
+
+        with patch(
+            "src.handlers.anti_spam.integration._spam_review_thresholds",
+            return_value=SpamReviewThresholds(vote_threshold=0.6, auto_ban_threshold=0.9),
+        ) as thresholds:
+            result = await review_message_for_spam(
+                message,
+                bot,
+                conversation_mode_active=True,
+                reputation_repository=FakeReputationRepository(karma=0),
+                review_repository=FakeReviewRepository(),
+                vote_repository=vote_repo,
+                classifier=classifier,
+                now=NOW,
+            )
+
+        thresholds.assert_called()
+        self.assertEqual(result.review.verdict, "allow")
+        self.assertFalse(result.stopped_message_flow)
+        self.assertEqual(bot.sent_messages, [])
+        self.assertEqual(vote_repo.sessions, [])
+
+    async def test_vote_session_uses_configured_vote_thresholds(self):
+        message = make_message(text="airdrop https://example.com")
+        vote_repo = FakeVoteRepository()
+        thresholds = SpamVoteThresholds()
+
+        with patch(
+            "src.handlers.anti_spam.integration._spam_vote_thresholds",
+            return_value=thresholds,
+        ) as vote_thresholds:
+            result = await review_message_for_spam(
+                message,
+                FakeBot(),
+                conversation_mode_active=True,
+                reputation_repository=FakeReputationRepository(karma=0),
+                review_repository=FakeReviewRepository(),
+                vote_repository=vote_repo,
+                classifier=AsyncMock(return_value=classifier_result(0.5)),
+                now=NOW,
+            )
+
+        vote_thresholds.assert_called_once()
+        self.assertEqual(result.review.verdict, "needs_vote")
+        self.assertEqual(vote_repo.sessions[0].thresholds, thresholds)
+
+    async def test_existing_vote_session_does_not_send_duplicate_voting_message(self):
+        message = make_message(text="airdrop https://example.com")
+        bot = FakeBot()
+        vote_repo = FakeVoteRepository()
+
+        first = await review_message_for_spam(
+            message,
+            bot,
+            conversation_mode_active=True,
+            reputation_repository=FakeReputationRepository(karma=0),
+            review_repository=FakeReviewRepository(),
+            vote_repository=vote_repo,
+            classifier=AsyncMock(return_value=classifier_result(0.5)),
+            now=NOW,
+        )
+        second = await review_message_for_spam(
+            message,
+            bot,
+            conversation_mode_active=True,
+            reputation_repository=FakeReputationRepository(karma=0),
+            review_repository=FakeReviewRepository(),
+            vote_repository=vote_repo,
+            classifier=AsyncMock(return_value=classifier_result(0.5)),
+            now=NOW,
+        )
+
+        self.assertEqual(len(bot.sent_messages), 1)
+        self.assertEqual(len(vote_repo.sessions), 1)
+        self.assertTrue(first.stopped_message_flow)
+        self.assertTrue(second.stopped_message_flow)
+        self.assertEqual(second.review.verdict, "needs_vote")
+        self.assertEqual(
+            second.review.target_message.voting_message_id,
+            first.review.target_message.voting_message_id,
+        )
+        self.assertIn("vote_already_started", [event.get("outcome") for event in second.events])
+
+    async def test_vote_warning_send_failure_saves_failed_review_and_audit(self):
+        message = make_message(text="airdrop https://example.com")
+        review_repo = FakeReviewRepository()
+        vote_repo = FakeVoteRepository()
+        events = []
+
+        result = await review_message_for_spam(
+            message,
+            FakeBot(send_error=RuntimeError("telegram unavailable")),
+            conversation_mode_active=True,
+            reputation_repository=FakeReputationRepository(karma=0),
+            review_repository=review_repo,
+            vote_repository=vote_repo,
+            classifier=AsyncMock(return_value=classifier_result(0.5)),
+            now=NOW,
+            audit_sink=events.append,
+        )
+
+        self.assertEqual(result.review.verdict, "needs_vote")
+        self.assertEqual(result.review.action_status, "failed_provider_error")
+        self.assertTrue(result.stopped_message_flow)
+        self.assertEqual(review_repo.reviews, [result.review])
+        self.assertEqual(vote_repo.sessions, [])
+        self.assertIn("spam_review_completed", [event.get("event_type") for event in events])
+        self.assertIn("spam_action_attempted", [event.get("event_type") for event in events])
+        self.assertIn("failed_provider_error", [event.get("status") for event in events])
 
     async def test_admins_and_bots_are_exempt_from_classifier(self):
         for is_admin, is_bot, expected_gate in (

@@ -183,8 +183,8 @@ class SpamReview:
         validate_optional_probability("confidence", self.confidence)
         if self.category is not None:
             validate_enum("category", self.category, _SPAM_REVIEW_CATEGORIES)
-        if self.short_reason is not None and len(self.short_reason) > 240:
-            raise ValueError("short_reason must be at most 240 chars")
+        if self.short_reason is not None and not 1 <= len(self.short_reason) <= 240:
+            raise ValueError("short_reason must be between 1 and 240 chars")
         if self.action_status is not None:
             validate_enum("action_status", self.action_status, _SPAM_REVIEW_ACTION_STATUSES)
         self._validate_classifier_contract()

@@ -7,8 +7,12 @@ from src.contracts import (
     ConversationSession,
     GroupControlProfile,
     SpamActor,
+    SpamActorType,
     SpamAssessment,
+    RecommendedSpamAction,
     SpamTarget,
+    SpamTargetType,
+    SpamVerdict,
     TelegramGroupOwner,
 )
 from src.contracts.telegram import normalize_group_username, parse_public_group_username
@@ -263,6 +267,8 @@ class SpamAssessmentValidationTests(unittest.TestCase):
             "telegram-group:abc:message:55:spam-assessment",
             "telegram-group:-1001234567890:conversation",
             "telegram-group:-1001234567890:message:abc:spam-assessment",
+            "telegram-group:-1001234567890:message:0:spam-assessment",
+            "telegram-group:-1001234567890:participant:0:spam-assessment",
             "x" * 201,
         ):
             with self.subTest(assessment_key=assessment_key):
@@ -297,6 +303,12 @@ class SpamAssessmentValidationTests(unittest.TestCase):
             with self.subTest(overrides=overrides):
                 with self.assertRaises(ValueError):
                     make_spam_assessment(**overrides)
+
+    def test_top_level_exports_anti_spam_type_aliases(self):
+        self.assertIsNotNone(RecommendedSpamAction)
+        self.assertIsNotNone(SpamActorType)
+        self.assertIsNotNone(SpamTargetType)
+        self.assertIsNotNone(SpamVerdict)
 
 
 class TelegramGroupOwnerValidationTests(unittest.TestCase):

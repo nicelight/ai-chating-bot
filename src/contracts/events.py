@@ -13,6 +13,7 @@ from src.contracts._validation import (
 )
 
 
+ReputationEventType = Literal["reply_thanks_processed", "reaction_thumbs_up_processed"]
 ReputationEventOutcome = Literal["karma_incremented", "duplicate_event"]
 SpamReviewEventOutcome = Literal[
     "skipped",
@@ -55,7 +56,8 @@ SpamActionEventStatus = Literal[
 ]
 
 _REPUTATION_EVENT_KEY_PATTERN = re.compile(
-    r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event$"
+    r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event"
+    r"(:reaction-thumbs-up:[1-9][0-9]*)?$"
 )
 _SPAM_REVIEW_EVENT_KEY_PATTERN = re.compile(
     r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-review-event$"
@@ -74,6 +76,10 @@ _SPAM_VOTE_SESSION_KEY_PATTERN = re.compile(
 )
 
 _REPUTATION_EVENT_OUTCOMES = {"karma_incremented", "duplicate_event"}
+_REPUTATION_EVENT_TYPES = {
+    "reply_thanks_processed",
+    "reaction_thumbs_up_processed",
+}
 _SPAM_REVIEW_EVENT_OUTCOMES = {
     "skipped",
     "allowed",
@@ -183,7 +189,7 @@ def _validate_probability(field_name: str, value: float | int | None) -> None:
 class ReputationEvent:
     id: str
     event_key: str
-    event_type: Literal["reply_thanks_processed"]
+    event_type: ReputationEventType
     created_at: datetime
     telegram_chat_id: int
     source_message_id: int
@@ -203,7 +209,7 @@ class ReputationEvent:
             min_length=1,
             max_length=200,
         )
-        validate_const("event_type", self.event_type, "reply_thanks_processed")
+        validate_enum("event_type", self.event_type, _REPUTATION_EVENT_TYPES)
         _validate_datetime("created_at", self.created_at)
         _validate_integer("telegram_chat_id", self.telegram_chat_id)
         _validate_integer("source_message_id", self.source_message_id, minimum=1)

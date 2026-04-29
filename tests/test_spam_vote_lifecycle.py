@@ -1,6 +1,5 @@
 import asyncio
 import unittest
-from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -38,6 +37,7 @@ class MemoryVoteRepository:
         self.sessions = {session.vote_session_key: session for session in sessions}
         self.saved = []
         self.claimed = []
+        self.inflight_claims = set()
 
     async def list_sessions_for_lifecycle(self, now=None):
         del now
@@ -54,22 +54,22 @@ class MemoryVoteRepository:
     async def save_session(self, session):
         self.sessions[session.vote_session_key] = session
         self.saved.append(session)
+        if session.resolution_action_status != "not_attempted":
+            self.inflight_claims.discard(session.vote_session_key)
         return session
 
     async def claim_pending_resolution_action(self, vote_session_key, *, claimed_at=None):
         session = self.sessions.get(vote_session_key)
         if (
             session is None
+            or vote_session_key in self.inflight_claims
             or session.status not in {"resolved_spam", "resolved_not_spam", "expired"}
             or session.resolution_action_status != "not_attempted"
             or session.failure_error_code is not None
         ):
             return None
-        claimed = replace(
-            session,
-            failure_error_code=f"pending-action-claim:{claimed_at.isoformat()}",
-        )
-        self.sessions[vote_session_key] = claimed
+        claimed = session
+        self.inflight_claims.add(vote_session_key)
         self.claimed.append(vote_session_key)
         return claimed
 

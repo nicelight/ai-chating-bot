@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import aiosqlite
 
@@ -30,6 +30,7 @@ from src.slices.anti_spam.infrastructure.spam_vote_sql import (
 )
 
 _PENDING_ACTION_CLAIM_PREFIX = "pending-action-claim:"
+_PENDING_ACTION_CLAIM_TTL = timedelta(minutes=5)
 
 
 class SpamVoteSessionRepository:
@@ -65,7 +66,7 @@ class SpamVoteSessionRepository:
             if row is None:
                 return None
             votes = await _fetch_votes(db, vote_session_key)
-        return session_from_row(row, votes)
+        return _session_from_row(row, votes)
 
     async def list_active_sessions(
         self, now: datetime | None = None
@@ -84,7 +85,7 @@ class SpamVoteSessionRepository:
             for row in rows:
                 vote_session_key = str(row[1])
                 sessions.append(
-                    session_from_row(row, await _fetch_votes(db, vote_session_key))
+                    _session_from_row(row, await _fetch_votes(db, vote_session_key))
                 )
         return sessions
 
@@ -99,7 +100,10 @@ class SpamVoteSessionRepository:
                OR (
                     status IN (?, ?, ?)
                     AND resolution_action_status = ?
-                    AND failure_error_code IS NULL
+                    AND (
+                        failure_error_code IS NULL
+                        OR failure_error_code LIKE ?
+                    )
                )
             ORDER BY created_at
             """
@@ -110,6 +114,7 @@ class SpamVoteSessionRepository:
             "resolved_not_spam",
             "expired",
             "not_attempted",
+            f"{_PENDING_ACTION_CLAIM_PREFIX}%",
         )
 
         async with aiosqlite.connect(self.database_path) as db:
@@ -119,7 +124,7 @@ class SpamVoteSessionRepository:
             for row in rows:
                 vote_session_key = str(row[1])
                 sessions.append(
-                    session_from_row(row, await _fetch_votes(db, vote_session_key))
+                    _session_from_row(row, await _fetch_votes(db, vote_session_key))
                 )
         return sessions
 
@@ -130,6 +135,7 @@ class SpamVoteSessionRepository:
         claimed_at: datetime | None = None,
     ) -> SpamVoteSession | None:
         claim_marker = _pending_action_claim_marker(claimed_at)
+        stale_claim_marker = _stale_pending_action_claim_marker(claimed_at)
         async with aiosqlite.connect(self.database_path) as db:
             await db.execute("PRAGMA foreign_keys = ON;")
             await db.execute("BEGIN IMMEDIATE;")
@@ -140,7 +146,13 @@ class SpamVoteSessionRepository:
                 WHERE vote_session_key = ?
                   AND status IN (?, ?, ?)
                   AND resolution_action_status = ?
-                  AND failure_error_code IS NULL
+                  AND (
+                        failure_error_code IS NULL
+                        OR (
+                            failure_error_code LIKE ?
+                            AND failure_error_code <= ?
+                        )
+                  )
                 """,
                 (
                     claim_marker,
@@ -149,6 +161,8 @@ class SpamVoteSessionRepository:
                     "resolved_not_spam",
                     "expired",
                     "not_attempted",
+                    f"{_PENDING_ACTION_CLAIM_PREFIX}%",
+                    stale_claim_marker,
                 ),
             )
             if cursor.rowcount != 1:
@@ -164,7 +178,7 @@ class SpamVoteSessionRepository:
                 return None
             votes = await _fetch_votes(db, vote_session_key)
             await db.commit()
-        return session_from_row(row, votes)
+        return _session_from_row(row, votes)
 
     async def record_vote(
         self,
@@ -222,7 +236,7 @@ class SpamVoteSessionRepository:
                     session=None,
                 )
 
-            session = session_from_row(row, await _fetch_votes(db, vote_session_key))
+            session = _session_from_row(row, await _fetch_votes(db, vote_session_key))
             if session.status != "active":
                 await db.commit()
                 return SpamVoteSessionResult(
@@ -273,7 +287,7 @@ class SpamVoteSessionRepository:
                     voted_at=voted_at,
                 ),
             )
-            voted_session = session_from_row(
+            voted_session = _session_from_row(
                 row,
                 await _fetch_votes(db, vote_session_key),
             )
@@ -419,7 +433,27 @@ async def _fetch_votes(
     return tuple(vote_from_row(row) for row in await cursor.fetchall())
 
 
+def _session_from_row(
+    row: tuple[object, ...], voters: tuple[SpamVote, ...]
+) -> SpamVoteSession:
+    if _is_pending_action_claim_marker(row[21]):
+        values = list(row)
+        values[21] = None
+        row = tuple(values)
+    return session_from_row(row, voters)
+
+
+def _is_pending_action_claim_marker(value: object) -> bool:
+    return isinstance(value, str) and value.startswith(_PENDING_ACTION_CLAIM_PREFIX)
+
+
 def _pending_action_claim_marker(claimed_at: datetime | None) -> str:
     if claimed_at is None:
         return _PENDING_ACTION_CLAIM_PREFIX
     return f"{_PENDING_ACTION_CLAIM_PREFIX}{format_datetime(claimed_at)}"
+
+
+def _stale_pending_action_claim_marker(claimed_at: datetime | None) -> str:
+    if claimed_at is None:
+        return _PENDING_ACTION_CLAIM_PREFIX
+    return _pending_action_claim_marker(claimed_at - _PENDING_ACTION_CLAIM_TTL)

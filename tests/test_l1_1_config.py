@@ -71,6 +71,21 @@ class L11ConfigTestCase(unittest.TestCase):
         self.assertEqual(config.VOIDAI_MODEL, "conversation-model")
         self.assertEqual(config.VOIDAI_SPAM_MODEL, "spam-model")
 
+    def test_spam_vote_timeout_can_be_configured(self):
+        config = self.import_config(
+            {
+                "BOT_TOKEN": "bot-token",
+                "VOIDAI_API_KEY": "voidai-key",
+                "SPAM_VOTE_TIMEOUT_MINUTES": "15",
+                "SPAM_VOTE_CHECK_INTERVAL_SECONDS": "5",
+            }
+        )
+
+        thresholds = config.spam_vote_thresholds()
+
+        self.assertEqual(thresholds.timeout_minutes, 15)
+        self.assertEqual(thresholds.check_interval_seconds, 5)
+
     def test_debug_flag_can_be_enabled(self):
         config = self.import_config(
             {

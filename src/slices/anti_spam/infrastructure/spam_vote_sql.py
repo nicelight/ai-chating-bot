@@ -53,13 +53,73 @@ UPSERT_SESSION_SQL = """
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(vote_session_key) DO UPDATE SET
         expires_at = excluded.expires_at,
-        closed_at = excluded.closed_at,
+        closed_at = CASE
+            WHEN SpamVoteSessions.resolution_action_status IN (
+                'succeeded',
+                'failed_missing_permissions',
+                'failed_provider_error'
+            ) THEN SpamVoteSessions.closed_at
+            WHEN SpamVoteSessions.status IN (
+                'resolved_spam',
+                'resolved_not_spam',
+                'expired'
+            ) AND excluded.status = 'active' THEN SpamVoteSessions.closed_at
+            ELSE excluded.closed_at
+        END,
         target_voting_message_id = excluded.target_voting_message_id,
         author_display_name = excluded.author_display_name,
-        status = excluded.status,
-        resolution_action = excluded.resolution_action,
-        resolution_action_status = excluded.resolution_action_status,
-        failure_error_code = excluded.failure_error_code
+        status = CASE
+            WHEN SpamVoteSessions.resolution_action_status IN (
+                'succeeded',
+                'failed_missing_permissions',
+                'failed_provider_error'
+            ) THEN SpamVoteSessions.status
+            WHEN SpamVoteSessions.status IN (
+                'resolved_spam',
+                'resolved_not_spam',
+                'expired'
+            ) AND excluded.status = 'active' THEN SpamVoteSessions.status
+            ELSE excluded.status
+        END,
+        resolution_action = CASE
+            WHEN SpamVoteSessions.resolution_action_status IN (
+                'succeeded',
+                'failed_missing_permissions',
+                'failed_provider_error'
+            ) THEN SpamVoteSessions.resolution_action
+            WHEN SpamVoteSessions.status IN (
+                'resolved_spam',
+                'resolved_not_spam',
+                'expired'
+            ) AND excluded.status = 'active' THEN SpamVoteSessions.resolution_action
+            ELSE excluded.resolution_action
+        END,
+        resolution_action_status = CASE
+            WHEN SpamVoteSessions.resolution_action_status IN (
+                'succeeded',
+                'failed_missing_permissions',
+                'failed_provider_error'
+            ) THEN SpamVoteSessions.resolution_action_status
+            WHEN SpamVoteSessions.status IN (
+                'resolved_spam',
+                'resolved_not_spam',
+                'expired'
+            ) AND excluded.status = 'active' THEN SpamVoteSessions.resolution_action_status
+            ELSE excluded.resolution_action_status
+        END,
+        failure_error_code = CASE
+            WHEN SpamVoteSessions.resolution_action_status IN (
+                'succeeded',
+                'failed_missing_permissions',
+                'failed_provider_error'
+            ) THEN SpamVoteSessions.failure_error_code
+            WHEN SpamVoteSessions.status IN (
+                'resolved_spam',
+                'resolved_not_spam',
+                'expired'
+            ) AND excluded.status = 'active' THEN SpamVoteSessions.failure_error_code
+            ELSE excluded.failure_error_code
+        END
 """
 
 UPSERT_VOTE_SQL = """

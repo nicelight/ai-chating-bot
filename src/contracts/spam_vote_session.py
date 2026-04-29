@@ -104,6 +104,9 @@ class SpamVoteTally:
     def __post_init__(self) -> None:
         validate_non_negative_count("votes.spam_count", self.spam_count)
         validate_non_negative_count("votes.not_spam_count", self.not_spam_count)
+        voter_ids = [voter.telegram_user_id for voter in self.voters]
+        if len(voter_ids) != len(set(voter_ids)):
+            raise ValueError("votes.voters telegram_user_id values must be unique")
 
 
 @dataclass(frozen=True)
@@ -111,15 +114,17 @@ class SpamVoteThresholds:
     not_spam_min_votes: Literal[4] = 4
     spam_min_votes: Literal[3] = 3
     vote_margin: Literal[3] = 3
-    check_interval_seconds: Literal[60] = 60
-    timeout_minutes: Literal[120] = 120
+    check_interval_seconds: int = 60
+    timeout_minutes: int = 120
 
     def __post_init__(self) -> None:
         validate_const("thresholds.not_spam_min_votes", self.not_spam_min_votes, 4)
         validate_const("thresholds.spam_min_votes", self.spam_min_votes, 3)
         validate_const("thresholds.vote_margin", self.vote_margin, 3)
-        validate_const("thresholds.check_interval_seconds", self.check_interval_seconds, 60)
-        validate_const("thresholds.timeout_minutes", self.timeout_minutes, 120)
+        if self.check_interval_seconds < 1:
+            raise ValueError("thresholds.check_interval_seconds must be positive")
+        if self.timeout_minutes < 1:
+            raise ValueError("thresholds.timeout_minutes must be positive")
 
 
 @dataclass(frozen=True)
@@ -155,6 +160,24 @@ class SpamVoteSession:
         self._validate_resolution_contract()
 
     def _validate_resolution_contract(self) -> None:
+        if self.resolution_action is not None:
+            validate_enum(
+                "resolution_action",
+                self.resolution_action,
+                _SPAM_VOTE_RESOLUTION_ACTIONS,
+            )
+        if self.resolution_action_status is not None:
+            validate_enum(
+                "resolution_action_status",
+                self.resolution_action_status,
+                _SPAM_VOTE_RESOLUTION_ACTION_STATUSES,
+            )
+        if self.failure_error_code is not None:
+            validate_enum(
+                "failure_error_code",
+                self.failure_error_code,
+                _SPAM_VOTE_FAILURE_ERROR_CODES,
+            )
         if self.status not in _CLOSED_SPAM_VOTE_STATUSES:
             return
         if self.closed_at is None:
@@ -165,24 +188,9 @@ class SpamVoteSession:
             raise ValueError(
                 "resolution_action_status is required for closed vote sessions"
             )
-        validate_enum(
-            "resolution_action",
-            self.resolution_action,
-            _SPAM_VOTE_RESOLUTION_ACTIONS,
-        )
-        validate_enum(
-            "resolution_action_status",
-            self.resolution_action_status,
-            _SPAM_VOTE_RESOLUTION_ACTION_STATUSES,
-        )
         if self.resolution_action_status in _FAILED_RESOLUTION_ACTION_STATUSES:
             if self.failure_error_code is None:
                 raise ValueError("failure_error_code is required")
-            validate_enum(
-                "failure_error_code",
-                self.failure_error_code,
-                _SPAM_VOTE_FAILURE_ERROR_CODES,
-            )
 
 
 __all__ = [

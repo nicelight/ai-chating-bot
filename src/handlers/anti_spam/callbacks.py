@@ -287,10 +287,10 @@ async def _apply_resolution_actions(
         )
 
     if session.status == "resolved_not_spam":
-        await send_text_in_chunks(
+        apology_result = await _send_public_message(
             bot,
-            session.target_message.telegram_chat_id,
-            NOT_SPAM_APOLOGY,
+            chat_id=session.target_message.telegram_chat_id,
+            text=NOT_SPAM_APOLOGY,
             reply_to_message_id=session.target_message.telegram_message_id,
         )
         events.append(
@@ -298,9 +298,15 @@ async def _apply_resolution_actions(
                 session,
                 created_at=created_at,
                 action="send_apology",
-                status="succeeded",
+                status=_moderation_status(apology_result),
                 visible_reply=NOT_SPAM_APOLOGY,
+                error_code=_error_code(apology_result),
             )
+        )
+        status, failure_error_code = _merge_action_status(
+            status,
+            failure_error_code,
+            apology_result,
         )
         return (
             replace(
@@ -392,9 +398,15 @@ async def _send_public_message(
     *,
     chat_id: int,
     text: str,
+    reply_to_message_id: int | None = None,
 ) -> TelegramModerationResult:
     try:
-        await bot.send_message(chat_id, text)
+        await send_text_in_chunks(
+            bot,
+            chat_id,
+            text,
+            reply_to_message_id=reply_to_message_id,
+        )
     except Exception as exc:  # noqa: BLE001 - fake bots and providers vary.
         return TelegramModerationResult(status="failed_provider_error", error=str(exc))
     return TelegramModerationResult(status="ok")

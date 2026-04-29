@@ -4,7 +4,7 @@
   "title": "ReputationEvent",
   "type": "object",
   "x-compatibility": "backward",
-  "description": "Audit event emitted when a reply-based reputation signal is processed.",
+  "description": "Audit event emitted when a reply-based or thumbs-up reaction reputation signal is processed.",
   "x-idempotent": true,
   "required": [
     "id",
@@ -69,13 +69,17 @@
     },
     "event_key": {
       "type": "string",
-      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event$",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event(?::reaction-thumbs-up:[1-9][0-9]*)?$",
       "minLength": 1,
       "maxLength": 200,
-      "description": "Idempotency key for one Telegram reply message."
+      "description": "Idempotency key for one Telegram reply message, or for one user's thumbs-up reaction to one Telegram message."
     },
     "event_type": {
-      "const": "reply_thanks_processed"
+      "type": "string",
+      "enum": [
+        "reply_thanks_processed",
+        "reaction_thumbs_up_processed"
+      ]
     },
     "created_at": {
       "type": "string",
@@ -87,7 +91,7 @@
     "source_message_id": {
       "type": "integer",
       "minimum": 1,
-      "description": "Telegram message id of the thank-you reply."
+      "description": "Telegram message id of the thank-you reply, or the reacted-to message for a thumbs-up reaction."
     },
     "replied_message_id": {
       "type": "integer",

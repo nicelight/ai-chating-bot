@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+import inspect
 import logging
 import os
 from typing import Any, Awaitable, Callable
@@ -438,12 +439,14 @@ async def review_message_for_spam(
             eligibility=eligibility,
             spam_probability=classifier_result.output.spam_probability,
             karma=karma,
+            thresholds=_spam_review_thresholds(),
         )
     else:
         decision = decide_spam_review(
             eligibility=eligibility,
             spam_probability=None,
             karma=karma,
+            thresholds=_spam_review_thresholds(),
         )
 
     review = _build_spam_review(
@@ -470,6 +473,7 @@ async def review_message_for_spam(
         review_repo = review_repository
 
     if decision.recommended_action == "warn_and_vote":
+        stopped_message_flow = True
         review, vote_events = await _start_vote_flow(
             bot=bot,
             message=message,
@@ -805,13 +809,82 @@ async def _start_vote_flow(
         spam_probability=review.spam_probability,
     )
     vote_session_key = _vote_session_key(message.chat.id, message.message_id)
+    existing_session = await _maybe_get_vote_session(vote_repository, vote_session_key)
+    if existing_session is not None:
+        voting_message_id = getattr(
+            getattr(existing_session, "target_message", None),
+            "voting_message_id",
+            None,
+        )
+        action_event = _spam_action_event(
+            message=message,
+            created_at=created_at,
+            action="send_warning",
+            status="already_satisfied",
+        )
+        vote_event = _spam_vote_event(
+            vote_session_key,
+            created_at=created_at,
+            telegram_chat_id=message.chat.id,
+            target_message_id=message.message_id,
+            event_type="spam_vote_started",
+            outcome="vote_already_started",
+            spam_count=getattr(getattr(existing_session, "votes", None), "spam_count", 0),
+            not_spam_count=getattr(
+                getattr(existing_session, "votes", None),
+                "not_spam_count",
+                0,
+            ),
+        )
+        _emit(audit_sink, action_event)
+        _emit(audit_sink, vote_event)
+        return (
+            replace(
+                review,
+                target_message=TelegramMessageRef(
+                    telegram_chat_id=message.chat.id,
+                    telegram_message_id=message.message_id,
+                    voting_message_id=voting_message_id,
+                ),
+            ),
+            [action_event, vote_event],
+        )
+
+    if review.author.telegram_user_id is None:
+        action_event = _spam_action_event(
+            message=message,
+            created_at=created_at,
+            action="send_warning",
+            status="failed_provider_error",
+            error_code="E503_TELEGRAM_PROVIDER_ERROR",
+        )
+        _emit(audit_sink, action_event)
+        return replace(review, action_status="failed_provider_error"), [action_event]
+
     keyboard = create_spam_vote_keyboard(vote_session_key)
-    sent = await bot.send_message(
-        chat_id=message.chat.id,
-        text=warning,
-        reply_to_message_id=message.message_id,
-        reply_markup=keyboard,
-    )
+    try:
+        sent = await bot.send_message(
+            chat_id=message.chat.id,
+            text=warning,
+            reply_to_message_id=message.message_id,
+            reply_markup=keyboard,
+        )
+    except Exception:
+        logger.exception(
+            "Failed to send spam vote warning chat_id=%s msg_id=%s",
+            message.chat.id,
+            message.message_id,
+        )
+        action_event = _spam_action_event(
+            message=message,
+            created_at=created_at,
+            action="send_warning",
+            status="failed_provider_error",
+            error_code="E503_TELEGRAM_PROVIDER_ERROR",
+        )
+        _emit(audit_sink, action_event)
+        return replace(review, action_status="failed_provider_error"), [action_event]
+
     voting_message_id = getattr(sent, "message_id", None)
     store = _SingleSessionStore()
     session = start_spam_vote_session(
@@ -819,13 +892,14 @@ async def _start_vote_flow(
             vote_session_key=vote_session_key,
             telegram_chat_id=message.chat.id,
             telegram_message_id=message.message_id,
-            author_telegram_user_id=review.author.telegram_user_id or 1,
+            author_telegram_user_id=review.author.telegram_user_id,
             author_display_name=review.author.display_name,
             voting_message_id=voting_message_id,
             group_title=_group_name(message),
         ),
         store,
         now=created_at,
+        thresholds=_spam_vote_thresholds(),
     )
     await vote_repository.save_session(session)
     action_event = _spam_action_event(
@@ -929,6 +1003,7 @@ async def _apply_auto_ban_flow(
                 eligibility=review.eligibility,
                 spam_probability=review.spam_probability,
                 karma=review.author.karma_at_review or 0,
+                thresholds=_spam_review_thresholds(),
             )
         )
         return (
@@ -994,6 +1069,18 @@ def _vote_session_key(chat_id: int, message_id: int) -> str:
     return f"telegram-group:{chat_id}:message:{message_id}:spam-vote"
 
 
+async def _maybe_get_vote_session(vote_repository: Any, vote_session_key: str) -> Any | None:
+    getter = getattr(vote_repository, "get_session", None)
+    if not callable(getter):
+        getter = getattr(vote_repository, "get_vote_session", None)
+    if not callable(getter):
+        return None
+    result = getter(vote_session_key)
+    if inspect.isawaitable(result):
+        return await result
+    return result
+
+
 def _has_missing_permission(*results: TelegramModerationResult) -> bool:
     return any(result.status == "failed_missing_permissions" for result in results)
 
@@ -1015,6 +1102,18 @@ def _selected_spam_model() -> str:
 
 def _spam_model_falls_back_to_primary() -> bool:
     return not bool(os.getenv("VOIDAI_SPAM_MODEL", "").strip())
+
+
+def _spam_review_thresholds() -> Any:
+    from src.config import spam_review_thresholds
+
+    return spam_review_thresholds()
+
+
+def _spam_vote_thresholds() -> Any:
+    from src.config import spam_vote_thresholds
+
+    return spam_vote_thresholds()
 
 
 def _default_vote_repository() -> Any:

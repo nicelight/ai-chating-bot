@@ -63,7 +63,7 @@ _RECOMMENDED_SPAM_ACTIONS = {
     "escalate_to_admin",
 }
 _ASSESSMENT_KEY_PATTERN = re.compile(
-    r"^telegram-group:-?[0-9]+:(message:[0-9]+|participant:[0-9]+):spam-assessment$"
+    r"^telegram-group:-?[0-9]+:(message:[1-9][0-9]*|participant:[1-9][0-9]*):spam-assessment$"
 )
 
 

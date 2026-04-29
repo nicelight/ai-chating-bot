@@ -10,9 +10,11 @@ Reputation events are processed only in Telegram groups where conversation mode 
 
 ## Rating Source
 
-Telegram reactions are not used.
+The v1 rating sources are:
 
-The only v1 rating source is a reply message that expresses thanks to the author of the replied-to message.
+- a reply message that expresses thanks to the author of the replied-to message;
+- a standalone thumbs-up reply text to a message;
+- a newly added Telegram thumbs-up reaction to a known message author.
 
 ## Thank-You Dictionary
 
@@ -26,19 +28,20 @@ A reply is treated as a thank-you signal when its normalized text is a short gra
 - `thanks`
 - `thank you`
 - `thx`
+- `thumbs_up`
 
-Long or ambiguous phrases are not model-classified in v1. If the normalized reply does not match the dictionary, no reputation event is produced.
+Long or ambiguous phrases are not model-classified in v1. If the normalized reply does not match a dictionary entry or contain a dictionary phrase as allowed by `spec/policies/reputation-normalization-policy.md`, no reputation event is produced.
 
 ## Karma Rule
 
-One processed thank-you reply increments the replied-to message author's global karma by `+1`.
+One processed thank-you reply or thumbs-up reaction increments the target message author's global karma by `+1`.
 
 Karma is global by `telegram_user_id`, not scoped to a group.
 
-Self-thanks are allowed in v1: if the thanking user replies to their own message with a dictionary thank-you phrase, the event increments their own global karma.
+Self-thanks are allowed in v1: if the thanking user replies to their own message with a dictionary thank-you phrase or reacts to their own message with thumbs-up, the event increments their own global karma.
 
-If the replied-to message has no normal Telegram user author, no reputation event is produced.
+If the replied-to or reacted-to message has no normal Telegram user author, no reputation event is produced.
 
-Anti-farming limits are intentionally out of scope in v1. The only required guard is idempotency: the same Telegram reply message must not produce more than one karma increment.
+Anti-farming limits are intentionally out of scope in v1. The required guard is idempotency: the same Telegram reply message must not produce more than one karma increment, and the same user's thumbs-up reaction to the same Telegram message must not produce more than one karma increment.
 
 Spam and not-spam decisions do not change karma.

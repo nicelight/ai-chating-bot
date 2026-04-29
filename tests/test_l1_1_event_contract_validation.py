@@ -107,11 +107,30 @@ class ReputationEventValidationTests(unittest.TestCase):
         self.assertEqual(incremented.event_type, "reply_thanks_processed")
         self.assertEqual(duplicate.karma_delta, 0)
 
+    def test_accepts_reaction_thumbs_up_event(self):
+        event = make_reputation_event(
+            event_key=(
+                f"telegram-group:{CHAT_ID}:message:{MESSAGE_ID}:"
+                "reputation-event:reaction-thumbs-up:42"
+            ),
+            event_type="reaction_thumbs_up_processed",
+            normalized_text="thumbs_up",
+            replied_message_id=None,
+        )
+
+        self.assertEqual(event.event_type, "reaction_thumbs_up_processed")
+
     def test_rejects_schema_drift(self):
         invalid_values = (
             {"id": "bad id"},
             {"event_key": f"telegram-group:{CHAT_ID}:message:0:reputation-event"},
             {"event_key": f"telegram-group:{CHAT_ID}:message:{MESSAGE_ID}:reply-thanks"},
+            {
+                "event_key": (
+                    f"telegram-group:{CHAT_ID}:message:{MESSAGE_ID}:"
+                    "reputation-event:reaction-thumbs-up:0"
+                )
+            },
             {"event_type": "reply_thanks"},
             {"created_at": "2026-04-29T00:00:00Z"},
             {"created_at": datetime(2026, 4, 29)},

@@ -233,11 +233,13 @@
         },
         "check_interval_seconds": {
           "type": "integer",
-          "const": 60
+          "minimum": 1,
+          "default": 60
         },
         "timeout_minutes": {
           "type": "integer",
-          "const": 120
+          "minimum": 1,
+          "default": 120
         }
       }
     },
