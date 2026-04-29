@@ -12,3 +12,19 @@ L0 goal: Prepare the specification model for AI anti-spam.
 -> L1 schema: `spec/schemas/spam-assessment-core.json`
 -> Why critical: Anti-spam needs an explicit observable decision object before implementation, moderation, or game effects can safely depend on it.
 
+L0 goal: Reward useful participants through simple global karma signals based on reply thank-you messages.
+-> L1 schema: `spec/schemas/participant-reputation-core.json`
+-> L1 policy: `spec/policies/reputation-policy.md`, `spec/policies/reputation-normalization-policy.md`
+-> L1 event: `spec/events/reputation-event.json`
+-> Why critical: Reputation is now a product rule that affects anti-spam eligibility and must be globally traceable by Telegram user id.
+
+L0 goal: Use cheaper LLM classification for anti-spam decisions without forcing the conversation assistant onto the same model.
+-> L1 schema: `spec/schemas/spam-review-core.json`
+-> L1 policy: `spec/policies/model-output-policy.md`
+-> L1 event: `spec/events/spam-review-event.json`
+-> Why critical: Spam review must capture model name, probability, audit text, gating reason, and action outcome before runtime code can safely delete messages or ban users.
+
+L0 goal: Let the community resolve uncertain spam decisions through inline voting before severe actions are applied.
+-> L1 schema: `spec/schemas/spam-vote-session-core.json`
+-> L1 event: `spec/events/spam-vote-event.json`, `spec/events/spam-action-event.json`
+-> Why critical: Voting has durable thresholds, eligibility rules, timeout, and Telegram-visible outcomes that need a stable contract.

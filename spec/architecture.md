@@ -39,8 +39,9 @@ Expected slices for this product direction:
 | `conversation_assistant` | AI assistant answers direct calls and speaks after useful inactivity windows. | current; L1.0 core |
 | `admin_control` | Admins configure group behaviour and inspect status. | current; L1.0 core |
 | `moderation` | Detect and act on rule-breaking messages. | future |
-| `anti_spam` | Detect spam-like behaviour using deterministic and AI-based signals. | future; L1.0 core |
-| `participant_game` | Model participant relationships, reputation, rewards, penalties, or statuses. | future |
+| `anti_spam` | Detect spam-like behaviour using deterministic and AI-based signals. | current expansion; L1.0/L1.1 core |
+| `participant_reputation` | Track global karma from explicit participant gratitude signals. | current expansion; L1.1 core |
+| `participant_game` | Model broader relationships, rewards, penalties, or statuses. | future |
 | `observability` | Expose logs, diagnostics, decisions, and operator feedback loops. | supporting |
 
 ## 4. Layered Architecture

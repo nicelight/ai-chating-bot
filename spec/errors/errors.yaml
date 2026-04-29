@@ -9,6 +9,10 @@ errors:
     http: 403
     meaning: "The actor is not allowed to mutate group configuration."
 
+  E403_VOTE_FORBIDDEN:
+    http: 403
+    meaning: "The actor is not allowed to vote in this spam vote session."
+
   E404_NOT_FOUND:
     http: 404
     meaning: "The requested entity does not exist."
@@ -16,6 +20,10 @@ errors:
   E409_CONFLICT:
     http: 409
     meaning: "The requested change conflicts with the current entity state."
+
+  E409_VOTE_CLOSED:
+    http: 409
+    meaning: "The spam vote session is already closed or expired."
 
   E423_CONVERSATION_INACTIVE:
     http: 423
@@ -36,3 +44,7 @@ errors:
   E503_TELEGRAM_PROVIDER_ERROR:
     http: 503
     meaning: "Telegram API access failed or the bot cannot complete the requested operation."
+
+  E503_TELEGRAM_PERMISSION_MISSING:
+    http: 503
+    meaning: "Telegram API access succeeded but the bot lacks permission for the required action."

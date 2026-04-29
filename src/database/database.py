@@ -1,6 +1,7 @@
 import aiosqlite
 from src.config import DATABASE_PATH
 
+
 async def initialize_db():
     """Initializes the database and creates tables if they don't exist."""
     async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -97,4 +98,161 @@ async def initialize_db():
             """
         )
 
+        await _initialize_l1_1_tables(db)
+
         await db.commit()
+
+
+async def _initialize_l1_1_tables(db: aiosqlite.Connection) -> None:
+    """Add L1.1 storage without changing existing conversation tables."""
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ParticipantReputations (
+            id TEXT PRIMARY KEY,
+            reputation_key TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            actor_type TEXT NOT NULL,
+            actor_telegram_user_id INTEGER NOT NULL,
+            actor_display_name TEXT,
+            telegram_user_id INTEGER NOT NULL,
+            karma INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            last_event_id TEXT
+        );
+        """
+    )
+    await db.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_participant_reputations_user_key
+        ON ParticipantReputations (telegram_user_id, reputation_key);
+        """
+    )
+
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ProcessedReputationEvents (
+            id TEXT PRIMARY KEY,
+            event_key TEXT NOT NULL UNIQUE,
+            event_type TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            telegram_chat_id INTEGER NOT NULL,
+            source_message_id INTEGER NOT NULL,
+            replied_message_id INTEGER,
+            actor_user_id INTEGER NOT NULL,
+            target_user_id INTEGER NOT NULL,
+            normalized_text TEXT NOT NULL,
+            karma_delta INTEGER NOT NULL,
+            outcome TEXT NOT NULL
+        );
+        """
+    )
+    await db.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_processed_reputation_events_event_key
+        ON ProcessedReputationEvents (event_key);
+        """
+    )
+
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS SpamReviews (
+            id TEXT PRIMARY KEY,
+            review_key TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL,
+            owner_type TEXT NOT NULL,
+            owner_telegram_chat_id INTEGER NOT NULL,
+            owner_title TEXT,
+            target_telegram_chat_id INTEGER NOT NULL,
+            target_telegram_message_id INTEGER NOT NULL,
+            target_voting_message_id INTEGER,
+            author_telegram_user_id INTEGER,
+            author_username TEXT,
+            author_full_name TEXT,
+            author_display_name TEXT NOT NULL,
+            author_sender_chat_id INTEGER,
+            author_karma_at_review INTEGER,
+            message_text TEXT NOT NULL,
+            eligibility_conversation_mode_active INTEGER NOT NULL,
+            eligibility_is_admin INTEGER NOT NULL,
+            eligibility_is_bot INTEGER NOT NULL,
+            eligibility_karma_gate TEXT NOT NULL,
+            eligibility_checked INTEGER NOT NULL,
+            eligibility_high_risk_signals TEXT,
+            classifier_provider TEXT,
+            classifier_model TEXT,
+            classifier_fallback_to_primary_model INTEGER,
+            spam_probability REAL,
+            confidence REAL,
+            category TEXT,
+            short_reason TEXT,
+            verdict TEXT NOT NULL,
+            recommended_action TEXT NOT NULL,
+            action_status TEXT,
+            classifier_failure_error_code TEXT,
+            audit_retention_until TEXT NOT NULL
+        );
+        """
+    )
+    await db.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_spam_reviews_review_key
+        ON SpamReviews (review_key);
+        """
+    )
+
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS SpamVoteSessions (
+            id TEXT PRIMARY KEY,
+            vote_session_key TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            closed_at TEXT,
+            owner_type TEXT NOT NULL,
+            owner_telegram_chat_id INTEGER NOT NULL,
+            owner_title TEXT,
+            target_telegram_chat_id INTEGER NOT NULL,
+            target_telegram_message_id INTEGER NOT NULL,
+            target_voting_message_id INTEGER,
+            author_telegram_user_id INTEGER NOT NULL,
+            author_display_name TEXT NOT NULL,
+            status TEXT NOT NULL,
+            thresholds_not_spam_min_votes INTEGER NOT NULL,
+            thresholds_spam_min_votes INTEGER NOT NULL,
+            thresholds_vote_margin INTEGER NOT NULL,
+            thresholds_check_interval_seconds INTEGER NOT NULL,
+            thresholds_timeout_minutes INTEGER NOT NULL,
+            resolution_action TEXT,
+            resolution_action_status TEXT,
+            failure_error_code TEXT
+        );
+        """
+    )
+    await db.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_spam_vote_sessions_vote_session_key
+        ON SpamVoteSessions (vote_session_key);
+        """
+    )
+
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS SpamVotes (
+            vote_session_key TEXT NOT NULL,
+            voter_telegram_user_id INTEGER NOT NULL,
+            choice TEXT NOT NULL,
+            voted_at TEXT NOT NULL,
+            PRIMARY KEY (vote_session_key, voter_telegram_user_id),
+            FOREIGN KEY (vote_session_key)
+                REFERENCES SpamVoteSessions (vote_session_key)
+                ON DELETE CASCADE
+        );
+        """
+    )
+    await db.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_spam_votes_session_voter
+        ON SpamVotes (vote_session_key, voter_telegram_user_id);
+        """
+    )

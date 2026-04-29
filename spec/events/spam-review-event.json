@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/events/spam-review-event.json",
+  "title": "SpamReviewEvent",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Audit event emitted when a Telegram message spam review is completed, skipped, starts voting, requests auto action, or fails before a usable classifier result. Delete/ban outcomes are represented by SpamActionEvent.",
+  "required": [
+    "id",
+    "event_key",
+    "event_type",
+    "created_at",
+    "review_key",
+    "telegram_chat_id",
+    "telegram_message_id",
+    "author_display_name",
+    "outcome"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "classifier_failed"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "required": [
+          "error_code"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "allowed",
+              "vote_started",
+              "auto_action_requested"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "required": [
+          "spam_probability",
+          "model"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "event_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-review-event$",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "event_type": {
+      "const": "spam_review_completed"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "review_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-review$"
+    },
+    "telegram_chat_id": {
+      "type": "integer"
+    },
+    "telegram_message_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "author_user_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "author_sender_chat_id": {
+      "type": "integer"
+    },
+    "author_display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "message_text_retained": {
+      "type": "boolean",
+      "description": "True when the full reviewed text is stored in SpamReview audit storage. Event payloads should not duplicate the text."
+    },
+    "eligibility_checked": {
+      "type": "boolean"
+    },
+    "spam_probability": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "skipped",
+        "allowed",
+        "vote_started",
+        "auto_action_requested",
+        "classifier_failed"
+      ]
+    },
+    "error_code": {
+      "type": "string",
+      "enum": [
+        "E502_LLM_PROVIDER_ERROR",
+        "E503_TELEGRAM_PROVIDER_ERROR",
+        "E503_TELEGRAM_PERMISSION_MISSING"
+      ]
+    },
+    "action_event_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-action:[A-Za-z0-9._:-]+$",
+      "description": "Optional link to the SpamActionEvent that records a requested Telegram delete/ban/warning result."
+    }
+  }
+}

@@ -1,0 +1,337 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/schemas/spam-review-core.json",
+  "title": "SpamReview",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Audit record and decision for one anti-spam review of a Telegram message.",
+  "required": [
+    "id",
+    "review_key",
+    "created_at",
+    "owner",
+    "target_message",
+    "author",
+    "message_text",
+    "eligibility",
+    "verdict",
+    "recommended_action",
+    "audit_retention_until"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "eligibility": {
+            "properties": {
+              "checked": {
+                "const": true
+              }
+            },
+            "required": [
+              "checked"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "classifier"
+        ]
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "properties": {
+              "eligibility": {
+                "properties": {
+                  "checked": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "checked"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "verdict": {
+                "not": {
+                  "const": "classifier_failed"
+                }
+              }
+            },
+            "required": [
+              "verdict"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "required": [
+          "spam_probability",
+          "confidence",
+          "category",
+          "short_reason"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "classifier_failed"
+          }
+        },
+        "required": [
+          "verdict"
+        ]
+      },
+      "then": {
+        "required": [
+          "classifier_failure_error_code"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "review_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-review$",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "owner": {
+      "type": "object",
+      "required": [
+        "type",
+        "telegram_chat_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "telegram_group"
+        },
+        "telegram_chat_id": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "target_message": {
+      "type": "object",
+      "required": [
+        "telegram_chat_id",
+        "telegram_message_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "telegram_chat_id": {
+          "type": "integer"
+        },
+        "telegram_message_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "author": {
+      "type": "object",
+      "required": [
+        "display_name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "telegram_user_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "full_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "sender_chat_id": {
+          "type": "integer"
+        },
+        "karma_at_review": {
+          "type": "integer"
+        }
+      }
+    },
+    "message_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "Original reviewed message text retained for audit. Public bot messages must not quote this text."
+    },
+    "eligibility": {
+      "type": "object",
+      "required": [
+        "conversation_mode_active",
+        "is_admin",
+        "is_bot",
+        "karma_gate",
+        "checked"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "conversation_mode_active": {
+          "type": "boolean"
+        },
+        "is_admin": {
+          "type": "boolean"
+        },
+        "is_bot": {
+          "type": "boolean"
+        },
+        "karma_gate": {
+          "type": "string",
+          "enum": [
+            "karma_non_positive",
+            "positive_karma_high_risk",
+            "positive_karma_skipped",
+            "admin_exempt",
+            "bot_exempt",
+            "non_user_author_exempt",
+            "conversation_inactive"
+          ]
+        },
+        "high_risk_signals": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "contains_url",
+              "contains_telegram_invite",
+              "repeated_same_text_by_author_within_10_min",
+              "contains_scam_keyword"
+            ]
+          }
+        },
+        "checked": {
+          "type": "boolean"
+        }
+      }
+    },
+    "classifier": {
+      "type": "object",
+      "required": [
+        "provider",
+        "model"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "voidai"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "fallback_to_primary_model": {
+          "type": "boolean"
+        }
+      }
+    },
+    "spam_probability": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "normal",
+        "promo",
+        "scam",
+        "flood",
+        "offtopic",
+        "unknown"
+      ]
+    },
+    "short_reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "needs_vote",
+        "spam",
+        "classifier_failed",
+        "skipped"
+      ]
+    },
+    "recommended_action": {
+      "type": "string",
+      "enum": [
+        "none",
+        "warn_and_vote",
+        "delete_and_ban",
+        "warn_missing_permissions"
+      ]
+    },
+    "action_status": {
+      "type": "string",
+      "enum": [
+        "not_attempted",
+        "succeeded",
+        "failed_missing_permissions",
+        "failed_provider_error"
+      ]
+    },
+    "classifier_failure_error_code": {
+      "type": "string",
+      "enum": [
+        "E502_LLM_PROVIDER_ERROR"
+      ],
+      "description": "Set when the classifier was attempted but produced no usable model output."
+    },
+    "audit_retention_until": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

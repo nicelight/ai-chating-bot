@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/schemas/participant-reputation-core.json",
+  "title": "ParticipantReputation",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Global reputation state for a Telegram participant across all groups.",
+  "required": [
+    "id",
+    "reputation_key",
+    "created_at",
+    "actor",
+    "telegram_user_id",
+    "karma",
+    "source"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "reputation_key": {
+      "type": "string",
+      "pattern": "^telegram-user:[1-9][0-9]*:reputation$",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Business key for global user reputation."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "actor": {
+      "type": "object",
+      "required": [
+        "type",
+        "telegram_user_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "telegram_user"
+        },
+        "telegram_user_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "telegram_user_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "karma": {
+      "type": "integer",
+      "description": "Global karma score. Positive karma reduces routine anti-spam checks."
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "reply_thanks",
+        "manual_adjustment",
+        "migration"
+      ]
+    },
+    "last_event_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 160,
+      "description": "Last processed reputation event id used for audit/debugging."
+    }
+  }
+}

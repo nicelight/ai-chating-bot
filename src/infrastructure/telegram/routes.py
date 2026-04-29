@@ -2,7 +2,7 @@
 
 from aiogram import Router
 
-from src.handlers import common, conversation
+from src.handlers import anti_spam, common, conversation
 
 
 def build_application_router() -> Router:
@@ -10,6 +10,7 @@ def build_application_router() -> Router:
     router = Router(name="application")
     router.include_router(common.router)
     router.include_router(conversation.router)
+    router.include_router(anti_spam.router)
     return router
 
 

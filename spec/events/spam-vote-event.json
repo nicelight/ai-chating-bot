@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/events/spam-vote-event.json",
+  "title": "SpamVoteEvent",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Audit event emitted when a spam vote is accepted, changed, rejected, or resolved.",
+  "required": [
+    "id",
+    "event_key",
+    "event_type",
+    "created_at",
+    "vote_session_key",
+    "telegram_chat_id",
+    "target_message_id",
+    "outcome"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "resolution_action_status": {
+            "enum": [
+              "failed_missing_permissions",
+              "failed_provider_error"
+            ]
+          }
+        },
+        "required": [
+          "resolution_action_status"
+        ]
+      },
+      "then": {
+        "required": [
+          "failure_error_code"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "event_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-vote-event:[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "spam_vote_started",
+        "spam_vote_recorded",
+        "spam_vote_rejected",
+        "spam_vote_resolved",
+        "spam_vote_expired"
+      ]
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "vote_session_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-vote$"
+    },
+    "telegram_chat_id": {
+      "type": "integer"
+    },
+    "target_message_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "voter_user_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "choice": {
+      "type": "string",
+      "enum": [
+        "spam",
+        "not_spam"
+      ]
+    },
+    "spam_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "not_spam_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "vote_started",
+        "vote_accepted",
+        "vote_changed",
+        "rejected_author_vote",
+        "rejected_closed_session",
+        "resolved_spam",
+        "resolved_not_spam",
+        "expired"
+      ]
+    },
+    "resolution_action_status": {
+      "type": "string",
+      "enum": [
+        "not_attempted",
+        "succeeded",
+        "failed_missing_permissions",
+        "failed_provider_error"
+      ]
+    },
+    "failure_error_code": {
+      "type": "string",
+      "enum": [
+        "E503_TELEGRAM_PROVIDER_ERROR",
+        "E503_TELEGRAM_PERMISSION_MISSING"
+      ]
+    }
+  }
+}

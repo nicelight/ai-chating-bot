@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/events/spam-action-event.json",
+  "title": "SpamActionEvent",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Audit event emitted for Telegram-visible anti-spam actions such as warnings, message deletion, and bans.",
+  "required": [
+    "id",
+    "event_key",
+    "event_type",
+    "created_at",
+    "telegram_chat_id",
+    "target_message_id",
+    "action",
+    "status"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "failed_missing_permissions",
+              "failed_provider_error"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "error_code"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "event_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-action:[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "event_type": {
+      "const": "spam_action_attempted"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "telegram_chat_id": {
+      "type": "integer"
+    },
+    "target_message_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "target_user_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "send_warning",
+        "delete_reviewed_message",
+        "delete_voting_message",
+        "ban_author",
+        "send_apology",
+        "send_missing_permission_warning"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "succeeded",
+        "already_satisfied",
+        "failed_missing_permissions",
+        "failed_provider_error"
+      ]
+    },
+    "error_code": {
+      "type": "string",
+      "enum": [
+        "E503_TELEGRAM_PROVIDER_ERROR",
+        "E503_TELEGRAM_PERMISSION_MISSING"
+      ]
+    },
+    "visible_reply": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "Telegram-visible text sent by the bot. Must not quote the reviewed message text."
+    }
+  }
+}

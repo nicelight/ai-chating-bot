@@ -1,2 +1,28 @@
 # Машиночитаемый индекс актуальности артефактов
-updated: 2025-12-04
+updated: 2026-04-29
+
+canonical:
+  spec_layer:
+    entrypoint: spec/README.md
+    graph: spec/spec-graph.yaml
+    version: spec/VERSION.json
+    architecture: spec/architecture.md
+    api: spec/api/telegram-interface.yaml
+    errors: spec/errors/errors.yaml
+    schemas: spec/schemas/*.json
+    policies: spec/policies/*.md
+    events: spec/events/*.json
+  implementation_handoff:
+    read_first: spec/refactor/l1-1-implementation-handoff.md
+    work_packages: spec/refactor/l1-1-work-packages.md
+
+legacy_reference:
+  docs: spec/docs/
+  contracts: spec/contracts/
+
+memory:
+  context: .memory/CONTEXT.md
+  decisions: .memory/DECISIONS.md
+  progress: .memory/PROGRESS.md
+  tasks: .memory/TASKS.md
+  worklog: .memory/WORKLOG.md

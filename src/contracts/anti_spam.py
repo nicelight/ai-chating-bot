@@ -5,10 +5,36 @@ from datetime import datetime
 import re
 from typing import Literal
 
+from src.contracts._anti_spam_validation import validate_datetime
 from src.contracts._validation import (
     validate_enum,
     validate_identifier,
     validate_pattern,
+)
+from src.contracts.participant_reputation import (
+    ParticipantReputation,
+    ParticipantReputationSource,
+    TelegramUserActor,
+)
+from src.contracts.spam_review import (
+    SpamClassifierReview,
+    SpamReview,
+    SpamReviewAction,
+    SpamReviewAuthor,
+    SpamReviewEligibility,
+    SpamReviewVerdict,
+    TelegramMessageRef,
+)
+from src.contracts.spam_vote_session import (
+    SpamVote,
+    SpamVoteChoice,
+    SpamVoteResolutionAction,
+    SpamVoteResolutionActionStatus,
+    SpamVoteSession,
+    SpamVoteSessionAuthor,
+    SpamVoteSessionStatus,
+    SpamVoteTally,
+    SpamVoteThresholds,
 )
 from src.contracts.telegram import TelegramGroupOwner
 
@@ -76,6 +102,7 @@ class SpamAssessment:
 
     def __post_init__(self) -> None:
         validate_identifier("id", self.id, max_length=160)
+        validate_datetime("created_at", self.created_at)
         validate_pattern(
             "assessment_key",
             self.assessment_key,
@@ -98,3 +125,33 @@ class SpamAssessment:
         for reason in self.reasons:
             if not 1 <= len(reason) <= 160:
                 raise ValueError("each reason must be between 1 and 160 chars")
+
+
+__all__ = [
+    "ParticipantReputation",
+    "ParticipantReputationSource",
+    "RecommendedSpamAction",
+    "SpamActor",
+    "SpamActorType",
+    "SpamAssessment",
+    "SpamClassifierReview",
+    "SpamReview",
+    "SpamReviewAction",
+    "SpamReviewAuthor",
+    "SpamReviewEligibility",
+    "SpamReviewVerdict",
+    "SpamTarget",
+    "SpamTargetType",
+    "SpamVerdict",
+    "SpamVote",
+    "SpamVoteChoice",
+    "SpamVoteResolutionAction",
+    "SpamVoteResolutionActionStatus",
+    "SpamVoteSession",
+    "SpamVoteSessionAuthor",
+    "SpamVoteSessionStatus",
+    "SpamVoteTally",
+    "SpamVoteThresholds",
+    "TelegramMessageRef",
+    "TelegramUserActor",
+]

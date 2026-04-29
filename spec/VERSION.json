@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "released_at": "2026-04-29",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
@@ -37,6 +37,31 @@
       "scope": "errors",
       "type": "add",
       "description": "Added shared errors dictionary for L1 API contracts."
+    },
+    {
+      "scope": "l1",
+      "type": "add",
+      "description": "Added L1.1 scope for participant_reputation and expanded anti_spam voting/review."
+    },
+    {
+      "scope": "schemas",
+      "type": "add",
+      "description": "Added ParticipantReputation, SpamReview, and SpamVoteSession schemas."
+    },
+    {
+      "scope": "policies",
+      "type": "add",
+      "description": "Added reputation and anti-spam policies for karma, cheap-model review, voting, actions, and audit retention."
+    },
+    {
+      "scope": "policies",
+      "type": "add",
+      "description": "Added model-output and reputation-normalization policies for cheap classifier parsing and thank-you matching."
+    },
+    {
+      "scope": "events",
+      "type": "add",
+      "description": "Added canonical event schemas for reputation events, spam reviews, spam voting, and Telegram anti-spam actions."
     }
   ],
   "semver_policy": {

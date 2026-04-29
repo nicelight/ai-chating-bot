@@ -6,9 +6,40 @@ load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 VOIDAI_API_KEY = os.getenv("VOIDAI_API_KEY")
 VOIDAI_MODEL = os.getenv("VOIDAI_MODEL", "gpt-4o-mini")
+VOIDAI_SPAM_MODEL = os.getenv("VOIDAI_SPAM_MODEL", VOIDAI_MODEL)
 DATABASE_PATH = os.getenv("DATABASE_PATH", "db.sqlite3")
 INACTIVE_TIME_SEC = int(os.getenv("INACTIVE_TIME_SEC", 30))
 COUNT_NEW_MSG = int(os.getenv("COUNT_NEW_MSG", 5))
+SPAM_VOTE_THRESHOLD = float(os.getenv("SPAM_VOTE_THRESHOLD", 0.4))
+SPAM_AUTO_BAN_THRESHOLD = float(os.getenv("SPAM_AUTO_BAN_THRESHOLD", 0.8))
+SPAM_VOTE_TIMEOUT_MINUTES = int(os.getenv("SPAM_VOTE_TIMEOUT_MINUTES", 120))
+SPAM_VOTE_CHECK_INTERVAL_SECONDS = int(os.getenv("SPAM_VOTE_CHECK_INTERVAL_SECONDS", 60))
+SPAM_AUDIT_RETENTION_DAYS = int(os.getenv("SPAM_AUDIT_RETENTION_DAYS", 90))
+DEBUG = os.getenv("DEBUG", "false").strip().casefold() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+
+
+def spam_review_thresholds():
+    from src.slices.anti_spam.application.policy_decisions import SpamReviewThresholds
+
+    return SpamReviewThresholds(
+        vote_threshold=SPAM_VOTE_THRESHOLD,
+        auto_ban_threshold=SPAM_AUTO_BAN_THRESHOLD,
+    )
+
+
+def spam_vote_thresholds():
+    from src.contracts import SpamVoteThresholds
+
+    return SpamVoteThresholds(
+        check_interval_seconds=SPAM_VOTE_CHECK_INTERVAL_SECONDS,
+        timeout_minutes=SPAM_VOTE_TIMEOUT_MINUTES,
+    )
+
 
 if not BOT_TOKEN or not VOIDAI_API_KEY:
     raise ValueError("BOT_TOKEN and VOIDAI_API_KEY must be set in the .env file")

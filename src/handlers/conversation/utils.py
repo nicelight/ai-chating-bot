@@ -25,6 +25,12 @@ async def get_bot_display_name(bot: Bot) -> str:
 
 async def is_user_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
     """Return True if the given user is an admin or creator in the chat."""
+    result = await try_is_user_admin(bot, chat_id, user_id)
+    return bool(result)
+
+
+async def try_is_user_admin(bot: Bot, chat_id: int, user_id: int) -> bool | None:
+    """Return admin status, or None when Telegram lookup fails."""
     try:
         member = await bot.get_chat_member(chat_id, user_id)
     except Exception:
@@ -33,6 +39,6 @@ async def is_user_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
             chat_id,
             user_id,
         )
-        return False
+        return None
 
     return status_has_admin_rights(member.status)

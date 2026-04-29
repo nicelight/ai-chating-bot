@@ -18,7 +18,8 @@ Rule of interpretation: `spec/contracts/` and `spec/docs/` are legacy/reference 
 | `spec/schemas/*.json` | canonical L1 core schemas |
 | `spec/api/telegram-interface.yaml` | canonical Telegram interaction API |
 | `spec/errors/errors.yaml` | canonical errors dictionary |
-| `spec/refactor/*.md` | implementation refactor handoff and migration guidance |
+| `spec/policies/*.md` | canonical product policies |
+| `spec/events/*.json` | canonical audit/event contracts |
 
 ## Legacy And Reference Artifacts
 
@@ -26,13 +27,13 @@ These files may describe historical contracts, current implementation details, o
 
 | Path | New role | Action |
 | --- | --- | --- |
-| `spec/contracts/bot_commands.md` | legacy command reference | Superseded by `spec/api/telegram-interface.yaml`; keep as historical reference until code refactor validates the new contract. |
+| `spec/contracts/bot_commands.md` | legacy command reference | Superseded by `spec/api/telegram-interface.yaml`; keep as historical reference. |
 | `spec/contracts/voidai_api.md` | upstream provider reference | Keep as integration reference; not part of canonical public L1 product API. |
 | `spec/contracts/VERSION.json` | legacy contract version metadata | Superseded by `spec/VERSION.json`; keep for compatibility with existing references. |
-| `spec/docs/bot_logic_spec.md` | current runtime reference | Keep; useful for validating code refactor against existing behaviour. |
+| `spec/docs/bot_logic_spec.md` | current runtime reference | Keep; useful for understanding existing conversation behaviour. |
 | `spec/docs/database_schema.md` | current SQLite reference | Keep; implementation reference, not canonical domain model. |
 | `spec/docs/llm_api_spec.md` | current VoidAI reference | Keep; integration reference, not public product API. |
-| `spec/docs/project_structure.md` | current structure reference | Keep until code refactor updates the repository layout. |
+| `spec/docs/project_structure.md` | current structure reference | Keep as implementation reference. |
 | `spec/docs/runbook_deploy_first_start.md` | operational runbook | Keep. |
 | `spec/docs/runbook_update_and_debug.md` | operational runbook | Keep. |
 | `spec/docs/analysis_tools_and_agents.md` | future analysis | Keep as non-canonical analysis. |
@@ -41,8 +42,8 @@ These files may describe historical contracts, current implementation details, o
 
 ## Conflict Resolution Rules
 
-- If old documents conflict with `spec/intent.md`, `spec/architecture.md`, `spec/l1-scope.md`, `spec/schemas/`, `spec/api/`, or `spec/errors/`, the canonical artifact wins.
+- If old documents conflict with `spec/intent.md`, `spec/architecture.md`, `spec/l1-scope.md`, `spec/schemas/`, `spec/api/`, `spec/errors/`, `spec/policies/`, or `spec/events/`, the canonical artifact wins.
 - `spec/api/telegram-interface.yaml` is the canonical Telegram commands/messages contract; `spec/contracts/bot_commands.md` is historical/reference only.
 - VoidAI documents describe an upstream provider integration. They do not define the public product API.
-- Runtime references may describe current implementation details that are not yet aligned with the target architecture. For `GroupControlProfile`, L1.0 deliberately preserves current-compatible control semantics: `/repliescap` uses the `2..20` range, and `redirection_group` uses the public Telegram group username form such as `@groupname`.
+- Runtime references may describe current implementation details. For `GroupControlProfile`, L1.0 deliberately preserves current-compatible control semantics: `/repliescap` uses the `2..20` range, and `redirection_group` uses the public Telegram group username form such as `@groupname`.
 - Future-analysis documents are informative only and must not create implementation obligations without a canonical L0/L1 update.

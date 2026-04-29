@@ -9,6 +9,7 @@ allowed_edges:
   - "api -> schema"
   - "event -> schema"
   - "policy -> api"
+  - "policy -> schema"
   - "api -> errors"
 
 nodes:
@@ -20,6 +21,28 @@ nodes:
     path: spec/schemas/group-control-profile-core.json
   - type: schema
     path: spec/schemas/spam-assessment-core.json
+  - type: schema
+    path: spec/schemas/participant-reputation-core.json
+  - type: schema
+    path: spec/schemas/spam-review-core.json
+  - type: schema
+    path: spec/schemas/spam-vote-session-core.json
+  - type: policy
+    path: spec/policies/reputation-policy.md
+  - type: policy
+    path: spec/policies/reputation-normalization-policy.md
+  - type: policy
+    path: spec/policies/anti-spam-policy.md
+  - type: policy
+    path: spec/policies/model-output-policy.md
+  - type: event
+    path: spec/events/reputation-event.json
+  - type: event
+    path: spec/events/spam-review-event.json
+  - type: event
+    path: spec/events/spam-vote-event.json
+  - type: event
+    path: spec/events/spam-action-event.json
   - type: errors
     path: spec/errors/errors.yaml
 
@@ -31,8 +54,56 @@ edges:
     to: spec/schemas/group-control-profile-core.json
     type: uses
   - from: spec/api/telegram-interface.yaml
-    to: spec/schemas/spam-assessment-core.json
+    to: spec/schemas/participant-reputation-core.json
+    type: uses
+  - from: spec/api/telegram-interface.yaml
+    to: spec/schemas/spam-review-core.json
+    type: uses
+  - from: spec/api/telegram-interface.yaml
+    to: spec/schemas/spam-vote-session-core.json
     type: uses
   - from: spec/api/telegram-interface.yaml
     to: spec/errors/errors.yaml
     type: uses
+  - from: spec/policies/reputation-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/reputation-policy.md
+    to: spec/schemas/participant-reputation-core.json
+    type: constrains
+  - from: spec/policies/reputation-normalization-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/reputation-normalization-policy.md
+    to: spec/schemas/participant-reputation-core.json
+    type: constrains
+  - from: spec/policies/anti-spam-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/anti-spam-policy.md
+    to: spec/schemas/spam-review-core.json
+    type: constrains
+  - from: spec/policies/anti-spam-policy.md
+    to: spec/schemas/spam-vote-session-core.json
+    type: constrains
+  - from: spec/policies/model-output-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/model-output-policy.md
+    to: spec/schemas/spam-review-core.json
+    type: constrains
+  - from: spec/events/reputation-event.json
+    to: spec/schemas/participant-reputation-core.json
+    type: emits
+  - from: spec/events/spam-review-event.json
+    to: spec/schemas/spam-review-core.json
+    type: emits
+  - from: spec/events/spam-vote-event.json
+    to: spec/schemas/spam-vote-session-core.json
+    type: emits
+  - from: spec/events/spam-action-event.json
+    to: spec/schemas/spam-review-core.json
+    type: emits
+  - from: spec/events/spam-action-event.json
+    to: spec/schemas/spam-vote-session-core.json
+    type: emits

@@ -1,0 +1,605 @@
+import unittest
+import os
+import tempfile
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import aiosqlite
+
+from src.contracts import ParticipantReputation, TelegramUserActor
+from src.database.database import _initialize_l1_1_tables
+from src.handlers.anti_spam.integration import (
+    process_reaction_reputation_signal,
+    process_reputation_signal,
+    reaction_update_adds_thumbs_up,
+    recent_observations_from_history,
+    review_message_for_spam,
+)
+from src.infrastructure.telegram.moderation import TelegramModerationResult
+from src.slices.participant_reputation.infrastructure.reputation_repository import (
+    ParticipantReputationRepository,
+)
+
+
+CHAT_ID = -1001234567890
+MESSAGE_ID = 55
+AUTHOR_ID = 42
+NOW = datetime(2026, 4, 29, 12, 0, tzinfo=timezone.utc)
+
+
+class FakeReputationRepository:
+    def __init__(self, *, karma=0, has_event=False):
+        self.has_event = has_event
+        self.reputations = {}
+        self.saved_events = []
+        self.atomic_calls = []
+        if karma is not None:
+            self.reputations[AUTHOR_ID] = ParticipantReputation(
+                id=f"reputation:{AUTHOR_ID}",
+                reputation_key=f"telegram-user:{AUTHOR_ID}:reputation",
+                created_at=NOW,
+                actor=TelegramUserActor(
+                    type="telegram_user",
+                    telegram_user_id=AUTHOR_ID,
+                    display_name="Author",
+                ),
+                telegram_user_id=AUTHOR_ID,
+                karma=karma,
+                source="reply_thanks",
+                updated_at=NOW,
+            )
+
+    async def has_reputation_event(self, event_key):
+        return self.has_event
+
+    async def get_participant_reputation(self, telegram_user_id):
+        return self.reputations.get(telegram_user_id)
+
+    async def save_participant_reputation(self, reputation):
+        self.reputations[reputation.telegram_user_id] = reputation
+        return reputation
+
+    async def save_reputation_event(self, event):
+        self.saved_events.append(event)
+        return True
+
+    async def record_reputation_event_and_increment(self, event, reputation):
+        self.atomic_calls.append((event, reputation))
+        if self.has_event:
+            return False, self.reputations.get(event.target_user_id)
+        self.saved_events.append(event)
+        existing = self.reputations.get(event.target_user_id)
+        if existing is None:
+            self.reputations[event.target_user_id] = reputation
+        else:
+            self.reputations[event.target_user_id] = ParticipantReputation(
+                id=existing.id,
+                reputation_key=existing.reputation_key,
+                created_at=existing.created_at,
+                actor=existing.actor,
+                telegram_user_id=existing.telegram_user_id,
+                karma=existing.karma + event.karma_delta,
+                source=reputation.source,
+                updated_at=reputation.updated_at,
+                last_event_id=reputation.last_event_id,
+            )
+        return True, self.reputations.get(event.target_user_id)
+
+
+class FakeReviewRepository:
+    def __init__(self):
+        self.reviews = []
+
+    async def save_review(self, review):
+        self.reviews.append(review)
+        return review
+
+
+class FakeVoteRepository:
+    def __init__(self):
+        self.sessions = []
+
+    async def save_session(self, session):
+        self.sessions.append(session)
+        return session
+
+
+class FakeBot:
+    def __init__(self):
+        self.sent_messages = []
+
+    async def send_message(self, *args, **kwargs):
+        self.sent_messages.append((args, kwargs))
+        return SimpleNamespace(message_id=777)
+
+
+def make_message(
+    *,
+    text="hello",
+    message_id=MESSAGE_ID,
+    author_id=AUTHOR_ID,
+    is_bot=False,
+    reply_to_message=None,
+    sender_chat=None,
+):
+    return SimpleNamespace(
+        message_id=message_id,
+        text=text,
+        caption=None,
+        chat=SimpleNamespace(id=CHAT_ID, title="Group", username="group"),
+        from_user=SimpleNamespace(
+            id=author_id,
+            full_name="Author",
+            username="author",
+            is_bot=is_bot,
+        ),
+        sender_chat=sender_chat,
+        reply_to_message=reply_to_message,
+    )
+
+
+def make_reaction_update(
+    *,
+    message_id=MESSAGE_ID,
+    actor_id=100,
+    old_reaction=(),
+    new_reaction=(),
+):
+    return SimpleNamespace(
+        message_id=message_id,
+        chat=SimpleNamespace(id=CHAT_ID, title="Group", username="group"),
+        user=SimpleNamespace(id=actor_id, full_name="Reactor", is_bot=False),
+        actor_chat=None,
+        old_reaction=list(old_reaction),
+        new_reaction=list(new_reaction),
+    )
+
+
+def emoji_reaction(emoji):
+    return SimpleNamespace(type="emoji", emoji=emoji)
+
+
+def classifier_result(probability):
+    return SimpleNamespace(
+        classifier_provider="voidai",
+        model="spam-model",
+        fallback_to_primary_model=False,
+        error_code=None,
+        succeeded=True,
+        output=SimpleNamespace(
+            spam_probability=probability,
+            confidence=0.9,
+            category="promo",
+            short_reason="promotional pattern",
+        ),
+    )
+
+
+class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reputation_signal_requires_active_conversation(self):
+        replied = SimpleNamespace(
+            message_id=54,
+            from_user=SimpleNamespace(id=AUTHOR_ID, is_bot=False),
+        )
+        message = make_message(text="спасибо", author_id=100, reply_to_message=replied)
+        repo = FakeReputationRepository(karma=0)
+
+        inactive = await process_reputation_signal(
+            message,
+            conversation_mode_active=False,
+            repository=repo,
+            now=NOW,
+        )
+        active = await process_reputation_signal(
+            message,
+            conversation_mode_active=True,
+            repository=repo,
+            now=NOW,
+        )
+
+        self.assertFalse(inactive.processed)
+        self.assertTrue(active.processed)
+        self.assertEqual(repo.reputations[AUTHOR_ID].karma, 1)
+        self.assertEqual(len(repo.saved_events), 1)
+        self.assertEqual(len(repo.atomic_calls), 1)
+
+    async def test_anonymous_sender_chat_reply_thumbs_up_increments_replied_author(self):
+        replied = SimpleNamespace(
+            message_id=54,
+            from_user=SimpleNamespace(id=AUTHOR_ID, is_bot=False),
+        )
+        message = make_message(
+            text="\U0001f44d",
+            author_id=1087968824,
+            is_bot=True,
+            reply_to_message=replied,
+            sender_chat=SimpleNamespace(id=CHAT_ID, title="Group"),
+        )
+        repo = FakeReputationRepository(karma=0)
+
+        result = await process_reputation_signal(
+            message,
+            conversation_mode_active=True,
+            repository=repo,
+            now=NOW,
+        )
+
+        self.assertTrue(result.processed)
+        self.assertEqual(result.event.actor_user_id, 1087968824)
+        self.assertEqual(result.event.target_user_id, AUTHOR_ID)
+        self.assertEqual(repo.reputations[AUTHOR_ID].karma, 1)
+
+    async def test_reputation_signal_is_idempotent_with_repository_transaction(self):
+        db_file = tempfile.NamedTemporaryFile(delete=False)
+        database_path = db_file.name
+        db_file.close()
+        try:
+            async with aiosqlite.connect(database_path) as db:
+                await _initialize_l1_1_tables(db)
+                await db.commit()
+            repo = ParticipantReputationRepository(database_path)
+            replied = SimpleNamespace(
+                message_id=54,
+                from_user=SimpleNamespace(id=AUTHOR_ID, is_bot=False),
+            )
+
+            first = await process_reputation_signal(
+                make_message(text="спасибо", author_id=100, reply_to_message=replied),
+                conversation_mode_active=True,
+                repository=repo,
+                now=NOW,
+            )
+            duplicate = await process_reputation_signal(
+                make_message(text="спасибо", author_id=100, reply_to_message=replied),
+                conversation_mode_active=True,
+                repository=repo,
+                now=NOW,
+            )
+            second_message = await process_reputation_signal(
+                make_message(
+                    text="спасибо",
+                    message_id=56,
+                    author_id=101,
+                    reply_to_message=replied,
+                ),
+                conversation_mode_active=True,
+                repository=repo,
+                now=NOW,
+            )
+
+            saved = await repo.get_participant_reputation(AUTHOR_ID)
+        finally:
+            os.unlink(database_path)
+
+        self.assertEqual(first.event.outcome, "karma_incremented")
+        self.assertEqual(duplicate.event.outcome, "duplicate_event")
+        self.assertEqual(second_message.event.outcome, "karma_incremented")
+        self.assertEqual(saved.karma, 2)
+
+    async def test_reaction_reputation_signal_is_idempotent_per_actor_and_target_message(self):
+        db_file = tempfile.NamedTemporaryFile(delete=False)
+        database_path = db_file.name
+        db_file.close()
+        try:
+            async with aiosqlite.connect(database_path) as db:
+                await _initialize_l1_1_tables(db)
+                await db.commit()
+            repo = ParticipantReputationRepository(database_path)
+            reaction_update = make_reaction_update(
+                new_reaction=(emoji_reaction("\U0001f44d"),)
+            )
+
+            first = await process_reaction_reputation_signal(
+                reaction_update,
+                target_author_user_id=AUTHOR_ID,
+                conversation_mode_active=True,
+                repository=repo,
+                now=NOW,
+            )
+            duplicate = await process_reaction_reputation_signal(
+                reaction_update,
+                target_author_user_id=AUTHOR_ID,
+                conversation_mode_active=True,
+                repository=repo,
+                now=NOW,
+            )
+            second_actor = await process_reaction_reputation_signal(
+                make_reaction_update(
+                    actor_id=101,
+                    new_reaction=(emoji_reaction("\U0001f44d\U0001f3fd"),),
+                ),
+                target_author_user_id=AUTHOR_ID,
+                conversation_mode_active=True,
+                repository=repo,
+                now=NOW,
+            )
+
+            saved = await repo.get_participant_reputation(AUTHOR_ID)
+        finally:
+            os.unlink(database_path)
+
+        self.assertEqual(first.event.outcome, "karma_incremented")
+        self.assertEqual(duplicate.event.outcome, "duplicate_event")
+        self.assertEqual(second_actor.event.outcome, "karma_incremented")
+        self.assertEqual(saved.karma, 2)
+
+    async def test_reaction_signal_requires_newly_added_thumbs_up(self):
+        self.assertTrue(
+            reaction_update_adds_thumbs_up(
+                make_reaction_update(new_reaction=(emoji_reaction("\U0001f44d"),))
+            )
+        )
+        self.assertFalse(
+            reaction_update_adds_thumbs_up(
+                make_reaction_update(
+                    old_reaction=(emoji_reaction("\U0001f44d"),),
+                    new_reaction=(emoji_reaction("\U0001f44d"),),
+                )
+            )
+        )
+
+        result = await process_reaction_reputation_signal(
+            make_reaction_update(new_reaction=(emoji_reaction("\U0001f44e"),)),
+            target_author_user_id=AUTHOR_ID,
+            conversation_mode_active=True,
+            repository=FakeReputationRepository(karma=0),
+            now=NOW,
+        )
+
+        self.assertFalse(result.processed)
+
+    async def test_low_karma_message_is_classified_and_vote_session_starts(self):
+        message = make_message(text="airdrop https://example.com")
+        review_repo = FakeReviewRepository()
+        vote_repo = FakeVoteRepository()
+        classifier = AsyncMock(return_value=classifier_result(0.5))
+        events = []
+
+        result = await review_message_for_spam(
+            message,
+            FakeBot(),
+            conversation_mode_active=True,
+            reputation_repository=FakeReputationRepository(karma=0),
+            review_repository=review_repo,
+            vote_repository=vote_repo,
+            classifier=classifier,
+            now=NOW,
+            audit_sink=events.append,
+        )
+
+        classifier.assert_awaited_once()
+        self.assertEqual(result.review.verdict, "needs_vote")
+        self.assertEqual(len(vote_repo.sessions), 1)
+        self.assertTrue(all(message.text not in str(event) for event in events))
+        self.assertIn("vote_started", [event.get("outcome") for event in events])
+        review_event = result.events[0]
+        self.assertEqual(review_event["eligibility_karma_gate"], "karma_non_positive")
+        self.assertEqual(
+            review_event["high_risk_signals"],
+            ("contains_url", "contains_scam_keyword"),
+        )
+
+    async def test_admins_and_bots_are_exempt_from_classifier(self):
+        for is_admin, is_bot, expected_gate in (
+            (True, False, "admin_exempt"),
+            (False, True, "bot_exempt"),
+        ):
+            with self.subTest(expected_gate=expected_gate):
+                classifier = AsyncMock(return_value=classifier_result(0.9))
+                review_repo = FakeReviewRepository()
+
+                result = await review_message_for_spam(
+                    make_message(text="spam text", is_bot=is_bot),
+                    FakeBot(),
+                    conversation_mode_active=True,
+                    reputation_repository=FakeReputationRepository(karma=0),
+                    review_repository=review_repo,
+                    classifier=classifier,
+                    is_admin=is_admin,
+                    now=NOW,
+                )
+
+                classifier.assert_not_awaited()
+                self.assertEqual(result.review.verdict, "skipped")
+                self.assertEqual(result.review.eligibility.karma_gate, expected_gate)
+
+    async def test_positive_karma_ru_private_message_job_scam_is_classified(self):
+        message = make_message(text="подработка 2700 в день, пишите в лс")
+        classifier = AsyncMock(return_value=classifier_result(0.45))
+
+        result = await review_message_for_spam(
+            message,
+            FakeBot(),
+            conversation_mode_active=True,
+            reputation_repository=FakeReputationRepository(karma=5),
+            review_repository=FakeReviewRepository(),
+            vote_repository=FakeVoteRepository(),
+            classifier=classifier,
+            now=NOW,
+        )
+
+        classifier.assert_awaited_once()
+        self.assertEqual(result.review.eligibility.karma_gate, "positive_karma_high_risk")
+        self.assertEqual(
+            result.review.eligibility.high_risk_signals,
+            ("contains_scam_keyword",),
+        )
+        self.assertEqual(result.events[0]["eligibility_karma_gate"], "positive_karma_high_risk")
+        self.assertEqual(result.events[0]["high_risk_signals"], ("contains_scam_keyword",))
+
+    async def test_sender_chat_skip_event_exposes_gate_and_sender_chat(self):
+        message = make_message(
+            text="подработка 2700 в день, пишите в лс",
+            is_bot=True,
+            sender_chat=SimpleNamespace(id=CHAT_ID, title="Group"),
+        )
+        classifier = AsyncMock(return_value=classifier_result(0.9))
+
+        result = await review_message_for_spam(
+            message,
+            FakeBot(),
+            conversation_mode_active=True,
+            reputation_repository=FakeReputationRepository(karma=0),
+            review_repository=FakeReviewRepository(),
+            classifier=classifier,
+            now=NOW,
+        )
+
+        classifier.assert_not_awaited()
+        self.assertEqual(result.review.verdict, "skipped")
+        self.assertEqual(result.review.eligibility.karma_gate, "non_user_author_exempt")
+        self.assertEqual(result.events[0]["eligibility_karma_gate"], "non_user_author_exempt")
+        self.assertEqual(result.events[0]["author_sender_chat_id"], CHAT_ID)
+        self.assertEqual(result.events[0]["high_risk_signals"], ("contains_scam_keyword",))
+
+    async def test_positive_karma_repeated_text_uses_timestamped_recent_observations(self):
+        history = [
+            {
+                "role": "user",
+                "author_id": AUTHOR_ID,
+                "raw_text": "same text",
+                "observed_at": (NOW - timedelta(minutes=5)).isoformat(),
+                "message_id": 10,
+            }
+        ]
+        observations = recent_observations_from_history(history, now=NOW)
+        classifier = AsyncMock(return_value=classifier_result(0.1))
+
+        result = await review_message_for_spam(
+            make_message(text="same text"),
+            FakeBot(),
+            conversation_mode_active=True,
+            recent_messages=observations,
+            reputation_repository=FakeReputationRepository(karma=1),
+            review_repository=FakeReviewRepository(),
+            classifier=classifier,
+            now=NOW,
+        )
+
+        classifier.assert_awaited_once()
+        self.assertEqual(result.review.verdict, "allow")
+        self.assertIn(
+            "repeated_same_text_by_author_within_10_min",
+            result.review.eligibility.high_risk_signals,
+        )
+
+    async def test_classifier_failure_has_no_public_warning_vote_or_ban(self):
+        message = make_message(text="spam")
+        bot = FakeBot()
+        review_repo = FakeReviewRepository()
+        vote_repo = FakeVoteRepository()
+        classifier = AsyncMock(
+            return_value=SimpleNamespace(
+                classifier_provider="voidai",
+                model="spam-model",
+                fallback_to_primary_model=False,
+                error_code="E502_LLM_PROVIDER_ERROR",
+                succeeded=False,
+                output=None,
+            )
+        )
+
+        result = await review_message_for_spam(
+            message,
+            bot,
+            conversation_mode_active=True,
+            reputation_repository=FakeReputationRepository(karma=0),
+            review_repository=review_repo,
+            vote_repository=vote_repo,
+            classifier=classifier,
+            now=NOW,
+        )
+
+        self.assertEqual(result.review.verdict, "classifier_failed")
+        self.assertEqual(bot.sent_messages, [])
+        self.assertEqual(vote_repo.sessions, [])
+
+    async def test_auto_ban_success_warning_is_sent_after_actions(self):
+        message = make_message(text="airdrop https://spam.example")
+        order = []
+        sent_warnings = []
+
+        async def send_warning(*args, **kwargs):
+            order.append("warning")
+            sent_warnings.append((args, kwargs))
+
+        async def delete_ok(*args, **kwargs):
+            order.append("delete")
+            return TelegramModerationResult(status="ok")
+
+        async def ban_ok(*args, **kwargs):
+            order.append("ban")
+            return TelegramModerationResult(status="ok")
+
+        with (
+            patch(
+                "src.handlers.anti_spam.integration.send_text_in_chunks",
+                AsyncMock(side_effect=send_warning),
+            ),
+            patch(
+                "src.handlers.anti_spam.integration.delete_message",
+                AsyncMock(side_effect=delete_ok),
+            ),
+            patch(
+                "src.handlers.anti_spam.integration.permanently_ban_chat_member",
+                AsyncMock(side_effect=ban_ok),
+            ),
+        ):
+            result = await review_message_for_spam(
+                message,
+                FakeBot(),
+                conversation_mode_active=True,
+                reputation_repository=FakeReputationRepository(karma=0),
+                review_repository=FakeReviewRepository(),
+                classifier=AsyncMock(return_value=classifier_result(0.95)),
+                now=NOW,
+            )
+
+        self.assertEqual(order, ["delete", "ban", "warning"])
+        self.assertEqual(sent_warnings[0][1], {})
+        self.assertIn("@author (Author)", sent_warnings[0][0][2])
+        self.assertIn("забанен за спам", sent_warnings[0][0][2])
+        self.assertEqual(result.review.action_status, "succeeded")
+        self.assertIsNone(result.review.classifier_failure_error_code)
+
+    async def test_auto_ban_missing_permissions_do_not_use_classifier_failure_code(self):
+        message = make_message(text="airdrop https://spam.example")
+        sent_texts = []
+
+        async def send_warning(_bot, _chat_id, text, **_kwargs):
+            sent_texts.append(text)
+
+        with (
+            patch(
+                "src.handlers.anti_spam.integration.send_text_in_chunks",
+                AsyncMock(side_effect=send_warning),
+            ),
+            patch(
+                "src.handlers.anti_spam.integration.delete_message",
+                AsyncMock(return_value=TelegramModerationResult(status="failed_missing_permissions")),
+            ),
+            patch(
+                "src.handlers.anti_spam.integration.permanently_ban_chat_member",
+                AsyncMock(return_value=TelegramModerationResult(status="ok")),
+            ),
+        ):
+            result = await review_message_for_spam(
+                message,
+                FakeBot(),
+                conversation_mode_active=True,
+                reputation_repository=FakeReputationRepository(karma=0),
+                review_repository=FakeReviewRepository(),
+                classifier=AsyncMock(return_value=classifier_result(0.95)),
+                now=NOW,
+            )
+
+        self.assertEqual(result.review.recommended_action, "warn_missing_permissions")
+        self.assertEqual(result.review.action_status, "failed_missing_permissions")
+        self.assertIsNone(result.review.classifier_failure_error_code)
+        self.assertEqual(len(sent_texts), 1)
+        self.assertIn("недостаточно прав", sent_texts[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

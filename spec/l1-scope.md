@@ -8,12 +8,13 @@ L1.0 focuses on three vertical slices:
 | --- | --- | --- |
 | `conversation_assistant` | AI assistant answers direct calls and speaks after useful inactivity windows. | Current product core; must remain traceable. |
 | `admin_control` | Admins configure group behaviour and inspect status. | Operator control surface for current and future slices. |
-| `anti_spam` | Detect spam-like behaviour using deterministic and AI-based signals. | First safety slice for future growth. |
+| `anti_spam` | Detect spam-like behaviour using deterministic and AI-based signals. | First safety slice; expanded in L1.1 with cheap-model review and community voting. |
+| `participant_reputation` | Track global participant karma from reply-based thanks signals. | L1.1 narrow reputation slice used by anti-spam gating. |
 
 Out of L1.0 scope:
 
 - `moderation`;
-- `participant_game`;
+- broad `participant_game` mechanics beyond global karma;
 - broad observability contracts beyond what is needed to inspect core decisions.
 
 ## Candidate Domain Core
@@ -36,6 +37,22 @@ The 2-3 entities that appear to be the L1.0 core are:
 
 These entities are confirmed as the first L1.0 core and are described by `spec/schemas/*core*.json`.
 
+## L1.1 Domain Expansion
+
+L1.1 keeps the L1.0 core intact and adds three focused core entities for reputation and the expanded anti-spam workflow:
+
+| Key entity | Owner | Where described |
+| --- | --- | --- |
+| `ParticipantReputation` | `participant_reputation` | `spec/schemas/participant-reputation-core.json` |
+| `SpamReview` | `anti_spam` | `spec/schemas/spam-review-core.json` |
+| `SpamVoteSession` | `anti_spam` | `spec/schemas/spam-vote-session-core.json` |
+
+Entity rationale:
+
+- `ParticipantReputation`: captures global karma by `telegram_user_id`; karma gates anti-spam checks and is incremented by reply thank-you events.
+- `SpamReview`: captures one cheap-model spam review, including message text retained for audit, probability, model name, gating reason, verdict, and applied action.
+- `SpamVoteSession`: captures the community review state for suspicious messages below the auto-ban threshold.
+
 ## Open Questions (P0)
 
 | ID | Status | Question | Why it blocks progress |
@@ -44,6 +61,7 @@ These entities are confirmed as the first L1.0 core and are described by `spec/s
 | L1-Q2 | resolved | What is the L1 API surface for this bot? Answer: Telegram commands/messages. | API contracts must describe the observable bot interface, not an accidental transport that the product does not expose. |
 | L1-Q3 | resolved | Does L1.0 need a separate anti-spam policy artifact? Answer: no, not yet. | Policy artifacts should be introduced only when verdict/action rules need to be stable independently from schemas and API contracts. |
 | L1-Q4 | resolved | Is L1 draft approved for stabilization? Answer: yes. | Stabilization tightens schema and API constraints and should only happen after the draft direction is accepted. |
+| L1-Q5 | resolved | Should L1.1 introduce explicit policies for reputation and anti-spam voting? Answer: yes. | Thresholds, voting outcomes, audit retention, and severe Telegram actions are stable product rules, not prompt text. |
 
 ## API Surface Decision
 
@@ -55,6 +73,8 @@ Public Telegram commands include `/help` and `/statusconv`. `/statusconv` is a r
 
 The literal conversation assistant name trigger for L1.0 is `бригадир`.
 
+L1.1 adds observable Telegram interactions for reply-based reputation signals, spam review of eligible messages, and inline spam vote callbacks.
+
 ## Policy Decision
 
 L1.0 does not introduce a separate `spec/policies/` artifact for anti-spam.
@@ -65,7 +85,14 @@ Anti-spam is represented by:
 - the Telegram interaction contract in `spec/api/telegram-interface.yaml`;
 - shared errors in `spec/errors/errors.yaml`.
 
-A dedicated anti-spam policy can be added later when verdict/action rules need to become stable product rules rather than draft capability shape.
+L1.1 adds explicit policy artifacts:
+
+- `spec/policies/reputation-policy.md`;
+- `spec/policies/reputation-normalization-policy.md`;
+- `spec/policies/anti-spam-policy.md`;
+- `spec/policies/model-output-policy.md`.
+
+These policies define stable product rules for global karma, cheap-model anti-spam thresholds, deterministic high-risk escalation, community voting, permanent bans, and audit retention.
 
 ## Stabilization Decision
 
@@ -87,3 +114,22 @@ L1.0 intentionally models current observable group-control behaviour where it di
 - `redirection_group` is the current public Telegram group username form, for example `@groupname`, rather than a Telegram integer chat id.
 
 These are compatibility decisions for the L1.0 canonical layer. They do not introduce a target behaviour change during the code refactor.
+
+## L1.1 Product Decisions
+
+- Reputation events are processed only in groups where `/startconv` has enabled conversation mode.
+- Reputation ignores Telegram reactions.
+- A reply thank-you message increments the original message author's global karma by `+1`.
+- Global karma is keyed by `telegram_user_id`.
+- Anti-farming is intentionally out of scope except idempotency for one processed reply event.
+- Anti-spam is active only in groups where `/startconv` has enabled conversation mode.
+- Telegram admins and bots are excluded from anti-spam checks.
+- Users with karma `<= 0` have every message checked by the cheap spam classifier.
+- Users with karma `> 0` are checked only when deterministic high-risk signals fire.
+- Deterministic high-risk signals v1 are: `contains_url`, `contains_telegram_invite`, `repeated_same_text_by_author_within_10_min`, and `contains_scam_keyword`.
+- Spam thresholds are: `< 0.4` allow, `0.4..0.8` community voting, `> 0.8` auto-spam for karma `<= 0`.
+- Positive-karma users are never auto-banned from classifier output; suspicious or high-probability results go to voting.
+- Spam voting uses inline keyboard callbacks and expires after 2 hours without action.
+- Confirmed spam deletes the original message and permanently bans the author with Telegram `banChatMember`.
+- A not-spam vote decision deletes the voting message and sends the visible apology: `приношу извинения что принял ваше сообщение за спам, я еще только учусь`.
+- Reviewed message text is retained in audit for 90 days.

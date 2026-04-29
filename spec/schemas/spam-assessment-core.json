@@ -27,7 +27,7 @@
     },
     "assessment_key": {
       "type": "string",
-      "pattern": "^telegram-group:-?[0-9]+:(message:[0-9]+|participant:[0-9]+):spam-assessment$",
+      "pattern": "^telegram-group:-?[0-9]+:(message:[1-9][0-9]*|participant:[1-9][0-9]*):spam-assessment$",
       "minLength": 1,
       "maxLength": 200,
       "description": "Business key for one assessment, for example telegram-group:<chat_id>:message:<message_id>:spam-assessment."

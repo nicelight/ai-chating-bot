@@ -67,6 +67,33 @@ def make_direct_reply_message(
     )
 
 
+def make_reaction_update(
+    *,
+    message_id=55,
+    actor_id=3000,
+    chat_id=CHAT_ID,
+    old_reaction=(),
+    new_reaction=(),
+):
+    return SimpleNamespace(
+        message_id=message_id,
+        chat=SimpleNamespace(
+            id=chat_id,
+            type="supergroup",
+            title="Source group",
+            username="source_group",
+        ),
+        user=SimpleNamespace(id=actor_id, full_name="Reactor", is_bot=False),
+        actor_chat=None,
+        old_reaction=list(old_reaction),
+        new_reaction=list(new_reaction),
+    )
+
+
+def emoji_reaction(emoji):
+    return SimpleNamespace(type="emoji", emoji=emoji)
+
+
 def active_settings(**overrides):
     values = {
         "is_active": True,
@@ -79,6 +106,10 @@ def active_settings(**overrides):
     }
     values.update(overrides)
     return values
+
+
+def spam_result(*, stopped=False):
+    return SimpleNamespace(stopped_message_flow=stopped)
 
 
 class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
@@ -121,6 +152,13 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
             patch.object(messages, "update_message_counter_and_time", AsyncMock()),
             patch.object(messages, "get_role_and_goal", AsyncMock(return_value=("role", "goal"))),
             patch.object(messages, "get_bot_display_name", AsyncMock(return_value="Test Bot")),
+            patch.object(messages, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(messages, "process_reputation_signal", AsyncMock()),
+            patch.object(
+                messages,
+                "review_message_for_spam",
+                AsyncMock(return_value=spam_result()),
+            ),
             patch.object(
                 messages,
                 "_request_llm_response",
@@ -149,6 +187,13 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
             patch.object(messages, "update_message_counter_and_time", AsyncMock()),
             patch.object(messages, "get_role_and_goal", AsyncMock(return_value=("role", "goal"))),
             patch.object(messages, "get_bot_display_name", AsyncMock(return_value="Test Bot")),
+            patch.object(messages, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(messages, "process_reputation_signal", AsyncMock()),
+            patch.object(
+                messages,
+                "review_message_for_spam",
+                AsyncMock(return_value=spam_result()),
+            ),
             patch.object(
                 messages,
                 "_request_llm_response",
@@ -201,6 +246,13 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=active_settings(replies_cap=2)),
             ),
             patch.object(messages, "is_global_redirection_group_chat", AsyncMock(return_value=False)),
+            patch.object(messages, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(messages, "process_reputation_signal", AsyncMock()),
+            patch.object(
+                messages,
+                "review_message_for_spam",
+                AsyncMock(return_value=spam_result()),
+            ),
             patch.object(messages, "_request_llm_response", AsyncMock()) as request_llm,
             patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
             patch.object(messages, "update_message_counter_and_time", AsyncMock()) as update_counter,
@@ -214,6 +266,213 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent_chat_id, CHAT_ID)
         self.assertIn("@target_group", sent_text)
         self.assertEqual(send_chunks.await_args.kwargs, {"reply_to_message_id": 88})
+
+    async def test_direct_reply_runs_anti_spam_before_llm(self):
+        bot = FakeBot()
+        state = FakeState()
+        message = make_direct_reply_message()
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings()),
+            ),
+            patch.object(messages, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(messages, "process_reputation_signal", AsyncMock()) as reputation_signal,
+            patch.object(
+                messages,
+                "review_message_for_spam",
+                AsyncMock(return_value=spam_result(stopped=True)),
+            ) as spam_review,
+            patch.object(messages, "_request_llm_response", AsyncMock()) as request_llm,
+            patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
+            patch.object(messages, "update_message_counter_and_time", AsyncMock()) as update_counter,
+        ):
+            await messages.handle_reply_to_bot(message, state, bot)
+
+        reputation_signal.assert_awaited_once()
+        spam_review.assert_awaited_once()
+        request_llm.assert_not_awaited()
+        send_chunks.assert_not_awaited()
+        update_counter.assert_not_awaited()
+
+    async def test_group_reply_thumbs_up_confirms_reputation_and_stops_flow(self):
+        bot = FakeBot()
+        state = FakeState()
+        message = make_direct_reply_message(text="\U0001f44d", message_id=88)
+        message.reply_to_message = SimpleNamespace(
+            message_id=54,
+            from_user=SimpleNamespace(id=AUTHOR_ID + 1, full_name="Target User"),
+        )
+        reputation_result = SimpleNamespace(
+            processed=True,
+            event=SimpleNamespace(outcome="karma_incremented"),
+            reputation=SimpleNamespace(karma=4),
+        )
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings(message_period=1)),
+            ),
+            patch.object(
+                messages,
+                "process_reputation_signal",
+                AsyncMock(return_value=reputation_result),
+            ) as reputation_signal,
+            patch.object(
+                messages,
+                "review_message_for_spam",
+                AsyncMock(),
+            ) as spam_review,
+            patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
+            patch.object(messages, "update_message_counter_and_time", AsyncMock()) as update_counter,
+        ):
+            await messages.handle_group_messages(message, state, bot)
+
+        reputation_signal.assert_awaited_once()
+        spam_review.assert_not_awaited()
+        update_counter.assert_not_awaited()
+        send_chunks.assert_awaited_once_with(
+            bot,
+            CHAT_ID,
+            "Репутация повышена: +1. Текущая карма: 4.",
+            reply_to_message_id=88,
+        )
+
+    async def test_direct_reply_admin_lookup_failure_is_fail_safe_for_anti_spam(self):
+        bot = FakeBot()
+        state = FakeState()
+        message = make_direct_reply_message()
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings()),
+            ),
+            patch.object(messages, "try_is_user_admin", AsyncMock(return_value=None)),
+            patch.object(messages, "process_reputation_signal", AsyncMock()),
+            patch.object(
+                messages,
+                "review_message_for_spam",
+                AsyncMock(return_value=spam_result()),
+            ) as spam_review,
+            patch.object(messages, "is_global_redirection_group_chat", AsyncMock(return_value=False)),
+            patch.object(messages, "update_message_counter_and_time", AsyncMock()),
+            patch.object(messages, "get_role_and_goal", AsyncMock(return_value=("role", "goal"))),
+            patch.object(messages, "get_bot_display_name", AsyncMock(return_value="Test Bot")),
+            patch.object(messages, "_request_llm_response", AsyncMock(return_value="direct answer")),
+            patch.object(messages, "send_text_in_chunks", AsyncMock()),
+            patch.object(messages, "reset_message_counter", AsyncMock()),
+        ):
+            await messages.handle_reply_to_bot(message, state, bot)
+
+        self.assertTrue(spam_review.await_args.kwargs["is_admin"])
+
+    async def test_thumbs_up_reaction_uses_history_author_for_reputation(self):
+        bot = FakeBot()
+        state = FakeState()
+        state.storage.set_chat_data(
+            bot,
+            CHAT_ID,
+            {
+                "history": [
+                    {
+                        "role": "user",
+                        "content": "Test User: useful answer",
+                        "author_id": AUTHOR_ID,
+                        "message_id": 55,
+                    }
+                ]
+            },
+        )
+        reaction_update = make_reaction_update(
+            new_reaction=(emoji_reaction("\U0001f44d"),)
+        )
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings()),
+            ),
+            patch.object(
+                messages,
+                "process_reaction_reputation_signal",
+                AsyncMock(
+                    return_value=SimpleNamespace(
+                        processed=True,
+                        event=SimpleNamespace(outcome="karma_incremented"),
+                        reputation=SimpleNamespace(karma=3),
+                    )
+                ),
+            ) as process_reaction,
+            patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
+        ):
+            await messages.handle_group_message_reaction(reaction_update, state, bot)
+
+        process_reaction.assert_awaited_once_with(
+            reaction_update,
+            target_author_user_id=AUTHOR_ID,
+            conversation_mode_active=True,
+        )
+        send_chunks.assert_awaited_once_with(
+            bot,
+            CHAT_ID,
+            "Репутация повышена: +1. Текущая карма: 3.",
+            reply_to_message_id=55,
+        )
+
+    async def test_thumbs_up_reaction_without_history_author_is_skipped(self):
+        bot = FakeBot()
+        state = FakeState()
+        reaction_update = make_reaction_update(
+            new_reaction=(emoji_reaction("\U0001f44d"),)
+        )
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings()),
+            ),
+            patch.object(
+                messages,
+                "process_reaction_reputation_signal",
+                AsyncMock(),
+            ) as process_reaction,
+        ):
+            await messages.handle_group_message_reaction(reaction_update, state, bot)
+
+        process_reaction.assert_not_awaited()
+
+    async def test_non_thumbs_up_reaction_is_ignored_before_settings_lookup(self):
+        bot = FakeBot()
+        state = FakeState()
+        reaction_update = make_reaction_update(
+            new_reaction=(emoji_reaction("\U0001f44e"),)
+        )
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock()) as get_group,
+            patch.object(
+                messages,
+                "process_reaction_reputation_signal",
+                AsyncMock(),
+            ) as process_reaction,
+        ):
+            await messages.handle_group_message_reaction(reaction_update, state, bot)
+
+        get_group.assert_not_awaited()
+        process_reaction.assert_not_awaited()
 
 
 if __name__ == "__main__":

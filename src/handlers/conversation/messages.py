@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction
 from aiogram.fsm.context import FSMContext
-from aiogram.fsm.storage.base import StorageKey
-from aiogram.types import Message
+from aiogram.types import Message, MessageReactionUpdated
 from aiogram.utils.chat_action import ChatActionSender
 
 from src.infrastructure.telegram.message_sender import send_text_in_chunks
+from src.handlers.anti_spam.integration import (
+    attach_message_observation_metadata,
+    process_reaction_reputation_signal,
+    process_reputation_signal,
+    reaction_update_adds_thumbs_up,
+    recent_observations_from_history,
+    review_message_for_spam,
+)
 from src.slices.conversation_assistant.application.history import (
     drop_processed_pending,
     is_brigadier_trigger,
@@ -34,8 +41,21 @@ from src.services.prompt_builder import PromptPayload, build_prompt
 from src.services.voidai_api import get_llm_response
 from src.utils.logging_helpers import notify_console
 
+from .chat_state import (
+    chat_storage_key as _chat_storage_key,
+    get_chat_data as _get_chat_data,
+    update_chat_data as _update_chat_data,
+)
 from .constants import CONSOLE_PREFIX, MAX_HISTORY_MESSAGES
-from .history_registry import register_chat
+from .message_context import (
+    extract_message_text as _extract_message_text,
+    find_message_author_id as _find_message_author_id,
+    get_author_id as _get_author_id,
+    get_author_name as _get_author_name,
+    get_group_name as _get_group_name,
+    reaction_debug_payload as _reaction_debug_payload,
+    reputation_confirmation_text as _reputation_confirmation_text,
+)
 from .settings import (
     get_conversation_settings,
     get_or_create_group,
@@ -44,7 +64,7 @@ from .settings import (
     reset_message_counter,
     update_message_counter_and_time,
 )
-from .utils import get_bot_display_name
+from .utils import get_bot_display_name, try_is_user_admin
 
 logger = logging.getLogger(__name__)
 
@@ -127,67 +147,44 @@ async def _request_llm_response(
         )
 
 
-def _chat_storage_key(bot: Bot, chat_id: int) -> StorageKey:
-    """Build a chat-level storage key so all participants share one context."""
-    return StorageKey(bot_id=bot.id, chat_id=chat_id, user_id=chat_id)
-
-
-async def _get_chat_data(state: FSMContext, bot: Bot, chat_id: int) -> dict[str, Any]:
-    """Fetch conversation data stored for the whole chat."""
-    data = await state.storage.get_data(_chat_storage_key(bot, chat_id))
-    return data or {}
-
-
-async def _update_chat_data(state: FSMContext, bot: Bot, chat_id: int, **kwargs: Any) -> None:
-    """Merge new values into the chat-level conversation data."""
-    key = _chat_storage_key(bot, chat_id)
-    register_chat(chat_id)
-    existing = await state.storage.get_data(key) or {}
-    existing.update(kwargs)
-    await state.storage.set_data(key, existing)
-
-
-def _get_author_name(message: Message) -> str:
-    """Determine the display name for a message sender with sensible fallbacks."""
-    if message.from_user and message.from_user.full_name:
-        return message.from_user.full_name
-    if message.sender_chat and message.sender_chat.title:
-        return message.sender_chat.title
-    return "бродяга"
-
-
-def _get_group_name(message: Message) -> str:
-    """Return the group's title or fall back to its chat identifier."""
-    chat = message.chat
-    if chat and chat.title:
-        return chat.title
-    full_name = getattr(chat, "full_name", None) if chat else None
-    if full_name:
-        return full_name
-    return str(chat.id if chat else "unknown")
-
-
-def _get_author_id(message: Message) -> int | None:
-    """Return a stable sender identifier for users and sender chats."""
-    if message.from_user:
-        return message.from_user.id
-    if message.sender_chat:
-        return message.sender_chat.id
-    return None
-
-
-def _extract_message_text(message: Message) -> str:
-    """Extract text payload used for history and prompting."""
-    if message.text:
-        return message.text
-    if message.caption:
-        return message.caption
-    return ""
-
-
 def _count_user_direct_replies(history: list[dict[str, Any]], author_id: int | None) -> int:
     """Count prior direct replies to bot from the same author in current history window."""
     return count_user_direct_replies(history, author_id)
+
+
+async def _send_reputation_confirmation(
+    bot: Bot,
+    chat_id: int,
+    result: Any,
+    *,
+    reply_to_message_id: int | None = None,
+) -> bool:
+    """Send a short visible confirmation for successful reputation increments."""
+    text = _reputation_confirmation_text(result)
+    if text is None:
+        return False
+    await send_text_in_chunks(
+        bot,
+        chat_id,
+        text,
+        reply_to_message_id=reply_to_message_id,
+    )
+    return True
+
+
+async def _is_user_admin_for_anti_spam(bot: Bot, chat_id: int, user_id: int | None) -> bool:
+    """Return fail-safe admin status for anti-spam moderation decisions."""
+    if user_id is None:
+        return False
+    result = await try_is_user_admin(bot, chat_id, user_id)
+    if result is None:
+        logger.warning(
+            "Skipping anti-spam punishment because admin lookup failed chat_id=%s user_id=%s",
+            chat_id,
+            user_id,
+        )
+        return True
+    return result
 
 
 async def _handle_brigadier_trigger(
@@ -210,6 +207,12 @@ async def _handle_brigadier_trigger(
             max_history_messages=MAX_HISTORY_MESSAGES,
         )
         if trigger_plan.entry is not None:
+            attach_message_observation_metadata(
+                trigger_plan.history,
+                message_id=message.message_id,
+                raw_text=_extract_message_text(message),
+                observed_at=datetime.now(timezone.utc),
+            )
             await _update_chat_data(state, bot, message.chat.id, history=trigger_plan.history)
 
         await update_message_counter_and_time(group_id)
@@ -424,6 +427,7 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             or not message.reply_to_message.from_user
             or message.reply_to_message.from_user.id != bot.id
         ):
+            await handle_group_messages(message, state, bot)
             return
 
         group_id = await get_or_create_group(message.chat.id)
@@ -444,8 +448,34 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             )
             return
 
+        observed_at = datetime.now(timezone.utc)
         author_id = _get_author_id(message)
         author_name = _get_author_name(message)
+        recent_messages = recent_observations_from_history(history, now=observed_at)
+        await process_reputation_signal(
+            message,
+            conversation_mode_active=settings["is_active"],
+            now=observed_at,
+        )
+        is_admin = False
+        if message.from_user is not None:
+            is_admin = await _is_user_admin_for_anti_spam(bot, message.chat.id, author_id)
+        spam_result = await review_message_for_spam(
+            message,
+            bot,
+            conversation_mode_active=settings["is_active"],
+            recent_messages=recent_messages,
+            is_admin=is_admin,
+            now=observed_at,
+        )
+        if spam_result.stopped_message_flow:
+            logger.info(
+                "Anti-spam stopped direct reply flow chat_id=%s msg_id=%s",
+                message.chat.id,
+                message.message_id,
+            )
+            return
+
         is_global_redirection_chat = await is_global_redirection_group_chat(message.chat.username)
         direct_plan = plan_direct_reply(
             history=history,
@@ -477,6 +507,12 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             )
             return
 
+        attach_message_observation_metadata(
+            direct_plan.history,
+            message_id=message.message_id,
+            raw_text=message_text,
+            observed_at=observed_at,
+        )
         await _update_chat_data(
             state,
             bot,
@@ -553,6 +589,105 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
         notify_console("Error while handling direct reply; check logs.", prefix=CONSOLE_PREFIX)
 
 
+@router.message_reaction(F.chat.type.in_({"group", "supergroup"}))
+async def handle_group_message_reaction(
+    reaction_update: MessageReactionUpdated,
+    state: FSMContext,
+    bot: Bot,
+) -> None:
+    """Award reputation when a user newly reacts with thumbs-up to a known message."""
+    try:
+        if not reaction_update_adds_thumbs_up(reaction_update):
+            logger.debug(
+                "Reputation reaction ignored: no newly-added thumbs-up chat_id=%s msg_id=%s old=%s new=%s",
+                reaction_update.chat.id,
+                reaction_update.message_id,
+                _reaction_debug_payload(getattr(reaction_update, "old_reaction", ())),
+                _reaction_debug_payload(getattr(reaction_update, "new_reaction", ())),
+            )
+            return
+
+        actor = reaction_update.user
+        if actor is None:
+            logger.info(
+                "Skipping thumbs-up reaction without user actor chat_id=%s msg_id=%s",
+                reaction_update.chat.id,
+                reaction_update.message_id,
+            )
+            return
+
+        group_id = await get_or_create_group(reaction_update.chat.id)
+        settings = await get_conversation_settings(group_id)
+        if not settings["is_active"]:
+            logger.info(
+                "Conversation mode inactive, ignoring reaction chat_id=%s msg_id=%s",
+                reaction_update.chat.id,
+                reaction_update.message_id,
+            )
+            return
+
+        data = await _get_chat_data(state, bot, reaction_update.chat.id)
+        history = data.get("history") or []
+        pending_history = data.get("pending_history") or []
+        target_author_id = _find_message_author_id(
+            history,
+            pending_history,
+            reaction_update.message_id,
+        )
+        if target_author_id is None:
+            logger.info(
+                "Skipping thumbs-up reaction because target author is unknown chat_id=%s msg_id=%s actor_user_id=%s",
+                reaction_update.chat.id,
+                reaction_update.message_id,
+                actor.id,
+            )
+            logger.debug(
+                "Reputation reaction history lookup failed chat_id=%s msg_id=%s history_len=%s pending_len=%s",
+                reaction_update.chat.id,
+                reaction_update.message_id,
+                len(history),
+                len(pending_history),
+            )
+            return
+
+        logger.debug(
+            "Reputation reaction candidate chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s old=%s new=%s",
+            reaction_update.chat.id,
+            reaction_update.message_id,
+            actor.id,
+            target_author_id,
+            _reaction_debug_payload(getattr(reaction_update, "old_reaction", ())),
+            _reaction_debug_payload(getattr(reaction_update, "new_reaction", ())),
+        )
+        result = await process_reaction_reputation_signal(
+            reaction_update,
+            target_author_user_id=target_author_id,
+            conversation_mode_active=settings["is_active"],
+        )
+        if result.processed and result.event is not None:
+            logger.info(
+                "Processed thumbs-up reputation reaction chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s outcome=%s",
+                reaction_update.chat.id,
+                reaction_update.message_id,
+                actor.id,
+                target_author_id,
+                result.event.outcome,
+            )
+            await _send_reputation_confirmation(
+                bot,
+                reaction_update.chat.id,
+                result,
+                reply_to_message_id=reaction_update.message_id,
+            )
+    except Exception:
+        logger.exception(
+            "Failed to handle message reaction chat_id=%s msg_id=%s",
+            reaction_update.chat.id,
+            reaction_update.message_id,
+        )
+        notify_console("Error while handling message reaction; check logs.", prefix=CONSOLE_PREFIX)
+
+
 @router.message(F.text & F.chat.type.in_({"group", "supergroup"}))
 async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -> None:
     """Collect group messages and trigger AI responses when conditions are met."""
@@ -585,12 +720,87 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
             logger.info("Direct reply detected; handled in dedicated handler chat_id=%s", message.chat.id)
             return
 
+        observed_at = datetime.now(timezone.utc)
+        data = await _get_chat_data(state, bot, message.chat.id)
+        history = data.get("history") or []
+        recent_messages = recent_observations_from_history(history, now=observed_at)
+        logger.debug(
+            "Reputation reply candidate chat_id=%s msg_id=%s user_id=%s reply_msg_id=%s reply_user_id=%s reply_sender_chat_id=%s text_len=%s",
+            message.chat.id,
+            message.message_id,
+            getattr(getattr(message, "from_user", None), "id", None),
+            getattr(getattr(message, "reply_to_message", None), "message_id", None),
+            getattr(
+                getattr(getattr(message, "reply_to_message", None), "from_user", None),
+                "id",
+                None,
+            ),
+            getattr(
+                getattr(getattr(message, "reply_to_message", None), "sender_chat", None),
+                "id",
+                None,
+            ),
+            len(_extract_message_text(message)),
+        )
+        reputation_result = await process_reputation_signal(
+            message,
+            conversation_mode_active=is_active,
+            now=observed_at,
+        )
+        logger.debug(
+            "Reputation reply result chat_id=%s msg_id=%s processed=%s outcome=%s karma=%s",
+            message.chat.id,
+            message.message_id,
+            reputation_result.processed,
+            getattr(getattr(reputation_result, "event", None), "outcome", None),
+            getattr(getattr(reputation_result, "reputation", None), "karma", None),
+        )
+        if reputation_result.processed:
+            await _send_reputation_confirmation(
+                bot,
+                message.chat.id,
+                reputation_result,
+                reply_to_message_id=message.message_id,
+            )
+            logger.info(
+                "Reputation signal handled chat_id=%s msg_id=%s",
+                message.chat.id,
+                message.message_id,
+            )
+            return
+        is_admin = False
+        if author_id is not None and message.from_user is not None:
+            is_admin = await _is_user_admin_for_anti_spam(bot, message.chat.id, author_id)
+        spam_result = await review_message_for_spam(
+            message,
+            bot,
+            conversation_mode_active=is_active,
+            recent_messages=recent_messages,
+            is_admin=is_admin,
+            now=observed_at,
+        )
+        logger.debug(
+            "Anti-spam review result chat_id=%s msg_id=%s stopped=%s verdict=%s gate=%s checked=%s signals=%s",
+            message.chat.id,
+            message.message_id,
+            spam_result.stopped_message_flow,
+            getattr(getattr(spam_result, "review", None), "verdict", None),
+            getattr(getattr(getattr(spam_result, "review", None), "eligibility", None), "karma_gate", None),
+            getattr(getattr(getattr(spam_result, "review", None), "eligibility", None), "checked", None),
+            getattr(getattr(getattr(spam_result, "review", None), "eligibility", None), "high_risk_signals", None),
+        )
+        if spam_result.stopped_message_flow:
+            logger.info(
+                "Anti-spam stopped conversation flow chat_id=%s msg_id=%s",
+                message.chat.id,
+                message.message_id,
+            )
+            return
+
         if _is_brigadier_trigger(message.text):
             await _handle_brigadier_trigger(message, state, bot, group_id)
             return
 
-        data = await _get_chat_data(state, bot, message.chat.id)
-        history = data.get("history") or []
         pending_history = data.get("pending_history") or []
 
         message_text = _extract_message_text(message)
@@ -611,6 +821,18 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
             )
             return
 
+        attach_message_observation_metadata(
+            message_plan.history,
+            message_id=message.message_id,
+            raw_text=message_text,
+            observed_at=observed_at,
+        )
+        attach_message_observation_metadata(
+            message_plan.pending_history,
+            message_id=message.message_id,
+            raw_text=message_text,
+            observed_at=observed_at,
+        )
         await _update_chat_data(
             state,
             bot,

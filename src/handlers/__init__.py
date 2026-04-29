@@ -1,5 +1,5 @@
 """Handlers package exposing bot routers."""
 
-from . import common, conversation
+from . import anti_spam, common, conversation
 
-__all__ = ["common", "conversation"]
+__all__ = ["anti_spam", "common", "conversation"]

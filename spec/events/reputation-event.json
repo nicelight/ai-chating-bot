@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/events/reputation-event.json",
+  "title": "ReputationEvent",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Audit event emitted when a reply-based reputation signal is processed.",
+  "x-idempotent": true,
+  "required": [
+    "id",
+    "event_key",
+    "event_type",
+    "created_at",
+    "telegram_chat_id",
+    "source_message_id",
+    "actor_user_id",
+    "target_user_id",
+    "normalized_text",
+    "karma_delta",
+    "outcome"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "karma_incremented"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "karma_delta": {
+            "const": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "duplicate_event"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "karma_delta": {
+            "const": 0
+          }
+        }
+      }
+    }
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "event_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event$",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Idempotency key for one Telegram reply message."
+    },
+    "event_type": {
+      "const": "reply_thanks_processed"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "telegram_chat_id": {
+      "type": "integer"
+    },
+    "source_message_id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Telegram message id of the thank-you reply."
+    },
+    "replied_message_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "actor_user_id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Telegram user id of the user who sent the thank-you reply."
+    },
+    "target_user_id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Telegram user id of the replied-to message author."
+    },
+    "normalized_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "karma_delta": {
+      "type": "integer",
+      "enum": [
+        0,
+        1
+      ]
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "karma_incremented",
+        "duplicate_event"
+      ]
+    }
+  }
+}

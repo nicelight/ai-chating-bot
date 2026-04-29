@@ -1,0 +1,270 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/schemas/spam-vote-session-core.json",
+  "title": "SpamVoteSession",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Community voting session for deciding whether a suspicious Telegram message is spam.",
+  "required": [
+    "id",
+    "vote_session_key",
+    "created_at",
+    "expires_at",
+    "owner",
+    "target_message",
+    "author",
+    "status",
+    "votes",
+    "thresholds"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "resolved_spam",
+              "resolved_not_spam",
+              "expired"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "closed_at",
+          "resolution_action",
+          "resolution_action_status"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "resolution_action_status": {
+            "enum": [
+              "failed_missing_permissions",
+              "failed_provider_error"
+            ]
+          }
+        },
+        "required": [
+          "resolution_action_status"
+        ]
+      },
+      "then": {
+        "required": [
+          "failure_error_code"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "vote_session_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-vote$",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Voting expires 2 hours after creation unless resolved earlier."
+    },
+    "closed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "owner": {
+      "type": "object",
+      "required": [
+        "type",
+        "telegram_chat_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "telegram_group"
+        },
+        "telegram_chat_id": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "target_message": {
+      "type": "object",
+      "required": [
+        "telegram_chat_id",
+        "telegram_message_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "telegram_chat_id": {
+          "type": "integer"
+        },
+        "telegram_message_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "voting_message_id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "author": {
+      "type": "object",
+      "required": [
+        "telegram_user_id",
+        "display_name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "telegram_user_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "active",
+        "resolved_spam",
+        "resolved_not_spam",
+        "expired"
+      ]
+    },
+    "votes": {
+      "type": "object",
+      "required": [
+        "spam_count",
+        "not_spam_count",
+        "voters"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "spam_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_spam_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "voters": {
+          "type": "array",
+          "x-unique-by": "telegram_user_id",
+          "items": {
+            "type": "object",
+            "required": [
+              "telegram_user_id",
+              "choice",
+              "voted_at"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "telegram_user_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "choice": {
+                "type": "string",
+                "enum": [
+                  "spam",
+                  "not_spam"
+                ]
+              },
+              "voted_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        }
+      }
+    },
+    "thresholds": {
+      "type": "object",
+      "required": [
+        "not_spam_min_votes",
+        "spam_min_votes",
+        "vote_margin",
+        "check_interval_seconds",
+        "timeout_minutes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "not_spam_min_votes": {
+          "type": "integer",
+          "const": 4
+        },
+        "spam_min_votes": {
+          "type": "integer",
+          "const": 3
+        },
+        "vote_margin": {
+          "type": "integer",
+          "const": 3
+        },
+        "check_interval_seconds": {
+          "type": "integer",
+          "const": 60
+        },
+        "timeout_minutes": {
+          "type": "integer",
+          "const": 120
+        }
+      }
+    },
+    "resolution_action": {
+      "type": "string",
+      "enum": [
+        "delete_vote_only",
+        "delete_message_and_ban_author",
+        "delete_vote_expired"
+      ]
+    },
+    "resolution_action_status": {
+      "type": "string",
+      "enum": [
+        "not_attempted",
+        "succeeded",
+        "failed_missing_permissions",
+        "failed_provider_error"
+      ],
+      "description": "Outcome of the Telegram-visible action required by the vote resolution."
+    },
+    "failure_error_code": {
+      "type": "string",
+      "enum": [
+        "E503_TELEGRAM_PROVIDER_ERROR",
+        "E503_TELEGRAM_PERMISSION_MISSING"
+      ]
+    }
+  }
+}

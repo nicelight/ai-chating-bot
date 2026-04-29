@@ -22,21 +22,24 @@ Read these first:
 | `spec/schemas/conversation-session-core.json` | Core schema for the conversation assistant slice. |
 | `spec/schemas/group-control-profile-core.json` | Core schema for admin-owned group control. |
 | `spec/schemas/spam-assessment-core.json` | Core schema for anti-spam assessment results. |
+| `spec/schemas/participant-reputation-core.json` | Core schema for global participant karma. |
+| `spec/schemas/spam-review-core.json` | Core schema for cheap-model spam review and audit. |
+| `spec/schemas/spam-vote-session-core.json` | Core schema for community spam voting. |
 | `spec/api/telegram-interface.yaml` | Public Telegram commands/messages interaction contract. |
 | `spec/errors/errors.yaml` | Shared error dictionary used by API contracts. |
+| `spec/policies/reputation-policy.md` | Stable rules for reply-based karma. |
+| `spec/policies/reputation-normalization-policy.md` | Stable normalization and dictionary matching rules for reply thank-you text. |
+| `spec/policies/anti-spam-policy.md` | Stable rules for spam thresholds, voting, actions, and audit retention. |
+| `spec/policies/model-output-policy.md` | Required strict JSON output contract for the cheap anti-spam classifier. |
 
-## Refactor Handoff
+## L1 Events
 
 | Artifact | Purpose |
 | --- | --- |
-| `spec/refactor/README.md` | Entry point for implementation refactor agents. |
-| `spec/refactor/refactor-roadmap.md` | Phased path from current runtime to slice-oriented runtime. |
-| `spec/refactor/code-map.md` | Current code to target slice/layer map. |
-| `spec/refactor/behavior-regression-matrix.md` | Behaviour that must not break during refactor. |
-| `spec/refactor/test-plan.md` | Tests required before each refactor phase. |
-| `spec/refactor/work-packages.md` | Ready-to-assign tasks for independent agents. |
-| `spec/refactor/invariants.md` | Hard rules for all refactor agents. |
-| `spec/refactor/migration-decisions.md` | Fixed compatibility decisions for the current migration. |
+| `spec/events/reputation-event.json` | Audit event schema for processed reply thank-you reputation signals. |
+| `spec/events/spam-review-event.json` | Audit event schema for spam review completion, skip, or classifier failure. |
+| `spec/events/spam-vote-event.json` | Audit event schema for spam vote start, vote changes, rejections, resolutions, and expiration. |
+| `spec/events/spam-action-event.json` | Audit event schema for Telegram-visible anti-spam actions and failures. |
 
 ## Supporting References
 
@@ -58,13 +61,3 @@ Current reference roles:
 | `spec/contracts/bot_commands.md` | Legacy command reference; superseded by `spec/api/telegram-interface.yaml` for canonical Telegram API. |
 | `spec/contracts/voidai_api.md` | Upstream provider reference; not canonical public product API. |
 | `spec/contracts/VERSION.json` | Legacy contract metadata; superseded by `spec/VERSION.json`. |
-
-## Refactor Rule
-
-Implementation refactors should follow the vertical slices named in `spec/l1-scope.md`:
-
-- `conversation_assistant`;
-- `admin_control`;
-- `anti_spam`.
-
-Shared infrastructure is allowed. Shared business logic should be introduced only when the same stable rule is needed by at least two slices.

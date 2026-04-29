@@ -28,21 +28,67 @@ if str(ROOT_DIR) not in sys.path:
 logger = logging.getLogger(__name__)
 BOOTSTRAP_PREFIX = "Bootstrap"
 
-from src.config import BOT_TOKEN
+from src.config import BOT_TOKEN, DEBUG
 from src.database.database import initialize_db
 from src.infrastructure.telegram.history import get_tracked_chat_ids
+from src.infrastructure.telegram.moderation import (
+    delete_message,
+    permanently_ban_chat_member,
+)
 from src.infrastructure.telegram.routes import build_application_router
 from src.services.history_snapshot import dump_history_to_disk, load_history_from_disk
+from src.slices.anti_spam.application.spam_vote_lifecycle import (
+    ModerationActionResult,
+    run_anti_spam_background_jobs,
+)
 from src.utils.file_utils import trim_file_lines
 from src.utils.logging_helpers import notify_console
 
 
+class TelegramSpamModerationPort:
+    def __init__(self, bot: Bot) -> None:
+        self.bot = bot
+
+    async def delete_message(
+        self,
+        chat_id: int,
+        message_id: int,
+    ) -> ModerationActionResult:
+        result = await delete_message(self.bot, chat_id, message_id)
+        return ModerationActionResult(status=result.status, error=result.error)
+
+    async def ban_chat_member(
+        self,
+        chat_id: int,
+        user_id: int,
+    ) -> ModerationActionResult:
+        result = await permanently_ban_chat_member(self.bot, chat_id, user_id)
+        return ModerationActionResult(status=result.status, error=result.error)
+
+    async def send_public_message(
+        self,
+        chat_id: int,
+        text: str,
+        *,
+        reply_to_message_id: int | None = None,
+    ) -> ModerationActionResult:
+        try:
+            kwargs: dict[str, int] = {}
+            if reply_to_message_id is not None:
+                kwargs["reply_to_message_id"] = reply_to_message_id
+            await self.bot.send_message(chat_id, text, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - Telegram client types vary.
+            return ModerationActionResult(status="failed_provider_error", error=str(exc))
+        return ModerationActionResult(status="ok")
+
+
 def setup_logging() -> None:
     """Configure logging to emit to both console and file, with fallback to console-only."""
+    log_level = logging.DEBUG if DEBUG else logging.INFO
     try:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         logging.basicConfig(
-            level=logging.INFO,
+            level=log_level,
             format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
             handlers=[
                 logging.StreamHandler(),
@@ -51,7 +97,7 @@ def setup_logging() -> None:
             force=True,
         )
     except Exception:
-        logging.basicConfig(level=logging.INFO, force=True)
+        logging.basicConfig(level=log_level, force=True)
         logging.exception("Failed to configure file logging at %s", LOG_FILE)
         notify_console("Failed to configure file logging; using console output only.", prefix=BOOTSTRAP_PREFIX)
 
@@ -63,10 +109,11 @@ async def main():
             log_file.write("\n" * 5 + f"Bot boot at {datetime.now().strftime('%Y-%m-%d %H:%M')}\n")
     except Exception:
         logger.exception("Failed to write boot banner to log file")
-    logger.info("Starting bot runtime")
+    logger.info("Starting bot runtime debug=%s", DEBUG)
 
     bot: Optional[Bot] = None
     storage: Optional[MemoryStorage] = None
+    anti_spam_background_task: Optional[asyncio.Task[None]] = None
     try:
         # Initialize the database
         await initialize_db()
@@ -84,6 +131,12 @@ async def main():
 
         # Register handlers (routers)
         dp.include_router(build_application_router())
+        anti_spam_background_task = asyncio.create_task(
+            run_anti_spam_background_jobs(
+                moderation=TelegramSpamModerationPort(bot),
+            ),
+            name="anti-spam-background-jobs",
+        )
 
         # Start polling
         await bot.delete_webhook(drop_pending_updates=True)
@@ -93,6 +146,12 @@ async def main():
         notify_console("Bot encountered a fatal error; check logs.", prefix=BOOTSTRAP_PREFIX)
         raise
     finally:
+        if anti_spam_background_task is not None:
+            anti_spam_background_task.cancel()
+            try:
+                await anti_spam_background_task
+            except asyncio.CancelledError:
+                pass
         if bot and storage:
             chat_ids = get_tracked_chat_ids()
             if chat_ids:
