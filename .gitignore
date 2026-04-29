@@ -2,3 +2,5 @@ __pycache__/
 *.py[cod]
 logs/
 .env
+*.sqlite3
+*.db
