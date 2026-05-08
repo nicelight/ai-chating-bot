@@ -29,11 +29,23 @@ class FakeMessage:
         chat_id=GROUP_CHAT_ID,
         from_user_id=USER_ID,
         sender_chat_id=None,
+        username=None,
+        full_name=None,
+        first_name=None,
+        last_name=None,
     ):
         self.text = text
         self.chat = SimpleNamespace(id=chat_id, type=chat_type)
         self.from_user = (
-            SimpleNamespace(id=from_user_id) if from_user_id is not None else None
+            SimpleNamespace(
+                id=from_user_id,
+                username=username,
+                full_name=full_name,
+                first_name=first_name,
+                last_name=last_name,
+            )
+            if from_user_id is not None
+            else None
         )
         self.sender_chat = (
             SimpleNamespace(id=sender_chat_id) if sender_chat_id is not None else None
@@ -160,7 +172,26 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
 
 class RaitingCommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_raiting_shows_top_users_and_own_karma(self):
-        message = FakeMessage("/raiting", from_user_id=200)
+        message = FakeMessage("/raiting", from_user_id=200, full_name="Current User")
+        async def get_chat_member(_chat_id, user_id):
+            users = {
+                101: SimpleNamespace(
+                    id=101,
+                    username="alice",
+                    full_name="Alice Smith",
+                    first_name="Alice",
+                    last_name="Smith",
+                ),
+                200: SimpleNamespace(
+                    id=200,
+                    username=None,
+                    full_name="Current User",
+                    first_name="Current",
+                    last_name="User",
+                ),
+            }
+            return SimpleNamespace(user=users[user_id])
+
         repo = SimpleNamespace(
             list_top_participant_reputations=AsyncMock(
                 return_value=[
@@ -184,19 +215,23 @@ class RaitingCommandTests(unittest.IsolatedAsyncioTestCase):
                 )
             ),
         )
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(side_effect=get_chat_member)
+        )
 
         with patch.object(commands, "ParticipantReputationRepository", return_value=repo):
-            await commands.cmd_raiting(message)
+            await commands.cmd_raiting(message, bot)
 
         repo.list_top_participant_reputations.assert_awaited_once_with(limit=30)
         repo.get_participant_reputation.assert_awaited_once_with(200)
+        self.assertEqual(bot.get_chat_member.await_count, 2)
         self.assertEqual(
             message.answers,
             [
                 (
                     "Топ кармы:\n"
-                    "1. Alice — 9\n"
-                    "2. Пользователь 200 — 4\n"
+                    "1. Alice Smith (@alice) — 9\n"
+                    "2. Current User — 4\n"
                     "\n"
                     "Ваша карма: 4."
                 )
@@ -209,9 +244,10 @@ class RaitingCommandTests(unittest.IsolatedAsyncioTestCase):
             list_top_participant_reputations=AsyncMock(return_value=[]),
             get_participant_reputation=AsyncMock(return_value=None),
         )
+        bot = SimpleNamespace(get_chat_member=AsyncMock(return_value=None))
 
         with patch.object(commands, "ParticipantReputationRepository", return_value=repo):
-            await commands.cmd_raiting(message)
+            await commands.cmd_raiting(message, bot)
 
         self.assertEqual(
             message.answers,
@@ -220,15 +256,38 @@ class RaitingCommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_raiting_requires_normal_user(self):
         message = FakeMessage("/raiting", from_user_id=None)
+        bot = SimpleNamespace(get_chat_member=AsyncMock())
 
         with patch.object(commands, "ParticipantReputationRepository") as repository:
-            await commands.cmd_raiting(message)
+            await commands.cmd_raiting(message, bot)
 
         repository.assert_not_called()
+        bot.get_chat_member.assert_not_called()
         self.assertEqual(
             message.answers,
             ["Не могу определить пользователя для рейтинга."],
         )
+
+    async def test_raiting_falls_back_to_id_only_when_telegram_lookup_fails(self):
+        message = FakeMessage("/raiting")
+        repo = SimpleNamespace(
+            list_top_participant_reputations=AsyncMock(
+                return_value=[
+                    SimpleNamespace(
+                        telegram_user_id=101,
+                        karma=9,
+                        actor=SimpleNamespace(display_name=None),
+                    ),
+                ]
+            ),
+            get_participant_reputation=AsyncMock(return_value=None),
+        )
+        bot = SimpleNamespace(get_chat_member=AsyncMock(side_effect=RuntimeError("not found")))
+
+        with patch.object(commands, "ParticipantReputationRepository", return_value=repo):
+            await commands.cmd_raiting(message, bot)
+
+        self.assertIn("1. Пользователь 101 — 9", message.answers[0])
 
 
 class AdminCommandPermissionTests(unittest.IsolatedAsyncioTestCase):

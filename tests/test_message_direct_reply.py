@@ -93,7 +93,14 @@ def make_reaction_update(
     chat_id=CHAT_ID,
     old_reaction=(),
     new_reaction=(),
+    user=None,
+    actor_chat=None,
 ):
+    actor = (
+        user
+        if user is not None
+        else SimpleNamespace(id=actor_id, full_name="Reactor", is_bot=False)
+    )
     return SimpleNamespace(
         message_id=message_id,
         chat=SimpleNamespace(
@@ -102,8 +109,8 @@ def make_reaction_update(
             title="Source group",
             username="source_group",
         ),
-        user=SimpleNamespace(id=actor_id, full_name="Reactor", is_bot=False),
-        actor_chat=None,
+        user=actor,
+        actor_chat=actor_chat,
         old_reaction=list(old_reaction),
         new_reaction=list(new_reaction),
     )
@@ -583,7 +590,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
             ) as process_reaction,
             patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
         ):
-            await messages.handle_group_message_reaction(reaction_update, state, bot)
+            await messages.handle_group_message_reaction(reaction_update, bot, state)
 
         process_reaction.assert_awaited_once_with(
             reaction_update,
@@ -596,6 +603,52 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
             "Репутация повышена: +1. Текущая карма: 3.",
             reply_to_message_id=55,
         )
+
+    async def test_thumbs_up_reaction_without_injected_state_is_skipped(self):
+        bot = FakeBot()
+        reaction_update = make_reaction_update(
+            new_reaction=(emoji_reaction("\U0001f44d"),)
+        )
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings()),
+            ),
+            patch.object(
+                messages,
+                "process_reaction_reputation_signal",
+                AsyncMock(),
+            ) as process_reaction,
+        ):
+            await messages.handle_group_message_reaction(reaction_update, bot)
+
+        process_reaction.assert_not_awaited()
+
+    async def test_reaction_from_group_actor_without_user_is_skipped(self):
+        bot = FakeBot()
+        state = FakeState()
+        reaction_update = make_reaction_update(
+            user=None,
+            actor_chat=SimpleNamespace(id=CHAT_ID),
+            new_reaction=(emoji_reaction("\U0001f44d"),),
+        )
+        reaction_update.user = None
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock()) as get_group,
+            patch.object(
+                messages,
+                "process_reaction_reputation_signal",
+                AsyncMock(),
+            ) as process_reaction,
+        ):
+            await messages.handle_group_message_reaction(reaction_update, bot, state)
+
+        get_group.assert_not_called()
+        process_reaction.assert_not_awaited()
 
     async def test_thumbs_up_reaction_without_history_author_is_skipped(self):
         bot = FakeBot()
@@ -617,7 +670,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(),
             ) as process_reaction,
         ):
-            await messages.handle_group_message_reaction(reaction_update, state, bot)
+            await messages.handle_group_message_reaction(reaction_update, bot, state)
 
         process_reaction.assert_not_awaited()
 
@@ -636,7 +689,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(),
             ) as process_reaction,
         ):
-            await messages.handle_group_message_reaction(reaction_update, state, bot)
+            await messages.handle_group_message_reaction(reaction_update, bot, state)
 
         get_group.assert_not_awaited()
         process_reaction.assert_not_awaited()

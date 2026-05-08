@@ -664,8 +664,8 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
 @router.message_reaction(F.chat.type.in_({"group", "supergroup"}))
 async def handle_group_message_reaction(
     reaction_update: MessageReactionUpdated,
-    state: FSMContext,
     bot: Bot,
+    state: FSMContext | None = None,
 ) -> None:
     """Award reputation when a user newly reacts with thumbs-up to a known message."""
     try:
@@ -695,6 +695,15 @@ async def handle_group_message_reaction(
                 "Conversation mode inactive, ignoring reaction chat_id=%s msg_id=%s",
                 reaction_update.chat.id,
                 reaction_update.message_id,
+            )
+            return
+
+        if state is None:
+            logger.info(
+                "Skipping thumbs-up reaction without FSM state chat_id=%s msg_id=%s actor_user_id=%s",
+                reaction_update.chat.id,
+                reaction_update.message_id,
+                actor.id,
             )
             return
 

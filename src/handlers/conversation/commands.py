@@ -97,20 +97,73 @@ def _parse_threshold_percent(raw_value: str) -> int | None:
     return value
 
 
-def _reputation_display_name(reputation: object) -> str:
+def _telegram_user_display_name(user: object) -> str | None:
+    username = getattr(user, "username", None)
+    normalized_username = None
+    if isinstance(username, str) and username.strip():
+        username = username.strip()
+        normalized_username = username if username.startswith("@") else f"@{username}"
+
+    full_name = getattr(user, "full_name", None)
+    if isinstance(full_name, str) and full_name.strip():
+        full_name = full_name.strip()
+        return f"{full_name} ({normalized_username})" if normalized_username else full_name
+
+    first_name = getattr(user, "first_name", None)
+    last_name = getattr(user, "last_name", None)
+    parts = [
+        part.strip()
+        for part in (first_name, last_name)
+        if isinstance(part, str) and part.strip()
+    ]
+    name = " ".join(parts) if parts else None
+    if name:
+        return f"{name} ({normalized_username})" if normalized_username else name
+    return normalized_username
+
+
+async def _resolve_raiting_display_names(
+    bot: Bot,
+    chat_id: int,
+    user_ids: set[int],
+) -> dict[int, str]:
+    names: dict[int, str] = {}
+    for user_id in user_ids:
+        try:
+            member = await bot.get_chat_member(chat_id, user_id)
+        except Exception:
+            continue
+        display_name = _telegram_user_display_name(getattr(member, "user", None))
+        if display_name:
+            names[user_id] = display_name
+    return names
+
+
+def _reputation_display_name(
+    reputation: object,
+    resolved_names: dict[int, str] | None = None,
+) -> str:
+    telegram_user_id = getattr(reputation, "telegram_user_id")
+    if resolved_names and telegram_user_id in resolved_names:
+        return resolved_names[telegram_user_id]
     actor = getattr(reputation, "actor", None)
     display_name = getattr(actor, "display_name", None)
     if isinstance(display_name, str) and display_name.strip():
         return display_name.strip()
-    return f"Пользователь {getattr(reputation, 'telegram_user_id')}"
+    return f"Пользователь {telegram_user_id}"
 
 
-def _format_raiting_response(top_reputations: list[object], own_reputation: object | None) -> str:
+def _format_raiting_response(
+    top_reputations: list[object],
+    own_reputation: object | None,
+    *,
+    resolved_names: dict[int, str] | None = None,
+) -> str:
     lines = ["Топ кармы:"]
     if top_reputations:
         for index, reputation in enumerate(top_reputations, start=1):
             lines.append(
-                f"{index}. {_reputation_display_name(reputation)} — {getattr(reputation, 'karma')}"
+                f"{index}. {_reputation_display_name(reputation, resolved_names)} — {getattr(reputation, 'karma')}"
             )
     else:
         lines.append("Пока пусто.")
@@ -302,7 +355,7 @@ async def cmd_status_conversation(message: Message) -> None:
 
 
 @router.message(Command("raiting"))
-async def cmd_raiting(message: Message) -> None:
+async def cmd_raiting(message: Message, bot: Bot) -> None:
     """Show global karma leaders and the caller's own karma."""
     if message.from_user is None:
         await message.answer("Не могу определить пользователя для рейтинга.")
@@ -311,7 +364,19 @@ async def cmd_raiting(message: Message) -> None:
     repository = ParticipantReputationRepository()
     top_reputations = await repository.list_top_participant_reputations(limit=30)
     own_reputation = await repository.get_participant_reputation(message.from_user.id)
-    await message.answer(_format_raiting_response(top_reputations, own_reputation))
+    user_ids = {reputation.telegram_user_id for reputation in top_reputations}
+    user_ids.add(message.from_user.id)
+    resolved_names = await _resolve_raiting_display_names(bot, message.chat.id, user_ids)
+    caller_name = _telegram_user_display_name(message.from_user)
+    if caller_name:
+        resolved_names[message.from_user.id] = caller_name
+    await message.answer(
+        _format_raiting_response(
+            top_reputations,
+            own_reputation,
+            resolved_names=resolved_names,
+        )
+    )
 
 
 @router.message(Command("repliescap"))
