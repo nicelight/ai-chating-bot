@@ -54,7 +54,7 @@ For users with global karma `<= 0`:
 
 - `spam_probability < 0.4`: allow, no public warning.
 - `0.4 <= spam_probability <= 0.8`: publish warning and start community voting.
-- `spam_probability > 0.8`: publish warning, delete the message, and permanently ban the author with Telegram `banChatMember`.
+- `spam_probability > 0.8`: delete the message and permanently ban the author with Telegram `banChatMember`; publish the auto-ban warning only when public ban reports are enabled for the group.
 
 For users with global karma `> 0` and a deterministic high-risk signal:
 
@@ -65,6 +65,12 @@ For users with global karma `> 0` and a deterministic high-risk signal:
 ## Public Messages
 
 Public anti-spam messages name the message author and spam probability, but must not quote the reviewed message text.
+
+The admin command `/banreport off` disables the public auto-ban warning for future automatic spam bans in the group.
+
+The admin command `/banreport on` enables the public auto-ban warning again.
+
+The ban report setting affects only the auto-ban warning for the low-karma `spam_probability > 0.8` branch. It does not disable message deletion, permanent bans, voting warnings, missing-permission warnings, not-spam apologies, or audit records.
 
 Display name preference:
 

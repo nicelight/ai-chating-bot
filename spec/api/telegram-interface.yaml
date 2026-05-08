@@ -323,6 +323,8 @@ components:
             - stillsec
             - repliescap
             - redirgroup
+            - redirectgroup
+            - banreport
         telegram_chat_id:
           type: integer
         actor:
@@ -330,6 +332,8 @@ components:
         argument_text:
           type: string
           maxLength: 4096
+          description: >
+            Command payload. For /banreport this must be exactly `on` or `off`.
 
     AdminControlCommandResult:
       type: object
@@ -348,6 +352,10 @@ components:
           type: string
           minLength: 1
           maxLength: 4096
+          description: >
+            Telegram-visible command response. For /banreport off, this is the
+            admin confirmation only; future automatic spam bans may complete
+            without a public ban report.
         group_control_profile:
           $ref: "../schemas/group-control-profile-core.json"
         conversation_session:
@@ -380,6 +388,12 @@ components:
         name_trigger:
           type: string
           const: "бригадир"
+        assistant_call_type:
+          type: string
+          enum:
+            - direct_reply_to_bot
+            - name_trigger
+          description: Present when the message is counted by the conversation rate-limit policy.
 
     ConversationMessageResult:
       type: object
@@ -395,10 +409,21 @@ components:
             - response_sent
             - response_suppressed
             - redirected
+            - rate_limited
         visible_reply:
           type: string
           minLength: 1
           maxLength: 4096
+        lockout_until:
+          type: string
+          format: date-time
+          description: End of the participant lockout when outcome is rate_limited.
+        redirection_group:
+          type:
+            - string
+            - "null"
+          pattern: "^@[A-Za-z0-9_]{5,32}$"
+          description: Configured redirect group used for the visible reply, or null when the fallback text is used.
 
     ReputationSignalInput:
       type: object

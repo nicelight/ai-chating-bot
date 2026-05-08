@@ -29,7 +29,6 @@ from src.slices.conversation_assistant.application.history import (
 )
 from src.slices.conversation_assistant.application.message_flow import (
     clear_processed_pending,
-    count_user_direct_replies,
     decide_model_response,
     finalize_assistant_response,
     plan_direct_reply,
@@ -61,6 +60,7 @@ from .settings import (
     get_or_create_group,
     get_role_and_goal,
     is_global_redirection_group_chat,
+    record_assistant_call,
     reset_message_counter,
     update_message_counter_and_time,
 )
@@ -77,6 +77,7 @@ REDIRECT_REPLY_MESSAGE_TEMPLATE = (
     "Давайте не будем флудить тут, предлагаю переместить наше общение в группу {redirection_group}, "
     "где я буду Вашим покорным слугой сколь душе заблагорассудится :)"
 )
+CAP_NO_REDIRECT_REPLY_MESSAGE = "об этом можем поговорить завтра"
 
 
 async def _send_text_in_chunks(
@@ -147,11 +148,6 @@ async def _request_llm_response(
         )
 
 
-def _count_user_direct_replies(history: list[dict[str, Any]], author_id: int | None) -> int:
-    """Count prior direct replies to bot from the same author in current history window."""
-    return count_user_direct_replies(history, author_id)
-
-
 async def _send_reputation_confirmation(
     bot: Bot,
     chat_id: int,
@@ -187,14 +183,80 @@ async def _is_user_admin_for_anti_spam(bot: Bot, chat_id: int, user_id: int | No
     return result
 
 
+def _assistant_call_cap_reply(redirection_group: str | None) -> str:
+    """Build visible reply for assistant-call cap suppression."""
+    if redirection_group:
+        return REDIRECT_REPLY_MESSAGE_TEMPLATE.format(redirection_group=redirection_group)
+    return CAP_NO_REDIRECT_REPLY_MESSAGE
+
+
+async def _allow_or_reply_to_assistant_call_cap(
+    *,
+    bot: Bot,
+    message: Message,
+    group_id: int,
+    author_id: int | None,
+    replies_cap: int,
+    call_type: str,
+    redirection_group: str | None,
+    is_redirection_group_chat: bool,
+    observed_at: datetime,
+) -> bool:
+    """Record a counted assistant call and send a cap reply when blocked."""
+    if author_id is None or is_redirection_group_chat:
+        return True
+
+    limit_result = await record_assistant_call(
+        group_id,
+        author_id,
+        max_calls=replies_cap,
+        call_type=call_type,
+        now=observed_at,
+    )
+    if limit_result["allowed"]:
+        return True
+
+    await send_text_in_chunks(
+        bot,
+        message.chat.id,
+        _assistant_call_cap_reply(redirection_group),
+        reply_to_message_id=message.message_id,
+    )
+    logger.info(
+        "Assistant call blocked by replies_cap chat_id=%s author_id=%s count=%s cap=%s lockout_until=%s",
+        message.chat.id,
+        author_id,
+        limit_result.get("assistant_call_count"),
+        replies_cap,
+        limit_result.get("lockout_until"),
+    )
+    return False
+
+
 async def _handle_brigadier_trigger(
     message: Message,
     state: FSMContext,
     bot: Bot,
     group_id: int,
+    settings: dict[str, Any],
+    observed_at: datetime,
 ) -> None:
     """Send an immediate model response using the current group history."""
     try:
+        is_global_redirection_chat = await is_global_redirection_group_chat(message.chat.username)
+        if not await _allow_or_reply_to_assistant_call_cap(
+            bot=bot,
+            message=message,
+            group_id=group_id,
+            author_id=_get_author_id(message),
+            replies_cap=settings["replies_cap"],
+            call_type="name_trigger",
+            redirection_group=settings["redirection_group"],
+            is_redirection_group_chat=is_global_redirection_chat,
+            observed_at=observed_at,
+        ):
+            return
+
         data = await _get_chat_data(state, bot, message.chat.id)
         history = data.get("history") or []
         pending_history = data.get("pending_history") or []
@@ -211,7 +273,7 @@ async def _handle_brigadier_trigger(
                 trigger_plan.history,
                 message_id=message.message_id,
                 raw_text=_extract_message_text(message),
-                observed_at=datetime.now(timezone.utc),
+                observed_at=observed_at,
             )
             await _update_chat_data(state, bot, message.chat.id, history=trigger_plan.history)
 
@@ -466,6 +528,7 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             conversation_mode_active=settings["is_active"],
             recent_messages=recent_messages,
             is_admin=is_admin,
+            auto_ban_report_enabled=settings["auto_ban_report_enabled"],
             now=observed_at,
         )
         if spam_result.stopped_message_flow:
@@ -477,35 +540,27 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             return
 
         is_global_redirection_chat = await is_global_redirection_group_chat(message.chat.username)
+        if not await _allow_or_reply_to_assistant_call_cap(
+            bot=bot,
+            message=message,
+            group_id=group_id,
+            author_id=author_id,
+            replies_cap=settings["replies_cap"],
+            call_type="direct_reply_to_bot",
+            redirection_group=settings["redirection_group"],
+            is_redirection_group_chat=is_global_redirection_chat,
+            observed_at=observed_at,
+        ):
+            return
+
         direct_plan = plan_direct_reply(
             history=history,
             author_name=author_name,
             message_text=message_text,
             author_id=author_id,
             message_id=message.message_id,
-            replies_cap=settings["replies_cap"],
-            is_redirection_group_chat=is_global_redirection_chat,
             max_history_messages=MAX_HISTORY_MESSAGES,
         )
-
-        if direct_plan.action == "redirect":
-            redirect_message = REDIRECT_REPLY_MESSAGE_TEMPLATE.format(
-                redirection_group=settings["redirection_group"]
-            )
-            await send_text_in_chunks(
-                bot,
-                message.chat.id,
-                redirect_message,
-                reply_to_message_id=message.message_id,
-            )
-            logger.info(
-                "Direct reply blocked by replies_cap chat_id=%s author_id=%s previous_direct_replies=%s cap=%s",
-                message.chat.id,
-                author_id,
-                direct_plan.previous_direct_replies,
-                settings["replies_cap"],
-            )
-            return
 
         attach_message_observation_metadata(
             direct_plan.history,
@@ -777,6 +832,7 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
             conversation_mode_active=is_active,
             recent_messages=recent_messages,
             is_admin=is_admin,
+            auto_ban_report_enabled=settings["auto_ban_report_enabled"],
             now=observed_at,
         )
         logger.debug(
@@ -798,7 +854,7 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
             return
 
         if _is_brigadier_trigger(message.text):
-            await _handle_brigadier_trigger(message, state, bot, group_id)
+            await _handle_brigadier_trigger(message, state, bot, group_id, settings, observed_at)
             return
 
         pending_history = data.get("pending_history") or []

@@ -9,7 +9,7 @@ This document describes how the Telegram bot behaves at runtime and how the conv
 - Let group administrators enable or disable the AI assistant per chat without redeploying.
 - Persist persona (`role`), goal, message cadence, and inactivity timeout per group.
 - Keep a rolling history (100 entries) that is suitable for prompt construction.
-- React immediately to direct replies while also supporting proactive answers after a quiet period.
+- React immediately to direct replies and name-trigger calls while also supporting proactive answers after a quiet period.
 - Provide deterministic safeguards: admin-only commands, per-chat locks, bounded counters.
 
 ## 2. Command Matrix
@@ -24,8 +24,8 @@ All conversation **configuration** commands work only in group or supergroup cha
 | `/goal <text>` | admin | Stores conversational goal; empty payload is rejected. |
 | `/periodmsg <n>` | admin | Sets messages-per-reply threshold (`MIN_MESSAGE_PERIOD ≤ n ≤ MAX_MESSAGE_PERIOD`), then resets the counter. |
 | `/stillsec <seconds>` | admin | Sets inactivity timeout (`MIN_INACTIVITY_TIMEOUT ≤ seconds ≤ MAX_INACTIVITY_TIMEOUT`). |
-| `/repliescap <n>` | admin | Sets the direct-reply cap per user (`MIN_REPLIES_CAP ≤ n ≤ MAX_REPLIES_CAP`). |
-| `/redirgroup <target>` | admin | Sets a public group username used for redirect replies (anti-flood). Validates the group exists and the bot can post there. |
+| `/repliescap <n>` | admin | Sets the assistant-call cap per user (`MIN_REPLIES_CAP ≤ n ≤ MAX_REPLIES_CAP`). The counted calls are direct replies to the bot and `бригадир` name-trigger messages. |
+| `/redirgroup <target>` / `/redirectgroup <target>` | admin | Sets an optional public group username used for redirect replies (anti-flood). Validates the group exists and the bot can post there. |
 | `/statusconv` | everyone | Displays whether the bot is active, current thresholds, role, and goal (with defaults if unset). |
 | `/help` | everyone | Displays a command reference for conversation mode. |
 
@@ -34,7 +34,8 @@ Validation failures (not a group chat, not an admin, missing argument, invalid r
 ## 3. Persistence Model
 
 - `Groups` table: `telegram_chat_id` + cached `is_conversation_active`.
-- `AiConversationSettings`: `group_id` primary key storing `is_active`, `role`, `goal`, `message_count`, `message_period`, `inactivity_timeout`, `replies_cap`, `redirection_group`, `last_message_time`.
+- `AiConversationSettings`: `group_id` primary key storing `is_active`, `role`, `goal`, `message_count`, `message_period`, `inactivity_timeout`, `replies_cap`, optional `redirection_group`, `last_message_time`.
+- `AssistantCallLimits`: per-user assistant-call events and lockouts scoped to one group.
 - Lightweight migrations inside `initialize_db()` ensure columns exist and sync `Groups.is_conversation_active` from stored settings.
 - Settings readers (`get_conversation_settings`, `get_role_and_goal`) fall back to environment defaults (`COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`) and `role = "You are a helpful assistant."`, `goal = ""`.
 
@@ -52,7 +53,7 @@ Validation failures (not a group chat, not an admin, missing argument, invalid r
 - FSM `MemoryStorage` keeps per-chat data keyed by `(bot_id, chat_id, user_id=chat_id)`.
 - Stored keys: `history` (list of dicts) and `pending_history`.
 - Messages are trimmed to `MAX_HISTORY_MESSAGES` (100). Each entry is `{"role": "user"|"assistant", "content": "<Author>: <text>"}`. Author name is taken from `from_user.full_name`, `sender_chat.title`, or falls back to a generic placeholder string.
-- User entries also record metadata used by anti-flood logic: `author_id` (Telegram user id or chat id fallback) and `is_reply_to_bot` (boolean).
+- User entries also record metadata used by prompt and rate-limit logic: `author_id` (Telegram user id or chat id fallback), `is_reply_to_bot` (boolean), and whether a message was a name-trigger call.
 
 ### 4.2 Counters and Timers
 
@@ -63,11 +64,23 @@ Validation failures (not a group chat, not an admin, missing argument, invalid r
 ### 4.3 Response Triggers
 
 1. **Direct reply**: If a user replies to the bot's message, `handle_reply_to_bot` fires immediately. It appends the reply to history, builds a `mode="direct"` prompt (highlighting the replier), requests the LLM, and responds in-thread.
-   - If the chat is **not** a designated redirection chat, the handler enforces a per-user cap: once the user has reached `replies_cap` direct replies within the current history window, the bot sends a redirect message (using `redirection_group`) instead of contacting the LLM.
+   - The direct reply is a counted assistant call for the conversation rate-limit policy.
 2. **Keyword trigger**: If a message contains the keyword stored in `BRIGADIER_TRIGGER` as a standalone word (current value: lower-case «бригадир»), `_handle_brigadier_trigger` appends that trigger message to `history`, sends an immediate answer using `mode="name_trigger"`, and does not append the trigger message to `pending_history`. This mode must not use the `__NO_REPLY__` suppression marker.
+   - The keyword trigger is a counted assistant call for the conversation rate-limit policy.
 3. **Inactivity**: When message count reaches the threshold, `conversation_processing_task` waits for the configured inactivity timeout. After the sleep it re-reads settings; if a newer message arrived within the timeout window, the response is cancelled. Otherwise it builds `mode="inactivity"`. In this mode the model may return the exact marker `__NO_REPLY__`; the bot then sends nothing, removes only pending entries covered by the processed snapshot, and resets the message counter.
 
-### 4.4 Background Task Guarantees
+### 4.4 Assistant-Call Cap
+
+- The cap is scoped to `(group_id, telegram_user_id)`.
+- Counted calls are direct replies to the bot and `бригадир` name-trigger messages.
+- The cap is exceeded after more than the group's configured assistant-call cap within the previous 2 hours. The default cap is 10.
+- The call that exceeds the cap is not sent to the LLM.
+- After the cap is exceeded, the participant is locked out of assistant responses in that group until the next UTC calendar day.
+- At the start of a new UTC calendar day, all assistant-call counters and lockouts reset for all users.
+- The effective count window starts at the later of `now - 2 hours` and the current calendar-day start.
+- If `redirection_group` is configured, the bot may point the user there. If it is not configured, the visible reply is exactly `об этом можем поговорить завтра`.
+
+### 4.5 Background Task Guarantees
 
 - `chat_processing_locks` (per-chat asyncio locks) ensure only one inactivity task processes the post-timeout LLM/send section at a time. Multiple sleeping timer tasks may exist before they reach the lock.
 - Each task uses `ChatActionSender` to display the typing indicator while contacting the LLM.

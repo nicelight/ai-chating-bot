@@ -28,7 +28,7 @@ def user_entry(idx, *, author_id=AUTHOR_ID, is_reply_to_bot=False):
 
 
 class DirectReplyUseCaseTests(unittest.TestCase):
-    def test_over_cap_direct_reply_redirects_without_mutating_history(self):
+    def test_direct_reply_plan_appends_reply_without_rate_limit_decision(self):
         history = [
             user_entry(1, is_reply_to_bot=True),
             user_entry(2, is_reply_to_bot=True),
@@ -40,16 +40,13 @@ class DirectReplyUseCaseTests(unittest.TestCase):
             message_text="question",
             author_id=AUTHOR_ID,
             message_id=3,
-            replies_cap=2,
-            is_redirection_group_chat=False,
             max_history_messages=MAX_HISTORY,
         )
 
-        self.assertEqual(plan.action, "redirect")
-        self.assertEqual(plan.history, history)
-        self.assertEqual(plan.previous_direct_replies, 2)
+        self.assertEqual(plan.action, "respond")
+        self.assertEqual(plan.history[-1]["content"], "User: question")
 
-    def test_redirection_group_direct_reply_bypasses_cap_and_prepares_direct_prompt(self):
+    def test_direct_reply_prepares_direct_prompt(self):
         history = [
             user_entry(1, is_reply_to_bot=True),
             user_entry(2, is_reply_to_bot=True),
@@ -61,8 +58,6 @@ class DirectReplyUseCaseTests(unittest.TestCase):
             message_text="question",
             author_id=AUTHOR_ID,
             message_id=3,
-            replies_cap=2,
-            is_redirection_group_chat=True,
             max_history_messages=MAX_HISTORY,
         )
 

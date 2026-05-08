@@ -28,7 +28,7 @@ if str(ROOT_DIR) not in sys.path:
 logger = logging.getLogger(__name__)
 BOOTSTRAP_PREFIX = "Bootstrap"
 
-from src.config import BOT_TOKEN, DEBUG
+from src.config import BOT_TOKEN, DATABASE_PATH, DEBUG
 from src.database.database import initialize_db
 from src.infrastructure.telegram.history import get_tracked_chat_ids
 from src.infrastructure.telegram.moderation import (
@@ -109,7 +109,7 @@ async def main():
             log_file.write("\n" * 5 + f"Bot boot at {datetime.now().strftime('%Y-%m-%d %H:%M')}\n")
     except Exception:
         logger.exception("Failed to write boot banner to log file")
-    logger.info("Starting bot runtime debug=%s", DEBUG)
+    logger.info("Starting bot runtime debug=%s database_path=%s", DEBUG, DATABASE_PATH)
 
     bot: Optional[Bot] = None
     storage: Optional[MemoryStorage] = None

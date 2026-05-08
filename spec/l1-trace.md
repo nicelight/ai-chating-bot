@@ -28,3 +28,9 @@ L0 goal: Let the community resolve uncertain spam decisions through inline votin
 -> L1 schema: `spec/schemas/spam-vote-session-core.json`
 -> L1 event: `spec/events/spam-vote-event.json`, `spec/events/spam-action-event.json`
 -> Why critical: Voting has durable thresholds, eligibility rules, timeout, and Telegram-visible outcomes that need a stable contract.
+
+L0 goal: Limit repeated participant-to-assistant calls in group chats so one participant cannot turn the group assistant into a long one-on-one dialogue.
+-> L1 schema: `spec/schemas/conversation-session-core.json`
+-> L1 schema: `spec/schemas/group-control-profile-core.json`
+-> L1 policy: `spec/policies/conversation-rate-limit-policy.md`
+-> Why critical: The cap affects observable assistant responses, admin configuration, persistence, and user-facing fallback copy.

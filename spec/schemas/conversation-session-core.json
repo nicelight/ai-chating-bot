@@ -108,6 +108,45 @@
       "const": "бригадир",
       "description": "Literal assistant name trigger recognized in group messages."
     },
+    "assistant_call_limit": {
+      "type": "object",
+      "required": [
+        "counted_call_types",
+        "threshold",
+        "window_seconds",
+        "lockout_until"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "counted_call_types": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "direct_reply_to_bot",
+              "name_trigger"
+            ]
+          }
+        },
+        "threshold": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 20,
+          "default": 10
+        },
+        "window_seconds": {
+          "type": "integer",
+          "const": 7200
+        },
+        "lockout_until": {
+          "type": "string",
+          "const": "next_calendar_day"
+        }
+      },
+      "description": "Participant-level assistant-call limit scoped to one Telegram group and one Telegram user."
+    },
     "last_message_at": {
       "type": "string",
       "format": "date-time"

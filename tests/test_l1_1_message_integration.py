@@ -733,6 +733,40 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(sent_texts), 1)
         self.assertIn("недостаточно прав", sent_texts[0])
 
+    async def test_auto_ban_report_off_still_bans_without_public_warning(self):
+        message = make_message(text="airdrop https://spam.example")
+
+        with (
+            patch(
+                "src.handlers.anti_spam.integration.send_text_in_chunks",
+                AsyncMock(),
+            ) as send_warning,
+            patch(
+                "src.handlers.anti_spam.integration.delete_message",
+                AsyncMock(return_value=TelegramModerationResult(status="ok")),
+            ) as delete_message,
+            patch(
+                "src.handlers.anti_spam.integration.permanently_ban_chat_member",
+                AsyncMock(return_value=TelegramModerationResult(status="ok")),
+            ) as ban_member,
+        ):
+            result = await review_message_for_spam(
+                message,
+                FakeBot(),
+                conversation_mode_active=True,
+                reputation_repository=FakeReputationRepository(karma=0),
+                review_repository=FakeReviewRepository(),
+                classifier=AsyncMock(return_value=classifier_result(0.95)),
+                auto_ban_report_enabled=False,
+                now=NOW,
+            )
+
+        delete_message.assert_awaited_once()
+        ban_member.assert_awaited_once()
+        send_warning.assert_not_awaited()
+        self.assertEqual(result.review.action_status, "succeeded")
+        self.assertTrue(result.stopped_message_flow)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -105,12 +105,19 @@
       "type": "integer",
       "minimum": 2,
       "maximum": 20,
-      "description": "Maximum number of direct reply/name-trigger assistant responses allowed within the runtime limit window."
+      "description": "Maximum number of direct reply/name-trigger assistant calls allowed within the configured sliding limit window."
     },
     "redirection_group": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "pattern": "^@[A-Za-z0-9_]{5,32}$",
-      "description": "Canonical public Telegram group username, for example @groupname, where assistant responses may be redirected when the group is configured for redirection."
+      "description": "Optional canonical public Telegram group username, for example @groupname, where assistant responses may be redirected when the group is configured for redirection. Null means no redirection group is configured."
+    },
+    "anti_spam_public_ban_reports_enabled": {
+      "type": "boolean",
+      "description": "Whether automatic spam bans send the public auto-ban warning in the Telegram group. Absence means enabled for backward compatibility."
     }
   }
 }

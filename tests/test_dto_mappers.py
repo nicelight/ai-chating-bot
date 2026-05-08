@@ -77,6 +77,7 @@ class GroupControlProfileMapperTests(unittest.TestCase):
             telegram_chat_id=TELEGRAM_CHAT_ID,
             replies_cap="10",
             redirection_group=" @Deaf_Gif_Bot ",
+            anti_spam_public_ban_reports_enabled=False,
         )
 
         profile = group_control_profile_from_current_settings(
@@ -98,7 +99,26 @@ class GroupControlProfileMapperTests(unittest.TestCase):
         )
         self.assertTrue(profile.status_visible_to_members)
         self.assertEqual(profile.replies_cap, 10)
-        self.assertEqual(profile.redirection_group, "@deaf_gif_bot")
+        self.assertIsNone(profile.redirection_group)
+        self.assertFalse(profile.anti_spam_public_ban_reports_enabled)
+
+    def test_maps_internal_ban_report_setting_to_public_contract_name(self):
+        profile = group_control_profile_from_current_settings(
+            {"auto_ban_report_enabled": False},
+            telegram_chat_id=TELEGRAM_CHAT_ID,
+            created_at=CREATED_AT,
+        )
+
+        self.assertFalse(profile.anti_spam_public_ban_reports_enabled)
+
+    def test_defaults_public_ban_report_setting_to_enabled(self):
+        profile = group_control_profile_from_current_settings(
+            {},
+            telegram_chat_id=TELEGRAM_CHAT_ID,
+            created_at=CREATED_AT,
+        )
+
+        self.assertTrue(profile.anti_spam_public_ban_reports_enabled)
 
     def test_rejects_invalid_current_replies_cap(self):
         with self.assertRaises(ValueError):

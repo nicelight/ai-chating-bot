@@ -55,6 +55,8 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
             "/statusconv - show current conversation settings.",
             message.answers[0],
         )
+        self.assertIn("/redirectgroup", message.answers[0])
+        self.assertIn("/banreport on|off", message.answers[0])
 
     async def test_statusconv_is_public_in_group_chats(self):
         message = FakeMessage("/statusconv")
@@ -64,6 +66,7 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
             "inactivity_timeout": 60,
             "replies_cap": 3,
             "redirection_group": "@target_group",
+            "auto_ban_report_enabled": False,
         }
 
         with (
@@ -97,8 +100,9 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
                     "Bot is active.\n"
                     "Responds after: 5 messages.\n"
                     "Inactivity timeout: 60 seconds.\n"
-                    "Replies cap: 3 direct replies per user.\n"
+                    "Replies cap: 3 assistant calls per user.\n"
                     "Redirection group: @target_group\n"
+                    "Ban report: off\n"
                     "Current role: Moderator\n"
                     "Current goal: Keep chat useful"
                 )
@@ -363,6 +367,51 @@ class RedirectionGroupAdapterTests(unittest.TestCase):
         )
         self.assertIsNone(commands._parse_redirection_group("@abcd"))
         self.assertIsNone(commands._parse_redirection_group("https://example.com/MyGroup123"))
+
+
+class BanReportCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_banreport_accepts_off(self):
+        message = FakeMessage("/banreport off")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "get_or_create_group",
+                AsyncMock(return_value=GROUP_ID),
+            ) as get_group,
+            patch.object(
+                commands,
+                "set_auto_ban_report_enabled",
+                AsyncMock(),
+            ) as set_enabled,
+        ):
+            await commands.cmd_set_ban_report(message, object())
+
+        get_group.assert_awaited_once_with(GROUP_CHAT_ID)
+        set_enabled.assert_awaited_once_with(GROUP_ID, False)
+        self.assertEqual(message.answers, ["Ban report off."])
+
+    async def test_banreport_rejects_invalid_value(self):
+        message = FakeMessage("/banreport maybe")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "get_or_create_group",
+                AsyncMock(return_value=GROUP_ID),
+            ),
+            patch.object(
+                commands,
+                "set_auto_ban_report_enabled",
+                AsyncMock(),
+            ) as set_enabled,
+        ):
+            await commands.cmd_set_ban_report(message, object())
+
+        set_enabled.assert_not_called()
+        self.assertEqual(message.answers, ["Use `/banreport on` or `/banreport off`."])
 
 
 if __name__ == "__main__":

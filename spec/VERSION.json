@@ -1,6 +1,6 @@
 {
-  "version": "0.3.0",
-  "released_at": "2026-04-29",
+  "version": "0.4.0",
+  "released_at": "2026-05-09",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
   "supersedes": [
@@ -62,6 +62,16 @@
       "scope": "events",
       "type": "add",
       "description": "Added canonical event schemas for reputation events, spam reviews, spam voting, and Telegram anti-spam actions."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added admin /banreport on|off control for public auto-ban reports."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified that disabled ban reports hide only the public automatic ban warning, not moderation actions or audit records."
     }
   ],
   "semver_policy": {

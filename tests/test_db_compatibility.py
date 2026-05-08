@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -12,7 +13,6 @@ import src.handlers.conversation.settings as settings_module
 from src.handlers.conversation.constants import (
     DEFAULT_INACTIVITY_TIMEOUT,
     DEFAULT_MESSAGE_PERIOD,
-    DEFAULT_REDIRECTION_GROUP,
     DEFAULT_REPLIES_CAP,
 )
 from src.slices.admin_control.application.dto_mappers import (
@@ -29,6 +29,7 @@ PROJECT_DB_PATHS = (
     PROJECT_ROOT / "src" / "db.sqlite3",
 )
 CHAT_ID = -1007654321000
+USER_ID = 123456789
 CREATED_AT = datetime(2026, 4, 29, 12, 0, tzinfo=timezone.utc)
 
 
@@ -76,6 +77,7 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
         await database_module.initialize_db()
         await self._assert_migrated_columns()
         await self._assert_legacy_values_backfilled(group_id)
+        await self._assert_assistant_call_limit_helpers_reset_on_new_day(group_id)
 
         await settings_module.set_conversation_status(group_id, False)
         await settings_module.set_role(group_id, "You summarize technical chats.")
@@ -104,6 +106,7 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "last_message_time": datetime(2026, 4, 29, 7, 15),
                 "replies_cap": 12,
                 "redirection_group": "@supportescalations",
+                "auto_ban_report_enabled": True,
             },
         )
 
@@ -126,6 +129,177 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(profile.telegram_chat_id, CHAT_ID)
         self.assertEqual(profile.replies_cap, 12)
         self.assertEqual(profile.redirection_group, "@supportescalations")
+        self.assertEqual(
+            await settings_module.get_configured_redirection_group(group_id),
+            "@supportescalations",
+        )
+
+    async def test_assistant_call_limit_counts_direct_replies_and_name_triggers_together(self):
+        await database_module.initialize_db()
+        group_id = await settings_module.get_or_create_group(CHAT_ID)
+        now = datetime(2026, 5, 9, 10, 0, tzinfo=timezone.utc)
+
+        for index in range(10):
+            result = await settings_module.record_assistant_call(
+                group_id,
+                USER_ID,
+                max_calls=10,
+                call_type="direct_reply_to_bot" if index % 2 == 0 else "name_trigger",
+                now=now,
+            )
+            self.assertTrue(result["allowed"])
+            self.assertTrue(result["did_record"])
+            self.assertEqual(result["assistant_call_count"], index + 1)
+
+        blocked = await settings_module.record_assistant_call(
+            group_id,
+            USER_ID,
+            max_calls=10,
+            call_type="name_trigger",
+            now=now,
+        )
+        self.assertFalse(blocked["allowed"])
+        self.assertFalse(blocked["did_record"])
+        self.assertEqual(blocked["assistant_call_count"], 10)
+        self.assertTrue(blocked["is_locked_out"])
+
+    async def test_assistant_call_limit_ignores_calls_older_than_two_hours(self):
+        await database_module.initialize_db()
+        group_id = await settings_module.get_or_create_group(CHAT_ID)
+        old_call_at = datetime(2026, 5, 9, 10, 0, tzinfo=timezone.utc)
+
+        recorded = await settings_module.record_assistant_call(
+            group_id,
+            USER_ID,
+            max_calls=1,
+            call_type="direct_reply_to_bot",
+            now=old_call_at,
+        )
+        self.assertTrue(recorded["allowed"])
+
+        allowed = await settings_module.check_assistant_call_allowed(
+            group_id,
+            USER_ID,
+            max_calls=1,
+            now=datetime(2026, 5, 9, 12, 1, tzinfo=timezone.utc),
+        )
+        self.assertTrue(allowed["allowed"])
+        self.assertEqual(allowed["assistant_call_count"], 0)
+        self.assertFalse(allowed["is_locked_out"])
+
+    async def test_assistant_call_limit_lockout_until_next_calendar_day_start(self):
+        await database_module.initialize_db()
+        group_id = await settings_module.get_or_create_group(CHAT_ID)
+        now = datetime(2026, 5, 9, 23, 59, 30, tzinfo=timezone.utc)
+
+        first = await settings_module.record_assistant_call(
+            group_id,
+            USER_ID,
+            max_calls=1,
+            call_type="direct_reply_to_bot",
+            now=now,
+        )
+        self.assertTrue(first["allowed"])
+
+        blocked = await settings_module.record_assistant_call(
+            group_id,
+            USER_ID,
+            max_calls=1,
+            call_type="name_trigger",
+            now=now,
+        )
+        self.assertFalse(blocked["allowed"])
+        self.assertEqual(
+            blocked["lockout_until"],
+            datetime(2026, 5, 10, 0, 0, tzinfo=timezone.utc),
+        )
+
+    async def test_assistant_call_limit_concurrent_records_are_serialized(self):
+        await database_module.initialize_db()
+        group_id = await settings_module.get_or_create_group(CHAT_ID)
+        now = datetime(2026, 5, 9, 10, 0, tzinfo=timezone.utc)
+
+        first, second = await asyncio.gather(
+            settings_module.record_assistant_call(
+                group_id,
+                USER_ID,
+                max_calls=1,
+                call_type="direct_reply_to_bot",
+                now=now,
+            ),
+            settings_module.record_assistant_call(
+                group_id,
+                USER_ID,
+                max_calls=1,
+                call_type="name_trigger",
+                now=now,
+            ),
+        )
+
+        results = [first, second]
+        self.assertEqual([result["allowed"] for result in results].count(True), 1)
+        self.assertEqual([result["allowed"] for result in results].count(False), 1)
+        self.assertEqual([result["did_record"] for result in results].count(True), 1)
+
+    async def test_legacy_assistant_call_limit_table_without_timestamp_columns_migrates(self):
+        group_id = await self._create_legacy_database()
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                CREATE TABLE AssistantCallLimits (
+                    group_id INTEGER NOT NULL,
+                    telegram_user_id INTEGER NOT NULL,
+                    window_started_at TEXT,
+                    assistant_call_count INTEGER NOT NULL DEFAULT 0,
+                    lockout_until TEXT
+                );
+                """
+            )
+            await db.execute(
+                """
+                INSERT INTO AssistantCallLimits (
+                    group_id,
+                    telegram_user_id,
+                    window_started_at,
+                    assistant_call_count,
+                    lockout_until
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    group_id,
+                    USER_ID,
+                    "2026-05-09T10:00:00+00:00",
+                    10,
+                    "2026-05-10T00:00:00+00:00",
+                ),
+            )
+            await db.commit()
+
+        await database_module.initialize_db()
+
+        async with aiosqlite.connect(self.db_path) as db:
+            columns = await self._column_names(db, "AssistantCallLimits")
+            cursor = await db.execute(
+                """
+                SELECT group_id, telegram_user_id, call_type, created_at, lockout_until
+                FROM AssistantCallLimits
+                """
+            )
+            row = await cursor.fetchone()
+
+        self.assertNotIn("window_started_at", columns)
+        self.assertNotIn("assistant_call_count", columns)
+        self.assertEqual(
+            row,
+            (
+                group_id,
+                USER_ID,
+                "legacy_window",
+                "2026-05-09T10:00:00+00:00",
+                "2026-05-10T00:00:00+00:00",
+            ),
+        )
 
     async def _create_legacy_database(self) -> int:
         async with aiosqlite.connect(self.db_path) as db:
@@ -180,8 +354,10 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
         async with aiosqlite.connect(self.db_path) as db:
             group_columns = await self._column_names(db, "Groups")
             settings_columns = await self._column_names(db, "AiConversationSettings")
+            table_names = await self._table_names(db)
 
         self.assertIn("is_conversation_active", group_columns)
+        self.assertIn("AssistantCallLimits", table_names)
         self.assertTrue(
             {
                 "goal",
@@ -189,6 +365,7 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "inactivity_timeout",
                 "replies_cap",
                 "redirection_group",
+                "auto_ban_report_enabled",
             }.issubset(settings_columns)
         )
 
@@ -203,7 +380,8 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "inactivity_timeout": DEFAULT_INACTIVITY_TIMEOUT,
                 "last_message_time": datetime(2026, 4, 29, 7, 15),
                 "replies_cap": DEFAULT_REPLIES_CAP,
-                "redirection_group": DEFAULT_REDIRECTION_GROUP,
+                "redirection_group": None,
+                "auto_ban_report_enabled": True,
             },
         )
 
@@ -214,10 +392,62 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
             )
             row = await cursor.fetchone()
         self.assertEqual(row, (1,))
+        self.assertIsNone(await settings_module.get_configured_redirection_group(group_id))
+
+    async def _assert_assistant_call_limit_helpers_reset_on_new_day(self, group_id: int):
+        first_call_at = datetime(2026, 4, 29, 23, 30, tzinfo=timezone.utc)
+        second_call_at = datetime(2026, 4, 29, 23, 45, tzinfo=timezone.utc)
+        next_day_at = datetime(2026, 4, 30, 0, 5, tzinfo=timezone.utc)
+
+        first = await settings_module.record_assistant_call(
+            group_id,
+            USER_ID,
+            max_calls=2,
+            now=first_call_at,
+        )
+        self.assertTrue(first["allowed"])
+        self.assertTrue(first["did_record"])
+        self.assertEqual(first["assistant_call_count"], 1)
+        self.assertFalse(first["is_locked_out"])
+
+        second = await settings_module.record_assistant_call(
+            group_id,
+            USER_ID,
+            max_calls=2,
+            now=second_call_at,
+        )
+        self.assertTrue(second["allowed"])
+        self.assertFalse(second["is_locked_out"])
+        self.assertEqual(second["assistant_call_count"], 2)
+
+        blocked = await settings_module.check_assistant_call_allowed(
+            group_id,
+            USER_ID,
+            max_calls=2,
+            now=datetime(2026, 4, 29, 23, 50, tzinfo=timezone.utc),
+        )
+        self.assertFalse(blocked["allowed"])
+        self.assertTrue(blocked["is_locked_out"])
+
+        allowed_next_day = await settings_module.check_assistant_call_allowed(
+            group_id,
+            USER_ID,
+            max_calls=2,
+            now=next_day_at,
+        )
+        self.assertTrue(allowed_next_day["allowed"])
+        self.assertFalse(allowed_next_day["is_locked_out"])
+        self.assertEqual(allowed_next_day["assistant_call_count"], 0)
 
     async def _column_names(self, db: aiosqlite.Connection, table_name: str) -> set[str]:
         cursor = await db.execute(f"PRAGMA table_info({table_name});")
         return {row[1] for row in await cursor.fetchall()}
+
+    async def _table_names(self, db: aiosqlite.Connection) -> set[str]:
+        cursor = await db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table';"
+        )
+        return {row[0] for row in await cursor.fetchall()}
 
 
 if __name__ == "__main__":

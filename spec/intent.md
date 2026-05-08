@@ -22,6 +22,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - Reward useful participants through simple global karma signals based on reply thank-you messages.
 - Let the community resolve uncertain spam decisions through inline voting before severe actions are applied.
 - Keep public anti-spam messages privacy-conscious by naming the author and probability without quoting the original message.
+- Limit repeated participant-to-assistant calls in group chats so one participant cannot turn the group assistant into a long one-on-one dialogue.
 - Avoid premature infrastructure complexity in the MVP.
 
 ## Non-goals
@@ -33,7 +34,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - No voice, image, payment, or external knowledge-base product contract in the initial L1 core.
 - No generic shared business engine unless at least two vertical slices need the same rule and its contract is stable.
 - No Telegram reaction-based reputation in the first reputation expansion.
-- No Telegram command surface for anti-spam settings in the first anti-spam expansion; settings are configuration/environment driven.
+- Keep anti-spam settings minimal: only the group admin `/banreport on|off` command controls whether automatic spam bans publish a public ban report; thresholds and model selection remain configuration/environment driven.
 - No rating anti-farming limits beyond idempotency of one processed thank-you reply event.
 
 ## Constraints
@@ -42,6 +43,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - Current framework constraints are Python 3.10+, aiogram 3.x, SQLite, AsyncIO, and VoidAI-compatible chat completions.
 - Configuration commands that mutate group behaviour remain admin-gated.
 - Group-specific settings and history continuity must survive bot restarts.
+- Participant assistant-call caps and lockouts must survive bot restarts.
 - MVP architecture should remain a layered monolith organized around vertical slices.
 - Shared infrastructure is allowed; shared business logic is an exception that requires an explicit reason.
 - Specifications in `spec/` are the source of truth for intent and contracts; implementation details must not be encoded as architecture requirements unless they define an observable contract.
@@ -56,6 +58,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - Future moderation and anti-spam features will need explicit policies and decision outcomes, not only free-form LLM prompts.
 - Future game mechanics will need stable participant-facing state, such as reputation, relation, score, or status, but the exact domain model is not fixed yet.
 - Admins are the primary operators for configuration, safety controls, and status inspection.
+- The assistant-call cap applies to both direct replies to the bot and messages that invoke the literal assistant name trigger.
 - Participant karma is global by `telegram_user_id`, not group-local.
 - Telegram admins and bots are excluded from anti-spam checks.
 - Permanent Telegram `banChatMember` is the intended severe action for confirmed spam.
@@ -70,6 +73,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - Global karma can be farmed because the first version intentionally allows repeated thank-you events.
 - Storing audit text increases privacy and operational risk; retention and access discipline are required.
 - Auto-ban for low-karma users can create false-positive harm if model output is malformed or Telegram permissions are missing.
+- A per-user assistant-call lockout can suppress legitimate follow-up questions if the cap window is too aggressive or if day-boundary semantics are unclear to users.
 
 ## Open Questions (P0)
 
@@ -97,4 +101,16 @@ The next specification expansion adds:
 - `participant_reputation` as a narrow reputation slice for global karma;
 - expanded `anti_spam` for cheap-model spam review, audit, and inline voting.
 
-These capabilities remain gated by conversation mode in the group. They do not introduce new Telegram admin commands in v1; anti-spam thresholds and model selection are configuration/environment driven.
+These capabilities remain gated by conversation mode in the group. Anti-spam thresholds and model selection are configuration/environment driven. The only v1 anti-spam admin command is `/banreport on|off`, which controls public auto-ban reports.
+
+## L1.2 Conversation Rate-Limit Decision
+
+The next specification expansion extends the conversation assistant anti-flood rule:
+
+- assistant-call limits count both direct replies to the bot and messages containing the literal name trigger `бригадир`;
+- the cap threshold is exceeded only after more than the group's configured assistant-call cap by the same Telegram user in the same group within the previous 2 hours; the default cap is 10;
+- once the cap is exceeded, the assistant suppresses responses to that user in that group until the next UTC calendar day;
+- at the start of each new UTC calendar day, all assistant-call cap counters and lockouts are reset for all users;
+- if a redirection group is configured for the source group, the cap response points the user there;
+- if no redirection group is configured, the visible cap response is exactly `об этом можем поговорить завтра`;
+- regular non-trigger group messages do not count toward this cap.

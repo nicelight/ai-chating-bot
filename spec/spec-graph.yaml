@@ -35,6 +35,8 @@ nodes:
     path: spec/policies/anti-spam-policy.md
   - type: policy
     path: spec/policies/model-output-policy.md
+  - type: policy
+    path: spec/policies/conversation-rate-limit-policy.md
   - type: event
     path: spec/events/reputation-event.json
   - type: event
@@ -91,6 +93,15 @@ edges:
     type: constrains
   - from: spec/policies/model-output-policy.md
     to: spec/schemas/spam-review-core.json
+    type: constrains
+  - from: spec/policies/conversation-rate-limit-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/conversation-rate-limit-policy.md
+    to: spec/schemas/conversation-session-core.json
+    type: constrains
+  - from: spec/policies/conversation-rate-limit-policy.md
+    to: spec/schemas/group-control-profile-core.json
     type: constrains
   - from: spec/events/reputation-event.json
     to: spec/schemas/participant-reputation-core.json

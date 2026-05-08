@@ -69,11 +69,13 @@ The L1 API surface is `Telegram commands/messages`.
 
 API artifacts under `spec/api/` describe Telegram bot interactions as public product contracts. They do not imply that the bot exposes an HTTP REST server.
 
-Public Telegram commands include `/help` and `/statusconv`. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, and `/redirgroup`, require a Telegram group admin actor.
+Public Telegram commands include `/help` and `/statusconv`. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, and `/banreport`, require a Telegram group admin actor.
 
 The literal conversation assistant name trigger for L1.0 is `бригадир`.
 
 L1.1 adds observable Telegram interactions for reply-based reputation signals, spam review of eligible messages, and inline spam vote callbacks.
+
+L1.2 extends the conversation assistant Telegram message contract with a participant-level assistant-call cap. The cap counts both direct replies to the bot and literal `бригадир` name-trigger messages, uses a 2-hour sliding window, and locks the participant out of assistant responses in that group until the next UTC calendar day after the cap is exceeded.
 
 ## Policy Decision
 
@@ -111,7 +113,7 @@ Stabilization rules:
 L1.0 intentionally models current observable group-control behaviour where it differs from broader target possibilities:
 
 - `/repliescap` is constrained to the runtime/legacy-compatible range `2..20`.
-- `redirection_group` is the current public Telegram group username form, for example `@groupname`, rather than a Telegram integer chat id.
+- `redirection_group` is an optional public Telegram group username form, for example `@groupname`, rather than a Telegram integer chat id. If it is absent, cap responses use the configured no-redirect fallback text.
 
 These are compatibility decisions for the L1.0 canonical layer. They do not introduce a target behaviour change during the code refactor.
 
@@ -129,7 +131,23 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - Deterministic high-risk signals v1 are: `contains_url`, `contains_telegram_invite`, `repeated_same_text_by_author_within_10_min`, and `contains_scam_keyword`.
 - Spam thresholds are: `< 0.4` allow, `0.4..0.8` community voting, `> 0.8` auto-spam for karma `<= 0`.
 - Positive-karma users are never auto-banned from classifier output; suspicious or high-probability results go to voting.
+- `/banreport off` disables the public auto-ban warning for future automatic spam bans in the group; `/banreport on` enables it again.
 - Spam voting uses inline keyboard callbacks and expires after 2 hours without action.
 - Confirmed spam deletes the original message and permanently bans the author with Telegram `banChatMember`.
 - A not-spam vote decision deletes the voting message and sends the visible apology: `приношу извинения что принял ваше сообщение за спам, я еще только учусь`.
 - Reviewed message text is retained in audit for 90 days.
+
+## L1.2 Product Decisions
+
+- Assistant-call caps are active only in groups where `/startconv` has enabled conversation mode.
+- Counted assistant calls are direct replies to the bot and group messages containing the literal name trigger `бригадир`.
+- Regular non-trigger group messages, commands, spam-vote callbacks, and inactivity responses do not count toward the cap.
+- The cap is scoped to `(telegram_chat_id, telegram_user_id)`.
+- The cap threshold is exceeded after more than the group's configured assistant-call cap in the previous 2 hours; the default cap is 10.
+- The assistant call that exceeds the threshold is not sent to the LLM.
+- After the cap is exceeded, the participant is locked out from assistant responses in that group until the next UTC calendar day.
+- At the start of a new UTC calendar day, all assistant-call counters and lockouts reset for all users.
+- The effective count window is truncated at the start of the current calendar day, even if that is later than `now - 2 hours`.
+- During lockout, counted assistant calls from the participant are suppressed without calling the LLM.
+- If `redirection_group` is configured, the visible suppression reply may direct the participant to that group.
+- If `redirection_group` is not configured, the visible suppression reply is exactly `об этом можем поговорить завтра`.

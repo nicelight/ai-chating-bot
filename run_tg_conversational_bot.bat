@@ -10,14 +10,14 @@ set "VENV_PY=%PROJECT%\.venv\Scripts\python.exe"
 set "SYS_PY=py.exe"
 
 :: === ПОДГОТОВКА ОКРУЖЕНИЯ ===
-cd /d "%PROJECT%\src"
-set "PYTHONPATH=%PROJECT%\src"
+cd /d "%PROJECT%"
+set "PYTHONPATH=%PROJECT%"
 
 :: === ВЫБОР PYTHON И ЗАПУСК С ВИДИМЫМ ОКНОМ И ЖИВЫМИ ЛОГАМИ ===
 if exist "%VENV_PY%" (
-  "%VENV_PY%" -u main.py
+  "%VENV_PY%" -u -m src.main
 ) else (
-  "%SYS_PY%" -u "%PROJECT%\src\main.py"
+  "%SYS_PY%" -u -m src.main
 )
 
 :: чтобы окно не закрылось мгновенно при ошибке, раскомментируй:

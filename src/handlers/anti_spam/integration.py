@@ -332,6 +332,7 @@ async def review_message_for_spam(
     vote_repository: Any | None = None,
     classifier: Classifier | None = None,
     is_admin: bool = False,
+    auto_ban_report_enabled: bool = True,
     now: datetime | None = None,
     audit_sink: AuditSink | None = None,
 ) -> SpamReviewIntegrationResult:
@@ -489,6 +490,7 @@ async def review_message_for_spam(
             message=message,
             review=review,
             created_at=observed_at,
+            report_enabled=auto_ban_report_enabled,
             audit_sink=audit_sink,
         )
         events.extend(action_events)
@@ -940,6 +942,7 @@ async def _apply_auto_ban_flow(
     message: Any,
     review: SpamReview,
     created_at: datetime,
+    report_enabled: bool,
     audit_sink: AuditSink | None,
 ) -> tuple[SpamReview, list[AuditEvent]]:
     assert review.spam_probability is not None
@@ -1016,7 +1019,7 @@ async def _apply_auto_ban_flow(
         )
 
     status = "succeeded" if delete_result.succeeded and ban_result.succeeded else "failed_provider_error"
-    if status == "succeeded":
+    if status == "succeeded" and report_enabled:
         await send_text_in_chunks(bot, message.chat.id, warning)
         warning_event = _spam_action_event(
             message=message,

@@ -22,12 +22,12 @@ This document defines the public command interface exposed by the Telegram bot. 
 | `/goal` | `<text>` | Admin | Set the conversation goal. | "Goal updated." | "Provide a goal after the command..." |
 | `/periodmsg` | `<int>` | Admin | Set reply frequency (msgs). Range: 1-500. | "The bot will respond after {n} messages." | "A whole number is required..." / "Allowed values range..." |
 | `/stillsec` | `<int>` | Admin | Set inactivity timeout (sec). Range: 5-86400. | "Inactivity timeout updated: {n} seconds." | "A whole number is required..." / "Allowed values range..." |
-| `/repliescap` | `<int>` | Admin | Set direct reply cap per user. Range: 2-20. | "Replies cap updated: {n}." | "A whole number is required..." / "Allowed values range..." |
-| `/redirgroup` | `<target>` | Admin | Set redirection group for reply anti-flood. Accepts `@groupname`, `https://t.me/groupname`, `https://web.telegram.org/k/#@groupname`. | "Redirection group updated: {group}." | "Invalid format..." / "Failed to access..." / "The bot must be an admin..." |
+| `/repliescap` | `<int>` | Admin | Set assistant-call cap per user for direct replies and `бригадир` name-trigger messages. Range: 2-20. | "Replies cap updated: {n}." | "A whole number is required..." / "Allowed values range..." |
+| `/redirgroup` / `/redirectgroup` | `<target>` | Admin | Set redirection group for reply anti-flood. Accepts `@groupname`, `https://t.me/groupname`, `https://web.telegram.org/k/#@groupname`. | "Redirection group updated: {group}." | "Invalid format..." / "Failed to access..." / "The bot must be an admin..." |
 | `/statusconv` | None | Any | View current settings. | "Bot is {status}..." | "This command is only available in group chats." |
 | `/help` | None | Any | Show command reference for conversation mode. | "Commands: ..." | (N/A) |
 
 ## Constraints
 *   **Message Period**: 1 to 500 messages.
 *   **Inactivity Timeout**: 5 to 86,400 seconds (24 hours).
-*   **Replies Cap**: 2 to 20 direct replies per user (in the current history window).
+*   **Replies Cap**: 2 to 20 counted assistant calls per user. Counted calls are direct replies to the bot and `бригадир` name-trigger messages; the cap applies to a 2-hour window, creates a lockout until the next UTC calendar day, and all cap counters reset at the start of new UTC суток.

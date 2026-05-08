@@ -46,7 +46,8 @@ async def initialize_db():
                 message_period INTEGER,
                 inactivity_timeout INTEGER,
                 replies_cap INTEGER DEFAULT 10,
-                redirection_group TEXT DEFAULT '@deaf_gif_bot',
+                redirection_group TEXT DEFAULT NULL,
+                auto_ban_report_enabled INTEGER NOT NULL DEFAULT 1,
                 last_message_time TIMESTAMP,
                 FOREIGN KEY (group_id) REFERENCES Groups (id)
             );
@@ -72,7 +73,11 @@ async def initialize_db():
             await db.execute("ALTER TABLE AiConversationSettings ADD COLUMN replies_cap INTEGER DEFAULT 10;")
         if "redirection_group" not in settings_columns:
             await db.execute(
-                "ALTER TABLE AiConversationSettings ADD COLUMN redirection_group TEXT DEFAULT '@deaf_gif_bot';"
+                "ALTER TABLE AiConversationSettings ADD COLUMN redirection_group TEXT DEFAULT NULL;"
+            )
+        if "auto_ban_report_enabled" not in settings_columns:
+            await db.execute(
+                "ALTER TABLE AiConversationSettings ADD COLUMN auto_ban_report_enabled INTEGER NOT NULL DEFAULT 1;"
             )
 
         # Sync the group activity flag with conversation settings state
@@ -94,13 +99,97 @@ async def initialize_db():
             """
             UPDATE AiConversationSettings
             SET replies_cap = COALESCE(replies_cap, 10),
-                redirection_group = COALESCE(redirection_group, '@deaf_gif_bot')
+                auto_ban_report_enabled = COALESCE(auto_ban_report_enabled, 1),
+                redirection_group = CASE
+                    WHEN LOWER(redirection_group) = '@deaf_gif_bot' THEN NULL
+                    ELSE redirection_group
+                END
             """
         )
 
+        await _initialize_conversation_rate_limit_tables(db)
         await _initialize_l1_1_tables(db)
 
         await db.commit()
+
+
+async def _initialize_conversation_rate_limit_tables(db: aiosqlite.Connection) -> None:
+    """Add conversation assistant call rate-limit storage."""
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS AssistantCallLimits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            telegram_user_id INTEGER NOT NULL,
+            call_type TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            lockout_until TEXT,
+            FOREIGN KEY (group_id) REFERENCES Groups (id)
+        );
+        """
+    )
+    limit_columns = {
+        row[1]
+        for row in await (await db.execute("PRAGMA table_info(AssistantCallLimits);")).fetchall()
+    }
+    if "assistant_call_count" in limit_columns or "window_started_at" in limit_columns:
+        timestamp_candidates = [
+            column
+            for column in ("updated_at", "created_at", "window_started_at")
+            if column in limit_columns
+        ]
+        timestamp_expr = (
+            "COALESCE(" + ", ".join(timestamp_candidates + ["CURRENT_TIMESTAMP"]) + ")"
+            if timestamp_candidates
+            else "CURRENT_TIMESTAMP"
+        )
+        await db.execute("ALTER TABLE AssistantCallLimits RENAME TO AssistantCallLimits_legacy;")
+        await db.execute(
+            """
+            CREATE TABLE AssistantCallLimits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id INTEGER NOT NULL,
+                telegram_user_id INTEGER NOT NULL,
+                call_type TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                lockout_until TEXT,
+                FOREIGN KEY (group_id) REFERENCES Groups (id)
+            );
+            """
+        )
+        if "lockout_until" in limit_columns:
+            await db.execute(
+                """
+                INSERT INTO AssistantCallLimits (
+                    group_id,
+                    telegram_user_id,
+                    call_type,
+                    created_at,
+                    lockout_until
+                )
+                SELECT
+                    group_id,
+                    telegram_user_id,
+                    'legacy_window',
+                    {timestamp_expr},
+                    lockout_until
+                FROM AssistantCallLimits_legacy
+                WHERE lockout_until IS NOT NULL
+                """.format(timestamp_expr=timestamp_expr)
+            )
+        await db.execute("DROP TABLE AssistantCallLimits_legacy;")
+    await db.execute(
+        """
+        CREATE INDEX IF NOT EXISTS ix_assistant_call_limits_user_created
+        ON AssistantCallLimits (group_id, telegram_user_id, created_at);
+        """
+    )
+    await db.execute(
+        """
+        CREATE INDEX IF NOT EXISTS ix_assistant_call_limits_lockout
+        ON AssistantCallLimits (lockout_until);
+        """
+    )
 
 
 async def _initialize_l1_1_tables(db: aiosqlite.Connection) -> None:

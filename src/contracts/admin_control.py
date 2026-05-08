@@ -55,6 +55,7 @@ class GroupControlProfile:
     status_visible_to_members: bool | None = None
     replies_cap: int | None = None
     redirection_group: str | None = None
+    anti_spam_public_ban_reports_enabled: bool | None = None
 
     def __post_init__(self) -> None:
         validate_identifier("id", self.id, max_length=128)

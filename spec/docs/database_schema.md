@@ -8,6 +8,7 @@ The bot uses SQLite via `aiosqlite`. The file path is controlled by `DATABASE_PA
 
 ```
 Users ---< GroupMembers >--- Groups ---1--- AiConversationSettings
+Groups ---< AssistantCallLimits
 ```
 
 | Table | Purpose |
@@ -16,8 +17,9 @@ Users ---< GroupMembers >--- Groups ---1--- AiConversationSettings
 | `Users` | Placeholder for future user-level features (e.g., karma). Currently unused by handlers. |
 | `GroupMembers` | Junction table that links users and groups, prepared for future expansion. |
 | `AiConversationSettings` | Stores per-group configuration and counters for the conversation feature. |
+| `AssistantCallLimits` | Stores counted assistant-call events and per-user lockouts for the conversation rate-limit policy. |
 
-At runtime only `Groups` and `AiConversationSettings` are touched. The other tables allow painless feature growth.
+At runtime the conversation feature touches `Groups`, `AiConversationSettings`, and `AssistantCallLimits`. The other tables allow painless feature growth.
 
 ## 2. Table Definitions
 
@@ -57,19 +59,31 @@ At runtime only `Groups` and `AiConversationSettings` are touched. The other tab
 | `message_count` | INTEGER | DEFAULT 0 | Number of messages since last reply. |
 | `message_period` | INTEGER | NULL | Override for `/periodmsg`. |
 | `inactivity_timeout` | INTEGER | NULL | Override for `/stillsec`. |
-| `replies_cap` | INTEGER | DEFAULT 10 | Direct reply cap per user (used by `/repliescap`). |
-| `redirection_group` | TEXT | DEFAULT `"@deaf_gif_bot"` | Public group for redirect replies (used by `/redirgroup`). |
+| `replies_cap` | INTEGER | DEFAULT 10 | Assistant-call cap per user for direct replies and name-trigger messages (used by `/repliescap`). |
+| `redirection_group` | TEXT | NULL | Optional public group for redirect replies (used by `/redirgroup`). |
 | `last_message_time` | TIMESTAMP | NULL | Timestamp of the last counted message. |
 
 > When `message_period` or `inactivity_timeout` is `NULL`, the runtime falls back to environment defaults (`COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`).
 
+### 2.5 `AssistantCallLimits`
+
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | INTEGER | PRIMARY KEY AUTOINCREMENT | Technical row identifier. |
+| `group_id` | INTEGER | NOT NULL REFERENCES `Groups(id)` | Source group. |
+| `telegram_user_id` | INTEGER | NOT NULL | Telegram user being counted or locked out. |
+| `call_type` | TEXT | NOT NULL | Counted call type: `direct_reply_to_bot`, `name_trigger`, or `lockout` for a lockout marker row. |
+| `created_at` | TIMESTAMP | NOT NULL | Time the assistant call was observed. |
+| `lockout_until` | TIMESTAMP | NULL | If set on a marker row, assistant responses are suppressed until this time. |
+
 ## 3. Access Patterns
 
 - **Bootstrap**: `get_or_create_group(chat_id)` inserts into `Groups`. Subsequent settings updates upsert into `AiConversationSettings`.
-- **Command writes**: `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup` all use `INSERT ... ON CONFLICT(group_id) DO UPDATE` to keep rows in sync. `/startconv` and `/stopconv` also update `Groups.is_conversation_active`.
+- **Command writes**: `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup` all use `INSERT ... ON CONFLICT(group_id) DO UPDATE` to keep rows in sync. `/startconv` and `/stopconv` also update `Groups.is_conversation_active`.
 - **Counters**: `update_message_counter_and_time` increases `message_count` and stores `datetime.now()`. `reset_message_counter` sets the counter back to zero.
+- **Assistant-call limits**: direct replies to the bot and `бригадир` name-trigger messages insert rows into `AssistantCallLimits`. The rate-limit check counts rows from the previous 2 hours for `(group_id, telegram_user_id)` and stores `lockout_until` when the cap is exceeded.
 - **Reads**: `get_conversation_settings` joins `Groups` and `AiConversationSettings`, merges defaults, and parses ISO timestamps. `get_role_and_goal` returns persona text for prompt construction.
 
 ## 4. Migrations
 
-`initialize_db()` checks `PRAGMA table_info` for both tables. If new columns (`is_conversation_active`, `goal`, `message_period`, `inactivity_timeout`, `replies_cap`, `redirection_group`) are missing, it adds them in place. After migrations it synchronises `Groups.is_conversation_active` with `AiConversationSettings.is_active` and backfills `replies_cap`/`redirection_group` defaults via `COALESCE` updates so existing installations keep consistent state.
+`initialize_db()` checks `PRAGMA table_info` for existing tables and creates missing rate-limit storage. If new columns (`is_conversation_active`, `goal`, `message_period`, `inactivity_timeout`, `replies_cap`, `redirection_group`) are missing, it adds them in place. After migrations it synchronises `Groups.is_conversation_active` with `AiConversationSettings.is_active` and backfills `replies_cap` via `COALESCE`. `redirection_group` may remain `NULL` to represent the first-class "not configured" state.

@@ -9,7 +9,7 @@ from .history import drop_processed_pending, is_no_reply_response
 
 HistoryEntry = dict[str, Any]
 PromptMode = Literal["direct", "name_trigger", "inactivity"]
-DirectReplyAction = Literal["ignore_empty", "redirect", "respond"]
+DirectReplyAction = Literal["ignore_empty", "respond"]
 GroupMessageAction = Literal["ignore_empty", "collect"]
 ModelResponseAction = Literal["missing", "skip", "send"]
 
@@ -22,7 +22,6 @@ class DirectReplyPlan:
     action: DirectReplyAction
     history: list[HistoryEntry]
     entry: HistoryEntry | None = None
-    previous_direct_replies: int = 0
     prompt_mode: PromptMode = "direct"
     reply_user: str | None = None
 
@@ -84,22 +83,6 @@ def build_user_history_entry(
     }
 
 
-def count_user_direct_replies(history: list[HistoryEntry], author_id: int | None) -> int:
-    """Count prior direct replies to the bot from the same author."""
-    if author_id is None:
-        return 0
-
-    count = 0
-    for entry in history:
-        if entry.get("role") != "user":
-            continue
-        if entry.get("author_id") != author_id:
-            continue
-        if entry.get("is_reply_to_bot") is True:
-            count += 1
-    return count
-
-
 def plan_direct_reply(
     *,
     history: list[HistoryEntry],
@@ -107,11 +90,9 @@ def plan_direct_reply(
     message_text: str,
     author_id: int | None,
     message_id: int,
-    replies_cap: int,
-    is_redirection_group_chat: bool,
     max_history_messages: int,
 ) -> DirectReplyPlan:
-    """Prepare the direct-reply decision and prompt history."""
+    """Prepare direct-reply prompt history after rate-limit checks have passed."""
     entry = build_user_history_entry(
         author_name=author_name,
         message_text=message_text,
@@ -122,22 +103,11 @@ def plan_direct_reply(
     if entry is None:
         return DirectReplyPlan(action="ignore_empty", history=list(history))
 
-    previous_direct_replies = count_user_direct_replies(history, author_id)
-    if not is_redirection_group_chat and previous_direct_replies >= replies_cap:
-        return DirectReplyPlan(
-            action="redirect",
-            history=list(history),
-            entry=entry,
-            previous_direct_replies=previous_direct_replies,
-            reply_user=author_name,
-        )
-
     updated_history = (history + [entry])[-max_history_messages:]
     return DirectReplyPlan(
         action="respond",
         history=updated_history,
         entry=entry,
-        previous_direct_replies=previous_direct_replies,
         reply_user=author_name,
     )
 

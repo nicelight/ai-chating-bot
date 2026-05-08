@@ -25,6 +25,7 @@ from .settings import (
     get_or_create_group,
     get_role_and_goal,
     reset_message_counter,
+    set_auto_ban_report_enabled,
     set_conversation_status,
     set_goal,
     set_inactivity_timeout,
@@ -224,14 +225,17 @@ async def cmd_status_conversation(message: Message) -> None:
     active_text = "active" if settings["is_active"] else "inactive"
     role_display = role_text.strip() if role_text and role_text.strip() else "not set"
     goal_display = goal_text.strip() if goal_text and goal_text.strip() else "not set"
+    redirection_group_display = settings["redirection_group"] or "not configured"
+    ban_report_display = "on" if settings["auto_ban_report_enabled"] else "off"
 
     await message.answer(
         (
             f"Bot is {active_text}.\n"
             f"Responds after: {settings['message_period']} messages.\n"
             f"Inactivity timeout: {settings['inactivity_timeout']} seconds.\n"
-            f"Replies cap: {settings['replies_cap']} direct replies per user.\n"
-            f"Redirection group: {settings['redirection_group']}\n"
+            f"Replies cap: {settings['replies_cap']} assistant calls per user.\n"
+            f"Redirection group: {redirection_group_display}\n"
+            f"Ban report: {ban_report_display}\n"
             f"Current role: {role_display}\n"
             f"Current goal: {goal_display}"
         )
@@ -240,7 +244,7 @@ async def cmd_status_conversation(message: Message) -> None:
 
 @router.message(Command("repliescap"))
 async def cmd_set_replies_cap(message: Message, bot: Bot) -> None:
-    """Configure per-user direct reply cap before redirect message appears."""
+    """Configure per-user assistant-call cap before redirect/fallback appears."""
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
         return
@@ -275,7 +279,7 @@ async def cmd_set_replies_cap(message: Message, bot: Bot) -> None:
     await message.answer(f"Replies cap updated: {replies_cap}.")
 
 
-@router.message(Command("redirgroup"))
+@router.message(Command("redirgroup", "redirectgroup"))
 async def cmd_set_redirection_group(message: Message, bot: Bot) -> None:
     """Configure public redirection group used by anti-flood direct-reply rule."""
     if not _ensure_group_chat(message):
@@ -293,8 +297,8 @@ async def cmd_set_redirection_group(message: Message, bot: Bot) -> None:
         settings = await get_conversation_settings(group_id)
         await message.answer(
             (
-                f"Current redirection group: {settings['redirection_group']}.\n"
-                "Use `/redirgroup @groupname`, `/redirgroup https://t.me/groupname` "
+                f"Current redirection group: {settings['redirection_group'] or 'not configured'}.\n"
+                "Use `/redirgroup @groupname`, `/redirectgroup https://t.me/groupname` "
                 "or `/redirgroup https://web.telegram.org/k/#@groupname`."
             )
         )
@@ -344,6 +348,35 @@ async def cmd_set_redirection_group(message: Message, bot: Bot) -> None:
     await message.answer(f"Redirection group updated: {redirection_group}.")
 
 
+@router.message(Command("banreport"))
+async def cmd_set_ban_report(message: Message, bot: Bot) -> None:
+    """Configure whether automatic ban reports are visible in the group chat."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    parts = (message.text or "").split(maxsplit=1)
+    raw_value = parts[1].strip().lower() if len(parts) > 1 else ""
+    if not raw_value:
+        settings = await get_conversation_settings(group_id)
+        current = "on" if settings["auto_ban_report_enabled"] else "off"
+        await message.answer(f"Current ban report is {current}. Use `/banreport on` or `/banreport off`.")
+        return
+
+    if raw_value not in {"on", "off"}:
+        await message.answer("Use `/banreport on` or `/banreport off`.")
+        return
+
+    enabled = raw_value == "on"
+    await set_auto_ban_report_enabled(group_id, enabled)
+    await message.answer(f"Ban report {raw_value}.")
+
+
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
     """Show command reference for conversation mode configuration."""
@@ -357,8 +390,9 @@ async def cmd_help(message: Message) -> None:
             "/goal <text> (admin) - set conversation goal.\n"
             "/periodmsg <n> (admin) - respond after n messages.\n"
             "/stillsec <seconds> (admin) - inactivity timeout before proactive reply.\n"
-            "/repliescap <2..20> (admin) - direct reply cap per user.\n"
-            "/redirgroup <target> (admin) - set redirect group by @groupname or supported links.\n"
+            "/repliescap <2..20> (admin) - assistant-call cap per user.\n"
+            "/redirgroup or /redirectgroup <target> (admin) - set redirect group by @groupname or supported links.\n"
+            "/banreport on|off (admin) - show or hide automatic ban messages.\n"
             "/statusconv - show current conversation settings.\n"
             "/help - show this help."
         )

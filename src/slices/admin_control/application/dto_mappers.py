@@ -52,6 +52,14 @@ def group_control_profile_from_current_settings(
         status_visible_to_members=True,
         replies_cap=_optional_int(_read(settings, "replies_cap"), "replies_cap"),
         redirection_group=redirection_group,
+        anti_spam_public_ban_reports_enabled=_optional_bool(
+            _read(
+                settings,
+                "anti_spam_public_ban_reports_enabled",
+                _read(settings, "auto_ban_report_enabled", True),
+            ),
+            "anti_spam_public_ban_reports_enabled",
+        ),
     )
 
 
@@ -108,4 +116,17 @@ def _optional_redirection_group(value: Any) -> str | None:
         return None
     if not isinstance(value, str):
         raise ValueError("redirection_group must be a string")
-    return normalize_group_username(value)
+    normalized = normalize_group_username(value)
+    if normalized == "@deaf_gif_bot":
+        return None
+    return normalized
+
+
+def _optional_bool(value: Any, field_name: str) -> bool | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return bool(value)
+    raise ValueError(f"{field_name} must be a boolean")
