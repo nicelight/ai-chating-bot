@@ -22,6 +22,7 @@ from src.handlers.anti_spam.integration import (
     recent_observations_from_history,
     review_message_for_spam,
 )
+from src.slices.anti_spam.application.policy_decisions import SpamReviewThresholds
 from src.slices.conversation_assistant.application.history import (
     drop_processed_pending,
     is_brigadier_trigger,
@@ -45,7 +46,12 @@ from .chat_state import (
     get_chat_data as _get_chat_data,
     update_chat_data as _update_chat_data,
 )
-from .constants import CONSOLE_PREFIX, MAX_HISTORY_MESSAGES
+from .constants import (
+    CONSOLE_PREFIX,
+    DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
+    DEFAULT_SPAM_VOTE_THRESHOLD,
+    MAX_HISTORY_MESSAGES,
+)
 from .message_context import (
     extract_message_text as _extract_message_text,
     find_message_author_id as _find_message_author_id,
@@ -78,6 +84,16 @@ REDIRECT_REPLY_MESSAGE_TEMPLATE = (
     "где я буду Вашим покорным слугой сколь душе заблагорассудится :)"
 )
 CAP_NO_REDIRECT_REPLY_MESSAGE = "об этом можем поговорить завтра"
+
+
+def _spam_review_thresholds_from_settings(settings: dict[str, Any]) -> SpamReviewThresholds:
+    return SpamReviewThresholds(
+        vote_threshold=settings.get("spam_vote_threshold", DEFAULT_SPAM_VOTE_THRESHOLD),
+        auto_ban_threshold=settings.get(
+            "spam_auto_ban_threshold",
+            DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
+        ),
+    )
 
 
 async def _send_text_in_chunks(
@@ -529,6 +545,7 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             recent_messages=recent_messages,
             is_admin=is_admin,
             auto_ban_report_enabled=settings["auto_ban_report_enabled"],
+            spam_review_thresholds=_spam_review_thresholds_from_settings(settings),
             now=observed_at,
         )
         if spam_result.stopped_message_flow:
@@ -833,6 +850,7 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
             recent_messages=recent_messages,
             is_admin=is_admin,
             auto_ban_report_enabled=settings["auto_ban_report_enabled"],
+            spam_review_thresholds=_spam_review_thresholds_from_settings(settings),
             now=observed_at,
         )
         logger.debug(

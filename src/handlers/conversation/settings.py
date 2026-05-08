@@ -15,6 +15,8 @@ from .constants import (
     DEFAULT_MESSAGE_PERIOD,
     DEFAULT_REDIRECTION_GROUP,
     DEFAULT_REPLIES_CAP,
+    DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
+    DEFAULT_SPAM_VOTE_THRESHOLD,
 )
 
 ASSISTANT_CALL_WINDOW = timedelta(hours=2)
@@ -343,6 +345,36 @@ async def set_auto_ban_report_enabled(group_id: int, enabled: bool) -> None:
         await db.commit()
 
 
+async def set_spam_vote_threshold(group_id: int, threshold: float) -> None:
+    """Configure the spam probability that starts community voting."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            """
+            INSERT INTO AiConversationSettings (group_id, spam_vote_threshold)
+            VALUES (?, ?)
+            ON CONFLICT(group_id)
+            DO UPDATE SET spam_vote_threshold = excluded.spam_vote_threshold
+            """,
+            (group_id, threshold),
+        )
+        await db.commit()
+
+
+async def set_spam_auto_ban_threshold(group_id: int, threshold: float) -> None:
+    """Configure the spam probability that triggers automatic banning."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            """
+            INSERT INTO AiConversationSettings (group_id, spam_auto_ban_threshold)
+            VALUES (?, ?)
+            ON CONFLICT(group_id)
+            DO UPDATE SET spam_auto_ban_threshold = excluded.spam_auto_ban_threshold
+            """,
+            (group_id, threshold),
+        )
+        await db.commit()
+
+
 async def get_configured_redirection_group(group_id: int) -> str | None:
     """Return the configured redirection group, or None when it is not configured."""
     async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -516,6 +548,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         "replies_cap": DEFAULT_REPLIES_CAP,
         "redirection_group": None,
         "auto_ban_report_enabled": True,
+        "spam_vote_threshold": DEFAULT_SPAM_VOTE_THRESHOLD,
+        "spam_auto_ban_threshold": DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
     }
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -530,6 +564,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
                 acs.replies_cap,
                 acs.redirection_group,
                 acs.auto_ban_report_enabled,
+                acs.spam_vote_threshold,
+                acs.spam_auto_ban_threshold,
                 g.is_conversation_active
             FROM Groups AS g
             LEFT JOIN AiConversationSettings AS acs ON acs.group_id = g.id
@@ -551,6 +587,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         stored_replies_cap,
         stored_redirection_group,
         stored_auto_ban_report_enabled,
+        stored_spam_vote_threshold,
+        stored_spam_auto_ban_threshold,
         group_flag,
     ) = row
     is_active_value = stored_is_active if stored_is_active is not None else group_flag
@@ -572,6 +610,16 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
     auto_ban_report_enabled = (
         True if stored_auto_ban_report_enabled is None else bool(stored_auto_ban_report_enabled)
     )
+    spam_vote_threshold = (
+        stored_spam_vote_threshold
+        if stored_spam_vote_threshold is not None
+        else DEFAULT_SPAM_VOTE_THRESHOLD
+    )
+    spam_auto_ban_threshold = (
+        stored_spam_auto_ban_threshold
+        if stored_spam_auto_ban_threshold is not None
+        else DEFAULT_SPAM_AUTO_BAN_THRESHOLD
+    )
 
     return {
         "is_active": is_active,
@@ -582,6 +630,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         "replies_cap": replies_cap,
         "redirection_group": redirection_group,
         "auto_ban_report_enabled": auto_ban_report_enabled,
+        "spam_vote_threshold": spam_vote_threshold,
+        "spam_auto_ban_threshold": spam_auto_ban_threshold,
     }
 
 

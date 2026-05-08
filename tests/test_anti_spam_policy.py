@@ -325,6 +325,10 @@ class ThresholdDecisionTests(unittest.TestCase):
         self.assertEqual(below_auto_ban.recommended_action, "warn_and_vote")
         self.assertEqual(auto_ban.recommended_action, "delete_and_ban")
 
+    def test_review_thresholds_require_vote_below_auto_ban(self):
+        with self.assertRaises(ValueError):
+            SpamReviewThresholds(vote_threshold=0.8, auto_ban_threshold=0.8)
+
     def test_skipped_eligibility_does_not_require_probability(self):
         eligibility = evaluate_eligibility(
             AntiSpamDecisionInput(

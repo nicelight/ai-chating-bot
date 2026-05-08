@@ -345,13 +345,17 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         bot = FakeBot()
         state = FakeState()
         message = make_direct_reply_message()
+        settings = active_settings(
+            spam_vote_threshold=0.3,
+            spam_auto_ban_threshold=0.8,
+        )
 
         with (
             patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
             patch.object(
                 messages,
                 "get_conversation_settings",
-                AsyncMock(return_value=active_settings()),
+                AsyncMock(return_value=settings),
             ),
             patch.object(messages, "try_is_user_admin", AsyncMock(return_value=False)),
             patch.object(messages, "process_reputation_signal", AsyncMock()) as reputation_signal,
@@ -368,6 +372,9 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         reputation_signal.assert_awaited_once()
         spam_review.assert_awaited_once()
+        thresholds = spam_review.await_args.kwargs["spam_review_thresholds"]
+        self.assertEqual(thresholds.vote_threshold, 0.3)
+        self.assertEqual(thresholds.auto_ban_threshold, 0.8)
         request_llm.assert_not_awaited()
         send_chunks.assert_not_awaited()
         update_counter.assert_not_awaited()

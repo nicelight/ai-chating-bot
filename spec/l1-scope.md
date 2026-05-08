@@ -69,7 +69,7 @@ The L1 API surface is `Telegram commands/messages`.
 
 API artifacts under `spec/api/` describe Telegram bot interactions as public product contracts. They do not imply that the bot exposes an HTTP REST server.
 
-Public Telegram commands include `/help` and `/statusconv`. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, and `/banreport`, require a Telegram group admin actor.
+Public Telegram commands include `/help`, `/statusconv`, and `/raiting`. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. `/raiting` is a read-only participant reputation command available to normal Telegram users. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, `/banreport`, `/banlevel`, and `/voteforbanlevel`, require a Telegram group admin actor.
 
 The literal conversation assistant name trigger for L1.0 is `бригадир`.
 
@@ -123,13 +123,15 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - Reputation ignores Telegram reactions.
 - A reply thank-you message increments the original message author's global karma by `+1`.
 - Global karma is keyed by `telegram_user_id`.
+- `/raiting` displays the top 30 global karma participants and the caller's own karma.
 - Anti-farming is intentionally out of scope except idempotency for one processed reply event.
 - Anti-spam is active only in groups where `/startconv` has enabled conversation mode.
 - Telegram admins and bots are excluded from anti-spam checks.
 - Users with karma `<= 0` have every message checked by the cheap spam classifier.
 - Users with karma `> 0` are checked only when deterministic high-risk signals fire.
 - Deterministic high-risk signals v1 are: `contains_url`, `contains_telegram_invite`, `repeated_same_text_by_author_within_10_min`, and `contains_scam_keyword`.
-- Spam thresholds are: `< 0.4` allow, `0.4..0.8` community voting, `> 0.8` auto-spam for karma `<= 0`.
+- Spam thresholds are group settings: below `/voteforbanlevel` allows the message, from `/voteforbanlevel` through `/banlevel` starts community voting, and above `/banlevel` auto-spams for karma `<= 0`.
+- `/banlevel` must always be greater than `/voteforbanlevel`.
 - Positive-karma users are never auto-banned from classifier output; suspicious or high-probability results go to voting.
 - `/banreport off` disables the public auto-ban warning for future automatic spam bans in the group; `/banreport on` enables it again.
 - Spam voting uses inline keyboard callbacks and expires after 2 hours without action.

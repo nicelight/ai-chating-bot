@@ -325,6 +325,9 @@ components:
             - redirgroup
             - redirectgroup
             - banreport
+            - banlevel
+            - voteforbanlevel
+            - raiting
         telegram_chat_id:
           type: integer
         actor:
@@ -334,6 +337,8 @@ components:
           maxLength: 4096
           description: >
             Command payload. For /banreport this must be exactly `on` or `off`.
+            For /banlevel and /voteforbanlevel this must be a whole percent
+            from 0 to 100, and banlevel must remain greater than voteforbanlevel.
 
     AdminControlCommandResult:
       type: object

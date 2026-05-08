@@ -49,6 +49,37 @@ class ParticipantReputationRepository:
             row = await cursor.fetchone()
         return _reputation_from_row(row) if row else None
 
+    async def list_top_participant_reputations(
+        self,
+        *,
+        limit: int = 30,
+    ) -> list[ParticipantReputation]:
+        """Return participants with the highest global karma."""
+        safe_limit = max(1, min(limit, 100))
+        async with aiosqlite.connect(self.database_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT
+                    id,
+                    reputation_key,
+                    created_at,
+                    updated_at,
+                    actor_type,
+                    actor_telegram_user_id,
+                    actor_display_name,
+                    telegram_user_id,
+                    karma,
+                    source,
+                    last_event_id
+                FROM ParticipantReputations
+                ORDER BY karma DESC, telegram_user_id ASC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            )
+            rows = await cursor.fetchall()
+        return [_reputation_from_row(row) for row in rows]
+
     async def save_participant_reputation(
         self, reputation: ParticipantReputation
     ) -> ParticipantReputation:

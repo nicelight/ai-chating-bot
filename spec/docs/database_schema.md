@@ -61,9 +61,12 @@ At runtime the conversation feature touches `Groups`, `AiConversationSettings`, 
 | `inactivity_timeout` | INTEGER | NULL | Override for `/stillsec`. |
 | `replies_cap` | INTEGER | DEFAULT 10 | Assistant-call cap per user for direct replies and name-trigger messages (used by `/repliescap`). |
 | `redirection_group` | TEXT | NULL | Optional public group for redirect replies (used by `/redirgroup`). |
+| `auto_ban_report_enabled` | INTEGER | NOT NULL DEFAULT 1 | Whether automatic spam bans publish a public warning. |
+| `spam_vote_threshold` | REAL | DEFAULT `SPAM_VOTE_THRESHOLD` | Spam probability at which community voting starts. |
+| `spam_auto_ban_threshold` | REAL | DEFAULT `SPAM_AUTO_BAN_THRESHOLD` | Spam probability above which low-karma users are auto-banned. Must be greater than `spam_vote_threshold`. |
 | `last_message_time` | TIMESTAMP | NULL | Timestamp of the last counted message. |
 
-> When `message_period` or `inactivity_timeout` is `NULL`, the runtime falls back to environment defaults (`COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`).
+> When `message_period`, `inactivity_timeout`, or anti-spam thresholds are `NULL`, the runtime falls back to environment defaults (`COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`, `SPAM_VOTE_THRESHOLD`, `SPAM_AUTO_BAN_THRESHOLD`).
 
 ### 2.5 `AssistantCallLimits`
 

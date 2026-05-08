@@ -1,5 +1,5 @@
 {
-  "version": "0.4.0",
+  "version": "0.5.0",
   "released_at": "2026-05-09",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
@@ -72,6 +72,21 @@
       "scope": "policies",
       "type": "update",
       "description": "Specified that disabled ban reports hide only the public automatic ban warning, not moderation actions or audit records."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added admin /banlevel and /voteforbanlevel controls for group-specific anti-spam classifier thresholds."
+    },
+    {
+      "scope": "schemas",
+      "type": "add",
+      "description": "Added anti-spam vote and auto-ban threshold percentages to GroupControlProfile."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added public /raiting command for top global karma and caller karma."
     }
   ],
   "semver_policy": {

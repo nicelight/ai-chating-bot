@@ -118,6 +118,18 @@
     "anti_spam_public_ban_reports_enabled": {
       "type": "boolean",
       "description": "Whether automatic spam bans send the public auto-ban warning in the Telegram group. Absence means enabled for backward compatibility."
+    },
+    "anti_spam_vote_threshold_percent": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Classifier spam percent at which community voting starts."
+    },
+    "anti_spam_auto_ban_threshold_percent": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Classifier spam percent above which low-karma users are automatically banned. Must be greater than anti_spam_vote_threshold_percent when both are present."
     }
   }
 }

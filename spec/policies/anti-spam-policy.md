@@ -50,16 +50,18 @@ Scam keyword v1:
 
 ## Thresholds
 
+Thresholds are group settings. Admins may set the community voting threshold with `/voteforbanlevel <percent>` and the automatic ban threshold with `/banlevel <percent>`. The automatic ban percent must always be greater than the voting percent.
+
 For users with global karma `<= 0`:
 
-- `spam_probability < 0.4`: allow, no public warning.
-- `0.4 <= spam_probability <= 0.8`: publish warning and start community voting.
-- `spam_probability > 0.8`: delete the message and permanently ban the author with Telegram `banChatMember`; publish the auto-ban warning only when public ban reports are enabled for the group.
+- `spam_probability < vote_threshold`: allow, no public warning.
+- `vote_threshold <= spam_probability <= auto_ban_threshold`: publish warning and start community voting.
+- `spam_probability > auto_ban_threshold`: delete the message and permanently ban the author with Telegram `banChatMember`; publish the auto-ban warning only when public ban reports are enabled for the group.
 
 For users with global karma `> 0` and a deterministic high-risk signal:
 
-- `spam_probability < 0.4`: allow, no public warning.
-- `spam_probability >= 0.4`: publish warning and start community voting.
+- `spam_probability < vote_threshold`: allow, no public warning.
+- `spam_probability >= vote_threshold`: publish warning and start community voting.
 - Auto-ban is never applied directly from classifier output.
 
 ## Public Messages

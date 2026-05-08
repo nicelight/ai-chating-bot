@@ -34,7 +34,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - No voice, image, payment, or external knowledge-base product contract in the initial L1 core.
 - No generic shared business engine unless at least two vertical slices need the same rule and its contract is stable.
 - No Telegram reaction-based reputation in the first reputation expansion.
-- Keep anti-spam settings minimal: only the group admin `/banreport on|off` command controls whether automatic spam bans publish a public ban report; thresholds and model selection remain configuration/environment driven.
+- Keep anti-spam settings minimal: group admins may use `/banreport on|off`, `/banlevel <percent>`, and `/voteforbanlevel <percent>`; model selection remains configuration/environment driven.
 - No rating anti-farming limits beyond idempotency of one processed thank-you reply event.
 
 ## Constraints
@@ -101,7 +101,7 @@ The next specification expansion adds:
 - `participant_reputation` as a narrow reputation slice for global karma;
 - expanded `anti_spam` for cheap-model spam review, audit, and inline voting.
 
-These capabilities remain gated by conversation mode in the group. Anti-spam thresholds and model selection are configuration/environment driven. The only v1 anti-spam admin command is `/banreport on|off`, which controls public auto-ban reports.
+These capabilities remain gated by conversation mode in the group. Model selection is configuration/environment driven. Anti-spam group commands are `/banreport on|off`, `/banlevel <percent>`, and `/voteforbanlevel <percent>`.
 
 ## L1.2 Conversation Rate-Limit Decision
 

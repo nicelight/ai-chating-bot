@@ -14,6 +14,8 @@ from src.handlers.conversation.constants import (
     DEFAULT_INACTIVITY_TIMEOUT,
     DEFAULT_MESSAGE_PERIOD,
     DEFAULT_REPLIES_CAP,
+    DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
+    DEFAULT_SPAM_VOTE_THRESHOLD,
 )
 from src.slices.admin_control.application.dto_mappers import (
     group_control_profile_from_current_settings,
@@ -107,6 +109,8 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "replies_cap": 12,
                 "redirection_group": "@supportescalations",
                 "auto_ban_report_enabled": True,
+                "spam_vote_threshold": DEFAULT_SPAM_VOTE_THRESHOLD,
+                "spam_auto_ban_threshold": DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
             },
         )
 
@@ -162,6 +166,26 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(blocked["did_record"])
         self.assertEqual(blocked["assistant_call_count"], 10)
         self.assertTrue(blocked["is_locked_out"])
+
+    async def test_auto_ban_report_enabled_round_trips_false(self):
+        await database_module.initialize_db()
+        group_id = await settings_module.get_or_create_group(CHAT_ID)
+
+        await settings_module.set_auto_ban_report_enabled(group_id, False)
+
+        settings = await settings_module.get_conversation_settings(group_id)
+        self.assertIs(settings["auto_ban_report_enabled"], False)
+
+    async def test_spam_thresholds_round_trip(self):
+        await database_module.initialize_db()
+        group_id = await settings_module.get_or_create_group(CHAT_ID)
+
+        await settings_module.set_spam_vote_threshold(group_id, 0.3)
+        await settings_module.set_spam_auto_ban_threshold(group_id, 0.8)
+
+        settings = await settings_module.get_conversation_settings(group_id)
+        self.assertEqual(settings["spam_vote_threshold"], 0.3)
+        self.assertEqual(settings["spam_auto_ban_threshold"], 0.8)
 
     async def test_assistant_call_limit_ignores_calls_older_than_two_hours(self):
         await database_module.initialize_db()
@@ -366,6 +390,8 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "replies_cap",
                 "redirection_group",
                 "auto_ban_report_enabled",
+                "spam_vote_threshold",
+                "spam_auto_ban_threshold",
             }.issubset(settings_columns)
         )
 
@@ -382,6 +408,8 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "replies_cap": DEFAULT_REPLIES_CAP,
                 "redirection_group": None,
                 "auto_ban_report_enabled": True,
+                "spam_vote_threshold": DEFAULT_SPAM_VOTE_THRESHOLD,
+                "spam_auto_ban_threshold": DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
             },
         )
 

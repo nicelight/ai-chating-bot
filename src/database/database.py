@@ -1,5 +1,5 @@
 import aiosqlite
-from src.config import DATABASE_PATH
+from src.config import DATABASE_PATH, SPAM_AUTO_BAN_THRESHOLD, SPAM_VOTE_THRESHOLD
 
 
 async def initialize_db():
@@ -36,7 +36,7 @@ async def initialize_db():
         """)
 
         # Table for AI Conversation Settings
-        await db.execute("""
+        await db.execute(f"""
             CREATE TABLE IF NOT EXISTS AiConversationSettings (
                 group_id INTEGER PRIMARY KEY,
                 is_active BOOLEAN DEFAULT 0,
@@ -48,6 +48,8 @@ async def initialize_db():
                 replies_cap INTEGER DEFAULT 10,
                 redirection_group TEXT DEFAULT NULL,
                 auto_ban_report_enabled INTEGER NOT NULL DEFAULT 1,
+                spam_vote_threshold REAL DEFAULT {SPAM_VOTE_THRESHOLD},
+                spam_auto_ban_threshold REAL DEFAULT {SPAM_AUTO_BAN_THRESHOLD},
                 last_message_time TIMESTAMP,
                 FOREIGN KEY (group_id) REFERENCES Groups (id)
             );
@@ -79,6 +81,14 @@ async def initialize_db():
             await db.execute(
                 "ALTER TABLE AiConversationSettings ADD COLUMN auto_ban_report_enabled INTEGER NOT NULL DEFAULT 1;"
             )
+        if "spam_vote_threshold" not in settings_columns:
+            await db.execute(
+                f"ALTER TABLE AiConversationSettings ADD COLUMN spam_vote_threshold REAL DEFAULT {SPAM_VOTE_THRESHOLD};"
+            )
+        if "spam_auto_ban_threshold" not in settings_columns:
+            await db.execute(
+                f"ALTER TABLE AiConversationSettings ADD COLUMN spam_auto_ban_threshold REAL DEFAULT {SPAM_AUTO_BAN_THRESHOLD};"
+            )
 
         # Sync the group activity flag with conversation settings state
         await db.execute(
@@ -100,11 +110,14 @@ async def initialize_db():
             UPDATE AiConversationSettings
             SET replies_cap = COALESCE(replies_cap, 10),
                 auto_ban_report_enabled = COALESCE(auto_ban_report_enabled, 1),
+                spam_vote_threshold = COALESCE(spam_vote_threshold, ?),
+                spam_auto_ban_threshold = COALESCE(spam_auto_ban_threshold, ?),
                 redirection_group = CASE
                     WHEN LOWER(redirection_group) = '@deaf_gif_bot' THEN NULL
                     ELSE redirection_group
                 END
-            """
+            """,
+            (SPAM_VOTE_THRESHOLD, SPAM_AUTO_BAN_THRESHOLD),
         )
 
         await _initialize_conversation_rate_limit_tables(db)

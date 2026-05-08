@@ -78,8 +78,8 @@ class SpamReviewThresholds:
     def __post_init__(self) -> None:
         _validate_probability("vote_threshold", self.vote_threshold)
         _validate_probability("auto_ban_threshold", self.auto_ban_threshold)
-        if self.vote_threshold > self.auto_ban_threshold:
-            raise ValueError("vote_threshold must not exceed auto_ban_threshold")
+        if self.vote_threshold >= self.auto_ban_threshold:
+            raise ValueError("vote_threshold must be lower than auto_ban_threshold")
 
 
 @dataclass(frozen=True)

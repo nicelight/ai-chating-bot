@@ -10,15 +10,22 @@ from src.slices.admin_control.application.admin_policy import (
     can_mutate_group_configuration,
     status_has_admin_rights,
 )
+from src.slices.participant_reputation.infrastructure.reputation_repository import (
+    ParticipantReputationRepository,
+)
 
 from .constants import (
     ADMIN_ONLY_MESSAGE,
+    DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
+    DEFAULT_SPAM_VOTE_THRESHOLD,
     MAX_INACTIVITY_TIMEOUT,
     MAX_MESSAGE_PERIOD,
     MAX_REPLIES_CAP,
+    MAX_SPAM_THRESHOLD_PERCENT,
     MIN_INACTIVITY_TIMEOUT,
     MIN_MESSAGE_PERIOD,
     MIN_REPLIES_CAP,
+    MIN_SPAM_THRESHOLD_PERCENT,
 )
 from .settings import (
     get_conversation_settings,
@@ -33,6 +40,8 @@ from .settings import (
     set_redirection_group,
     set_replies_cap,
     set_role,
+    set_spam_auto_ban_threshold,
+    set_spam_vote_threshold,
 )
 from .utils import is_user_admin
 
@@ -64,6 +73,52 @@ async def _ensure_admin(message: Message, bot: Bot) -> bool:
 def _parse_redirection_group(raw_value: str) -> str | None:
     """Extract canonical @groupname from supported input formats."""
     return parse_public_group_username(raw_value)
+
+
+def _threshold_percent(value: float) -> int:
+    return round(value * 100)
+
+
+def _settings_vote_threshold(settings: dict) -> float:
+    return settings.get("spam_vote_threshold", DEFAULT_SPAM_VOTE_THRESHOLD)
+
+
+def _settings_auto_ban_threshold(settings: dict) -> float:
+    return settings.get("spam_auto_ban_threshold", DEFAULT_SPAM_AUTO_BAN_THRESHOLD)
+
+
+def _parse_threshold_percent(raw_value: str) -> int | None:
+    try:
+        value = int(raw_value)
+    except ValueError:
+        return None
+    if not (MIN_SPAM_THRESHOLD_PERCENT <= value <= MAX_SPAM_THRESHOLD_PERCENT):
+        return None
+    return value
+
+
+def _reputation_display_name(reputation: object) -> str:
+    actor = getattr(reputation, "actor", None)
+    display_name = getattr(actor, "display_name", None)
+    if isinstance(display_name, str) and display_name.strip():
+        return display_name.strip()
+    return f"Пользователь {getattr(reputation, 'telegram_user_id')}"
+
+
+def _format_raiting_response(top_reputations: list[object], own_reputation: object | None) -> str:
+    lines = ["Топ кармы:"]
+    if top_reputations:
+        for index, reputation in enumerate(top_reputations, start=1):
+            lines.append(
+                f"{index}. {_reputation_display_name(reputation)} — {getattr(reputation, 'karma')}"
+            )
+    else:
+        lines.append("Пока пусто.")
+
+    own_karma = getattr(own_reputation, "karma", 0) if own_reputation is not None else 0
+    lines.append("")
+    lines.append(f"Ваша карма: {own_karma}.")
+    return "\n".join(lines)
 
 
 @router.message(Command("startconv"))
@@ -227,6 +282,8 @@ async def cmd_status_conversation(message: Message) -> None:
     goal_display = goal_text.strip() if goal_text and goal_text.strip() else "not set"
     redirection_group_display = settings["redirection_group"] or "not configured"
     ban_report_display = "on" if settings["auto_ban_report_enabled"] else "off"
+    vote_threshold_display = _threshold_percent(_settings_vote_threshold(settings))
+    auto_ban_threshold_display = _threshold_percent(_settings_auto_ban_threshold(settings))
 
     await message.answer(
         (
@@ -236,10 +293,25 @@ async def cmd_status_conversation(message: Message) -> None:
             f"Replies cap: {settings['replies_cap']} assistant calls per user.\n"
             f"Redirection group: {redirection_group_display}\n"
             f"Ban report: {ban_report_display}\n"
+            f"Vote for ban level: {vote_threshold_display}%.\n"
+            f"Auto-ban level: {auto_ban_threshold_display}%.\n"
             f"Current role: {role_display}\n"
             f"Current goal: {goal_display}"
         )
     )
+
+
+@router.message(Command("raiting"))
+async def cmd_raiting(message: Message) -> None:
+    """Show global karma leaders and the caller's own karma."""
+    if message.from_user is None:
+        await message.answer("Не могу определить пользователя для рейтинга.")
+        return
+
+    repository = ParticipantReputationRepository()
+    top_reputations = await repository.list_top_participant_reputations(limit=30)
+    own_reputation = await repository.get_participant_reputation(message.from_user.id)
+    await message.answer(_format_raiting_response(top_reputations, own_reputation))
 
 
 @router.message(Command("repliescap"))
@@ -377,23 +449,105 @@ async def cmd_set_ban_report(message: Message, bot: Bot) -> None:
     await message.answer(f"Ban report {raw_value}.")
 
 
+@router.message(Command("banlevel"))
+async def cmd_set_ban_level(message: Message, bot: Bot) -> None:
+    """Configure the spam probability percent that triggers automatic banning."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    settings = await get_conversation_settings(group_id)
+    current_vote_level = _threshold_percent(_settings_vote_threshold(settings))
+    current_ban_level = _threshold_percent(_settings_auto_ban_threshold(settings))
+    parts = (message.text or "").split(maxsplit=1)
+    raw_value = parts[1].strip() if len(parts) > 1 else ""
+    if not raw_value:
+        await message.answer(
+            f"Current ban level is {current_ban_level}%. Use `/banlevel <0-100>`."
+        )
+        return
+
+    value = _parse_threshold_percent(raw_value)
+    if value is None:
+        await message.answer("A whole percent from 0 to 100 is required. Example: `/banlevel 80`.")
+        return
+
+    if value <= current_vote_level:
+        await message.answer(
+            f"Ban level must be greater than vote-for-ban level ({current_vote_level}%)."
+        )
+        return
+
+    await set_spam_auto_ban_threshold(group_id, value / 100)
+    await message.answer(f"Ban level updated: {value}%.")
+
+
+@router.message(Command("voteforbanlevel"))
+async def cmd_set_vote_for_ban_level(message: Message, bot: Bot) -> None:
+    """Configure the spam probability percent that starts community voting."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    settings = await get_conversation_settings(group_id)
+    current_vote_level = _threshold_percent(_settings_vote_threshold(settings))
+    current_ban_level = _threshold_percent(_settings_auto_ban_threshold(settings))
+    parts = (message.text or "").split(maxsplit=1)
+    raw_value = parts[1].strip() if len(parts) > 1 else ""
+    if not raw_value:
+        await message.answer(
+            f"Current vote-for-ban level is {current_vote_level}%. Use `/voteforbanlevel <0-100>`."
+        )
+        return
+
+    value = _parse_threshold_percent(raw_value)
+    if value is None:
+        await message.answer(
+            "A whole percent from 0 to 100 is required. Example: `/voteforbanlevel 30`."
+        )
+        return
+
+    if value >= current_ban_level:
+        await message.answer(
+            f"Vote-for-ban level must be lower than ban level ({current_ban_level}%)."
+        )
+        return
+
+    await set_spam_vote_threshold(group_id, value / 100)
+    await message.answer(f"Vote-for-ban level updated: {value}%.")
+
+
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
     """Show command reference for conversation mode configuration."""
     await message.answer(
         (
-            "Commands:\n"
-            "/start - basic bot greeting.\n"
-            "/startconv (admin) - enable conversation mode.\n"
-            "/stopconv (admin) - disable conversation mode.\n"
-            "/role <persona> (admin) - set role/persona.\n"
-            "/goal <text> (admin) - set conversation goal.\n"
-            "/periodmsg <n> (admin) - respond after n messages.\n"
-            "/stillsec <seconds> (admin) - inactivity timeout before proactive reply.\n"
-            "/repliescap <2..20> (admin) - assistant-call cap per user.\n"
-            "/redirgroup or /redirectgroup <target> (admin) - set redirect group by @groupname or supported links.\n"
-            "/banreport on|off (admin) - show or hide automatic ban messages.\n"
-            "/statusconv - show current conversation settings.\n"
-            "/help - show this help."
+            "Команды:\n"
+            "/help - показать эту справку.\n"
+            "/statusconv - показать текущие настройки группы.\n"
+            "/raiting - показать топ-30 пользователей по карме и вашу карму.\n"
+            "\n"
+            "Команды администратора:\n"
+            "/startconv - включить разговорный режим.\n"
+            "/stopconv - выключить разговорный режим.\n"
+            "/role <текст> - задать роль и стиль бота.\n"
+            "/goal <текст> - задать цель общения в группе.\n"
+            "/periodmsg <число> - отвечать после указанного числа сообщений.\n"
+            "/stillsec <секунды> - ждать тишину перед инициативным ответом.\n"
+            "/repliescap <2..20> - лимит обращений к боту на пользователя.\n"
+            "/redirgroup или /redirectgroup <цель> - задать группу для переноса долгих диалогов.\n"
+            "/banreport on|off - показывать или скрывать сообщения об автоматических банах.\n"
+            "/banlevel <0..100> - процент спама, выше которого пользователь банится автоматически.\n"
+            "/voteforbanlevel <0..100> - процент спама, с которого запускается голосование."
         )
     )

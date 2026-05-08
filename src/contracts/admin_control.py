@@ -56,6 +56,8 @@ class GroupControlProfile:
     replies_cap: int | None = None
     redirection_group: str | None = None
     anti_spam_public_ban_reports_enabled: bool | None = None
+    anti_spam_vote_threshold_percent: int | None = None
+    anti_spam_auto_ban_threshold_percent: int | None = None
 
     def __post_init__(self) -> None:
         validate_identifier("id", self.id, max_length=128)
@@ -79,4 +81,28 @@ class GroupControlProfile:
         ):
             raise ValueError(
                 "redirection_group must match ^@[A-Za-z0-9_]{5,32}$"
+            )
+        if (
+            self.anti_spam_vote_threshold_percent is not None
+            and not 0 <= self.anti_spam_vote_threshold_percent <= 100
+        ):
+            raise ValueError(
+                "anti_spam_vote_threshold_percent must be between 0 and 100"
+            )
+        if (
+            self.anti_spam_auto_ban_threshold_percent is not None
+            and not 0 <= self.anti_spam_auto_ban_threshold_percent <= 100
+        ):
+            raise ValueError(
+                "anti_spam_auto_ban_threshold_percent must be between 0 and 100"
+            )
+        if (
+            self.anti_spam_vote_threshold_percent is not None
+            and self.anti_spam_auto_ban_threshold_percent is not None
+            and self.anti_spam_vote_threshold_percent
+            >= self.anti_spam_auto_ban_threshold_percent
+        ):
+            raise ValueError(
+                "anti_spam_auto_ban_threshold_percent must be greater than "
+                "anti_spam_vote_threshold_percent"
             )

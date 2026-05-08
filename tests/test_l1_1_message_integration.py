@@ -294,6 +294,43 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second_message.event.outcome, "karma_incremented")
         self.assertEqual(saved.karma, 2)
 
+    async def test_reputation_repository_lists_top_participants(self):
+        db_file = tempfile.NamedTemporaryFile(delete=False)
+        database_path = db_file.name
+        db_file.close()
+        try:
+            async with aiosqlite.connect(database_path) as db:
+                await _initialize_l1_1_tables(db)
+                await db.commit()
+            repo = ParticipantReputationRepository(database_path)
+            for user_id in range(1, 32):
+                await repo.save_participant_reputation(
+                    ParticipantReputation(
+                        id=f"reputation:{user_id}",
+                        reputation_key=f"telegram-user:{user_id}:reputation",
+                        created_at=NOW,
+                        actor=TelegramUserActor(
+                            type="telegram_user",
+                            telegram_user_id=user_id,
+                            display_name=f"User {user_id}",
+                        ),
+                        telegram_user_id=user_id,
+                        karma=user_id,
+                        source="manual_adjustment",
+                        updated_at=NOW,
+                    )
+                )
+
+            top = await repo.list_top_participant_reputations(limit=30)
+        finally:
+            os.unlink(database_path)
+
+        self.assertEqual(len(top), 30)
+        self.assertEqual(top[0].telegram_user_id, 31)
+        self.assertEqual(top[0].karma, 31)
+        self.assertEqual(top[-1].telegram_user_id, 2)
+        self.assertEqual(top[-1].karma, 2)
+
     async def test_reaction_reputation_signal_is_idempotent_per_actor_and_target_message(self):
         db_file = tempfile.NamedTemporaryFile(delete=False)
         database_path = db_file.name
@@ -735,6 +772,7 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_auto_ban_report_off_still_bans_without_public_warning(self):
         message = make_message(text="airdrop https://spam.example")
+        events = []
 
         with (
             patch(
@@ -759,6 +797,7 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 classifier=AsyncMock(return_value=classifier_result(0.95)),
                 auto_ban_report_enabled=False,
                 now=NOW,
+                audit_sink=events.append,
             )
 
         delete_message.assert_awaited_once()
@@ -766,6 +805,23 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         send_warning.assert_not_awaited()
         self.assertEqual(result.review.action_status, "succeeded")
         self.assertTrue(result.stopped_message_flow)
+        self.assertEqual(
+            [event["event_type"] for event in events],
+            [
+                "spam_action_attempted",
+                "spam_action_attempted",
+                "spam_review_completed",
+            ],
+        )
+        self.assertEqual(
+            [
+                event["action"]
+                for event in events
+                if event["event_type"] == "spam_action_attempted"
+            ],
+            ["delete_reviewed_message", "ban_author"],
+        )
+        self.assertNotIn("send_warning", [event.get("action") for event in events])
 
 
 if __name__ == "__main__":

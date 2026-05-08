@@ -45,3 +45,9 @@ If the replied-to or reacted-to message has no normal Telegram user author, no r
 Anti-farming limits are intentionally out of scope in v1. The required guard is idempotency: the same Telegram reply message must not produce more than one karma increment, and the same user's thumbs-up reaction to the same Telegram message must not produce more than one karma increment.
 
 Spam and not-spam decisions do not change karma.
+
+## Public Rating
+
+The public `/raiting` command shows the 30 participants with the highest global karma and the caller's own current karma.
+
+The command is read-only and does not require admin rights.

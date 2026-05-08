@@ -39,6 +39,7 @@ from src.handlers.anti_spam.audit_events import (
 from src.slices.anti_spam.application.policy_decisions import (
     AntiSpamDecisionInput,
     SpamAuthorDisplay,
+    SpamReviewThresholds,
     build_auto_ban_warning,
     build_missing_permission_warning,
     build_voting_warning,
@@ -333,6 +334,7 @@ async def review_message_for_spam(
     classifier: Classifier | None = None,
     is_admin: bool = False,
     auto_ban_report_enabled: bool = True,
+    spam_review_thresholds: SpamReviewThresholds | None = None,
     now: datetime | None = None,
     audit_sink: AuditSink | None = None,
 ) -> SpamReviewIntegrationResult:
@@ -390,6 +392,7 @@ async def review_message_for_spam(
 
     classifier_result: Any | None = None
     decision = None
+    thresholds = spam_review_thresholds or _spam_review_thresholds()
     if eligibility.checked:
         if classifier is None:
             from src.slices.anti_spam.infrastructure.spam_classifier import (
@@ -440,14 +443,14 @@ async def review_message_for_spam(
             eligibility=eligibility,
             spam_probability=classifier_result.output.spam_probability,
             karma=karma,
-            thresholds=_spam_review_thresholds(),
+            thresholds=thresholds,
         )
     else:
         decision = decide_spam_review(
             eligibility=eligibility,
             spam_probability=None,
             karma=karma,
-            thresholds=_spam_review_thresholds(),
+            thresholds=thresholds,
         )
 
     review = _build_spam_review(

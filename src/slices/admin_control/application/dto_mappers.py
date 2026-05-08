@@ -60,6 +60,22 @@ def group_control_profile_from_current_settings(
             ),
             "anti_spam_public_ban_reports_enabled",
         ),
+        anti_spam_vote_threshold_percent=_threshold_percent(
+            _read(
+                settings,
+                "anti_spam_vote_threshold_percent",
+                _read(settings, "spam_vote_threshold"),
+            ),
+            "anti_spam_vote_threshold_percent",
+        ),
+        anti_spam_auto_ban_threshold_percent=_threshold_percent(
+            _read(
+                settings,
+                "anti_spam_auto_ban_threshold_percent",
+                _read(settings, "spam_auto_ban_threshold"),
+            ),
+            "anti_spam_auto_ban_threshold_percent",
+        ),
     )
 
 
@@ -130,3 +146,18 @@ def _optional_bool(value: Any, field_name: str) -> bool | None:
     if isinstance(value, int):
         return bool(value)
     raise ValueError(f"{field_name} must be a boolean")
+
+
+def _threshold_percent(value: Any, field_name: str) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be numeric") from exc
+    if 0 <= numeric <= 1:
+        numeric *= 100
+    percent = round(numeric)
+    if not 0 <= percent <= 100:
+        raise ValueError(f"{field_name} must be between 0 and 100")
+    return percent

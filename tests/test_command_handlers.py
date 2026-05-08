@@ -1,3 +1,4 @@
+import re
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -50,13 +51,58 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
         await commands.cmd_help(message)
 
         self.assertEqual(len(message.answers), 1)
-        self.assertIn("/help - show this help.", message.answers[0])
+        command_names = set(re.findall(r"/[a-z0-9]+", message.answers[0]))
+        self.assertEqual(
+            command_names,
+            {
+                "/help",
+                "/statusconv",
+                "/raiting",
+                "/startconv",
+                "/stopconv",
+                "/role",
+                "/goal",
+                "/periodmsg",
+                "/stillsec",
+                "/repliescap",
+                "/redirgroup",
+                "/redirectgroup",
+                "/banreport",
+                "/banlevel",
+                "/voteforbanlevel",
+            },
+        )
+        self.assertIn("/help - показать эту справку.", message.answers[0])
         self.assertIn(
-            "/statusconv - show current conversation settings.",
+            "/statusconv - показать текущие настройки группы.",
             message.answers[0],
         )
+        for command_name in (
+            "/startconv",
+            "/stopconv",
+            "/role",
+            "/goal",
+            "/periodmsg",
+            "/stillsec",
+            "/repliescap",
+            "/redirgroup",
+            "/redirectgroup",
+            "/banreport",
+            "/banlevel",
+            "/voteforbanlevel",
+            "/raiting",
+            "/statusconv",
+            "/help",
+        ):
+            self.assertIn(command_name, message.answers[0])
         self.assertIn("/redirectgroup", message.answers[0])
         self.assertIn("/banreport on|off", message.answers[0])
+        self.assertIn("/banlevel <0..100>", message.answers[0])
+        self.assertIn("/voteforbanlevel <0..100>", message.answers[0])
+        self.assertIn(
+            "/raiting - показать топ-30 пользователей по карме и вашу карму.",
+            message.answers[0],
+        )
 
     async def test_statusconv_is_public_in_group_chats(self):
         message = FakeMessage("/statusconv")
@@ -103,10 +149,85 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
                     "Replies cap: 3 assistant calls per user.\n"
                     "Redirection group: @target_group\n"
                     "Ban report: off\n"
+                    "Vote for ban level: 20%.\n"
+                    "Auto-ban level: 80%.\n"
                     "Current role: Moderator\n"
                     "Current goal: Keep chat useful"
                 )
             ],
+        )
+
+
+class RaitingCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_raiting_shows_top_users_and_own_karma(self):
+        message = FakeMessage("/raiting", from_user_id=200)
+        repo = SimpleNamespace(
+            list_top_participant_reputations=AsyncMock(
+                return_value=[
+                    SimpleNamespace(
+                        telegram_user_id=101,
+                        karma=9,
+                        actor=SimpleNamespace(display_name="Alice"),
+                    ),
+                    SimpleNamespace(
+                        telegram_user_id=200,
+                        karma=4,
+                        actor=SimpleNamespace(display_name=None),
+                    ),
+                ]
+            ),
+            get_participant_reputation=AsyncMock(
+                return_value=SimpleNamespace(
+                    telegram_user_id=200,
+                    karma=4,
+                    actor=SimpleNamespace(display_name=None),
+                )
+            ),
+        )
+
+        with patch.object(commands, "ParticipantReputationRepository", return_value=repo):
+            await commands.cmd_raiting(message)
+
+        repo.list_top_participant_reputations.assert_awaited_once_with(limit=30)
+        repo.get_participant_reputation.assert_awaited_once_with(200)
+        self.assertEqual(
+            message.answers,
+            [
+                (
+                    "Топ кармы:\n"
+                    "1. Alice — 9\n"
+                    "2. Пользователь 200 — 4\n"
+                    "\n"
+                    "Ваша карма: 4."
+                )
+            ],
+        )
+
+    async def test_raiting_shows_empty_top_and_zero_own_karma(self):
+        message = FakeMessage("/raiting")
+        repo = SimpleNamespace(
+            list_top_participant_reputations=AsyncMock(return_value=[]),
+            get_participant_reputation=AsyncMock(return_value=None),
+        )
+
+        with patch.object(commands, "ParticipantReputationRepository", return_value=repo):
+            await commands.cmd_raiting(message)
+
+        self.assertEqual(
+            message.answers,
+            ["Топ кармы:\nПока пусто.\n\nВаша карма: 0."],
+        )
+
+    async def test_raiting_requires_normal_user(self):
+        message = FakeMessage("/raiting", from_user_id=None)
+
+        with patch.object(commands, "ParticipantReputationRepository") as repository:
+            await commands.cmd_raiting(message)
+
+        repository.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["Не могу определить пользователя для рейтинга."],
         )
 
 
@@ -370,6 +491,28 @@ class RedirectionGroupAdapterTests(unittest.TestCase):
 
 
 class BanReportCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_banreport_accepts_on(self):
+        message = FakeMessage("/banreport on")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "get_or_create_group",
+                AsyncMock(return_value=GROUP_ID),
+            ) as get_group,
+            patch.object(
+                commands,
+                "set_auto_ban_report_enabled",
+                AsyncMock(),
+            ) as set_enabled,
+        ):
+            await commands.cmd_set_ban_report(message, object())
+
+        get_group.assert_awaited_once_with(GROUP_CHAT_ID)
+        set_enabled.assert_awaited_once_with(GROUP_ID, True)
+        self.assertEqual(message.answers, ["Ban report on."])
+
     async def test_banreport_accepts_off(self):
         message = FakeMessage("/banreport off")
 
@@ -392,6 +535,83 @@ class BanReportCommandTests(unittest.IsolatedAsyncioTestCase):
         set_enabled.assert_awaited_once_with(GROUP_ID, False)
         self.assertEqual(message.answers, ["Ban report off."])
 
+    async def test_banreport_without_value_reports_current_status(self):
+        message = FakeMessage("/banreport")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "get_or_create_group",
+                AsyncMock(return_value=GROUP_ID),
+            ) as get_group,
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"auto_ban_report_enabled": False}),
+            ) as get_settings,
+            patch.object(
+                commands,
+                "set_auto_ban_report_enabled",
+                AsyncMock(),
+            ) as set_enabled,
+        ):
+            await commands.cmd_set_ban_report(message, object())
+
+        get_group.assert_awaited_once_with(GROUP_CHAT_ID)
+        get_settings.assert_awaited_once_with(GROUP_ID)
+        set_enabled.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["Current ban report is off. Use `/banreport on` or `/banreport off`."],
+        )
+
+    async def test_banreport_is_group_only(self):
+        message = FakeMessage("/banreport off", chat_type="private")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock()) as is_user_admin,
+            patch.object(commands, "get_or_create_group", AsyncMock()) as get_group,
+            patch.object(
+                commands,
+                "set_auto_ban_report_enabled",
+                AsyncMock(),
+            ) as set_enabled,
+        ):
+            await commands.cmd_set_ban_report(message, object())
+
+        is_user_admin.assert_not_called()
+        get_group.assert_not_called()
+        set_enabled.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["This command is only available in group chats."],
+        )
+
+    async def test_banreport_rejects_non_admin(self):
+        message = FakeMessage("/banreport off")
+        bot = object()
+
+        with (
+            patch.object(
+                commands,
+                "is_user_admin",
+                AsyncMock(return_value=False),
+            ) as is_user_admin,
+            patch.object(commands, "get_or_create_group", AsyncMock()) as get_group,
+            patch.object(
+                commands,
+                "set_auto_ban_report_enabled",
+                AsyncMock(),
+            ) as set_enabled,
+        ):
+            await commands.cmd_set_ban_report(message, bot)
+
+        is_user_admin.assert_awaited_once_with(bot, GROUP_CHAT_ID, USER_ID)
+        get_group.assert_not_called()
+        set_enabled.assert_not_called()
+        self.assertEqual(message.answers, [ADMIN_ONLY_MESSAGE])
+
     async def test_banreport_rejects_invalid_value(self):
         message = FakeMessage("/banreport maybe")
 
@@ -412,6 +632,102 @@ class BanReportCommandTests(unittest.IsolatedAsyncioTestCase):
 
         set_enabled.assert_not_called()
         self.assertEqual(message.answers, ["Use `/banreport on` or `/banreport off`."])
+
+
+class SpamThresholdCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_banlevel_accepts_value_above_vote_level(self):
+        message = FakeMessage("/banlevel 80")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"spam_vote_threshold": 0.3, "spam_auto_ban_threshold": 0.9}),
+            ),
+            patch.object(commands, "set_spam_auto_ban_threshold", AsyncMock()) as set_threshold,
+        ):
+            await commands.cmd_set_ban_level(message, object())
+
+        set_threshold.assert_awaited_once_with(GROUP_ID, 0.8)
+        self.assertEqual(message.answers, ["Ban level updated: 80%."])
+
+    async def test_banlevel_rejects_value_not_above_vote_level(self):
+        message = FakeMessage("/banlevel 30")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"spam_vote_threshold": 0.3, "spam_auto_ban_threshold": 0.8}),
+            ),
+            patch.object(commands, "set_spam_auto_ban_threshold", AsyncMock()) as set_threshold,
+        ):
+            await commands.cmd_set_ban_level(message, object())
+
+        set_threshold.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["Ban level must be greater than vote-for-ban level (30%)."],
+        )
+
+    async def test_voteforbanlevel_accepts_value_below_ban_level(self):
+        message = FakeMessage("/voteforbanlevel 30")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"spam_vote_threshold": 0.4, "spam_auto_ban_threshold": 0.8}),
+            ),
+            patch.object(commands, "set_spam_vote_threshold", AsyncMock()) as set_threshold,
+        ):
+            await commands.cmd_set_vote_for_ban_level(message, object())
+
+        set_threshold.assert_awaited_once_with(GROUP_ID, 0.3)
+        self.assertEqual(message.answers, ["Vote-for-ban level updated: 30%."])
+
+    async def test_voteforbanlevel_rejects_value_not_below_ban_level(self):
+        message = FakeMessage("/voteforbanlevel 80")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"spam_vote_threshold": 0.4, "spam_auto_ban_threshold": 0.8}),
+            ),
+            patch.object(commands, "set_spam_vote_threshold", AsyncMock()) as set_threshold,
+        ):
+            await commands.cmd_set_vote_for_ban_level(message, object())
+
+        set_threshold.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["Vote-for-ban level must be lower than ban level (80%)."],
+        )
+
+    async def test_spam_threshold_commands_reject_non_admin(self):
+        message = FakeMessage("/banlevel 80")
+        bot = object()
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=False)) as is_user_admin,
+            patch.object(commands, "get_or_create_group", AsyncMock()) as get_group,
+            patch.object(commands, "set_spam_auto_ban_threshold", AsyncMock()) as set_threshold,
+        ):
+            await commands.cmd_set_ban_level(message, bot)
+
+        is_user_admin.assert_awaited_once_with(bot, GROUP_CHAT_ID, USER_ID)
+        get_group.assert_not_called()
+        set_threshold.assert_not_called()
+        self.assertEqual(message.answers, [ADMIN_ONLY_MESSAGE])
 
 
 if __name__ == "__main__":

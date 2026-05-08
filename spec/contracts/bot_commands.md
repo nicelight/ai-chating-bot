@@ -24,6 +24,10 @@ This document defines the public command interface exposed by the Telegram bot. 
 | `/stillsec` | `<int>` | Admin | Set inactivity timeout (sec). Range: 5-86400. | "Inactivity timeout updated: {n} seconds." | "A whole number is required..." / "Allowed values range..." |
 | `/repliescap` | `<int>` | Admin | Set assistant-call cap per user for direct replies and `бригадир` name-trigger messages. Range: 2-20. | "Replies cap updated: {n}." | "A whole number is required..." / "Allowed values range..." |
 | `/redirgroup` / `/redirectgroup` | `<target>` | Admin | Set redirection group for reply anti-flood. Accepts `@groupname`, `https://t.me/groupname`, `https://web.telegram.org/k/#@groupname`. | "Redirection group updated: {group}." | "Invalid format..." / "Failed to access..." / "The bot must be an admin..." |
+| `/banreport` | `on` / `off` | Admin | Enable or disable public automatic ban reports. | "Ban report {on|off}." | "Use `/banreport on` or `/banreport off`." |
+| `/banlevel` | `<int>` | Admin | Set the classifier spam percent above which low-karma users are automatically banned. Range: 0-100. Must be greater than `/voteforbanlevel`. | "Ban level updated: {n}%." | "A whole percent from 0 to 100 is required..." / "Ban level must be greater..." |
+| `/voteforbanlevel` | `<int>` | Admin | Set the classifier spam percent at which community voting starts. Range: 0-100. Must be lower than `/banlevel`. | "Vote-for-ban level updated: {n}%." | "A whole percent from 0 to 100 is required..." / "Vote-for-ban level must be lower..." |
+| `/raiting` | None | Any | Show the top 30 global karma participants and the caller's karma. | "Топ кармы: ..." | "Не могу определить пользователя для рейтинга." |
 | `/statusconv` | None | Any | View current settings. | "Bot is {status}..." | "This command is only available in group chats." |
 | `/help` | None | Any | Show command reference for conversation mode. | "Commands: ..." | (N/A) |
 
@@ -31,3 +35,4 @@ This document defines the public command interface exposed by the Telegram bot. 
 *   **Message Period**: 1 to 500 messages.
 *   **Inactivity Timeout**: 5 to 86,400 seconds (24 hours).
 *   **Replies Cap**: 2 to 20 counted assistant calls per user. Counted calls are direct replies to the bot and `бригадир` name-trigger messages; the cap applies to a 2-hour window, creates a lockout until the next UTC calendar day, and all cap counters reset at the start of new UTC суток.
+*   **Spam thresholds**: `/banlevel` and `/voteforbanlevel` accept whole percents from 0 to 100. `/banlevel` must always be greater than `/voteforbanlevel`.
