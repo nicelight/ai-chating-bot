@@ -44,6 +44,7 @@ from src.slices.anti_spam.application.policy_decisions import (
     build_missing_permission_warning,
     build_voting_warning,
     decide_spam_review,
+    display_name_for_author,
     evaluate_eligibility,
     with_missing_permission,
 )
@@ -58,14 +59,14 @@ from src.slices.participant_reputation.application.reputation_service import (
     ReplyThankYouCommand,
     ReputationEvent,
     ReputationProcessingResult,
-    process_reaction_thumbs_up,
+    process_reaction_reputation,
     process_reply_thanks,
 )
 from src.slices.participant_reputation.domain.reputation_policy import (
     build_reaction_reputation_event_key,
     build_reputation_event_key,
     is_thank_you_text,
-    is_thumbs_up_reaction_emoji,
+    normalize_reputation_reaction_emoji,
 )
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,35 @@ class SpamReviewIntegrationResult:
     review: SpamReview | None
     events: tuple[AuditEvent, ...]
     stopped_message_flow: bool = False
+
+
+@dataclass(frozen=True)
+class ManualSpamReportVoteResult:
+    vote_session: Any | None
+    events: tuple[AuditEvent, ...]
+    visible_reply: str | None = None
+
+
+@dataclass(frozen=True)
+class _DeterministicSpamClassifierOutput:
+    spam_probability: float
+    confidence: float
+    category: str
+    short_reason: str
+
+
+@dataclass(frozen=True)
+class _DeterministicSpamClassifierResult:
+    classifier_provider: str
+    model: str
+    fallback_to_primary_model: None
+    output: _DeterministicSpamClassifierOutput
+    error_code: None = None
+
+    @property
+    def succeeded(self) -> bool:
+        return True
+
 
 class _ReputationStoreSnapshot(ParticipantReputationStore):
     def __init__(
@@ -141,14 +171,14 @@ async def _save_reputation_result(
         raise ValueError("reputation event is required")
 
     atomic_save = getattr(repo, "record_reputation_event_and_increment", None)
-    if result.event.outcome == "karma_incremented" and callable(atomic_save):
+    if result.event.karma_delta != 0 and callable(atomic_save):
         inserted, reputation = await atomic_save(result.event, saved_reputation)
         if not inserted:
             event = replace(result.event, outcome="duplicate_event", karma_delta=0)
             return event, reputation
         return result.event, reputation
 
-    if result.event.outcome == "karma_incremented":
+    if result.event.karma_delta != 0:
         if saved_reputation is not None:
             await repo.save_participant_reputation(saved_reputation)
         await repo.save_reputation_event(result.event)
@@ -247,7 +277,7 @@ async def process_reaction_reputation_signal(
     now: datetime | None = None,
     audit_sink: AuditSink | None = None,
 ) -> ReputationIntegrationResult:
-    """Process a newly added thumbs-up reaction for the message author."""
+    """Process a newly added supported reputation reaction for the message author."""
     command = _build_reaction_reputation_command(
         reaction_update,
         target_author_user_id=target_author_user_id,
@@ -276,10 +306,14 @@ async def process_reaction_reputation_signal(
         repo = ParticipantReputationRepository()
     else:
         repo = repository
+    reaction_signal = normalize_reputation_reaction_emoji(command.emoji)
+    if reaction_signal is None:
+        return ReputationIntegrationResult(processed=False)
     event_key = build_reaction_reputation_event_key(
         command.telegram_chat_id,
         command.telegram_message_id,
         command.actor_user_id,
+        reaction_signal,
     )
     has_event = await repo.has_reputation_event(event_key)
     existing = None
@@ -287,7 +321,7 @@ async def process_reaction_reputation_signal(
         existing = await repo.get_participant_reputation(command.target_author_user_id)
 
     store = _ReputationStoreSnapshot(has_event=has_event, reputation=existing)
-    result = process_reaction_thumbs_up(command, store, now=now)
+    result = process_reaction_reputation(command, store, now=now)
     if result.event is None:
         logger.debug(
             "Reputation reaction signal skipped reason=policy_ineligible chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s emoji=%s",
@@ -394,16 +428,19 @@ async def review_message_for_spam(
     decision = None
     thresholds = spam_review_thresholds or _spam_review_thresholds()
     if eligibility.checked:
-        if classifier is None:
-            from src.slices.anti_spam.infrastructure.spam_classifier import (
-                classify_spam_message as classifier_fn,
-            )
+        if _has_mostly_non_cyrillic_latin_signal(eligibility.high_risk_signals):
+            classifier_result = _mostly_non_cyrillic_latin_spam_result()
         else:
-            classifier_fn = classifier
-        classifier_result = await classifier_fn(
-            message_text=message_text,
-            group_name=_group_name(message),
-        )
+            if classifier is None:
+                from src.slices.anti_spam.infrastructure.spam_classifier import (
+                    classify_spam_message as classifier_fn,
+                )
+            else:
+                classifier_fn = classifier
+            classifier_result = await classifier_fn(
+                message_text=message_text,
+                group_name=_group_name(message),
+            )
         logger.debug(
             "Anti-spam classifier result chat_id=%s msg_id=%s succeeded=%s model=%s probability=%s error_code=%s",
             getattr(getattr(message, "chat", None), "id", None),
@@ -511,6 +548,43 @@ async def review_message_for_spam(
     )
 
 
+async def start_manual_report_vote_session(
+    report_message: Any,
+    bot: Any,
+    *,
+    vote_repository: Any | None = None,
+    now: datetime | None = None,
+    audit_sink: AuditSink | None = None,
+) -> ManualSpamReportVoteResult:
+    """Start a standard spam vote for the message replied to by /report."""
+    target_message = getattr(report_message, "reply_to_message", None)
+    if target_message is None:
+        return ManualSpamReportVoteResult(vote_session=None, events=())
+
+    created_at = now or datetime.now(timezone.utc)
+    reporter = _spam_review_author(report_message)
+    target_author = _spam_review_author(target_message)
+    warning = _build_manual_report_voting_warning(
+        reporter=reporter,
+        target_author=target_author,
+    )
+    result = await _start_vote_session_with_warning(
+        bot=bot,
+        message=target_message,
+        vote_repository=vote_repository or _default_vote_repository(),
+        created_at=created_at,
+        warning=warning,
+        author_telegram_user_id=target_author.telegram_user_id,
+        author_display_name=target_author.display_name,
+        audit_sink=audit_sink,
+    )
+    return ManualSpamReportVoteResult(
+        vote_session=result.session,
+        events=tuple(result.events),
+        visible_reply=warning if result.action_status != "failed_provider_error" else None,
+    )
+
+
 def recent_observations_from_history(
     history: list[dict[str, Any]],
     *,
@@ -561,10 +635,21 @@ def attach_message_observation_metadata(
 def reaction_update_adds_thumbs_up(reaction_update: Any) -> bool:
     """Return True when a Telegram reaction update newly adds a thumbs-up emoji."""
     return (
-        _first_added_thumbs_up_reaction(
+        _first_added_reputation_reaction(
             getattr(reaction_update, "old_reaction", ()),
             getattr(reaction_update, "new_reaction", ()),
-        )
+        )[0]
+        == "thumbs_up"
+    )
+
+
+def reaction_update_adds_reputation_reaction(reaction_update: Any) -> bool:
+    """Return True when a Telegram reaction update newly adds a supported reputation emoji."""
+    return (
+        _first_added_reputation_reaction(
+            getattr(reaction_update, "old_reaction", ()),
+            getattr(reaction_update, "new_reaction", ()),
+        )[0]
         is not None
     )
 
@@ -636,11 +721,11 @@ def _build_reaction_reputation_command(
     actor_user_id = getattr(actor, "id", None)
     if not isinstance(actor_user_id, int):
         return None
-    added_emoji = _first_added_thumbs_up_reaction(
+    reaction_signal, added_emoji = _first_added_reputation_reaction(
         getattr(reaction_update, "old_reaction", ()),
         getattr(reaction_update, "new_reaction", ()),
     )
-    if added_emoji is None:
+    if reaction_signal is None or added_emoji is None:
         return None
     chat = getattr(reaction_update, "chat", None)
     chat_id = getattr(chat, "id", None)
@@ -678,13 +763,13 @@ def _reaction_reputation_skip_reason(
     if target_author_user_id < 1:
         return "invalid_target_author"
     if (
-        _first_added_thumbs_up_reaction(
+        _first_added_reputation_reaction(
             getattr(reaction_update, "old_reaction", ()),
             getattr(reaction_update, "new_reaction", ()),
-        )
+        )[0]
         is None
     ):
-        return "no_new_thumbs_up"
+        return "no_new_reputation_reaction"
     chat = getattr(reaction_update, "chat", None)
     if not isinstance(getattr(chat, "id", None), int):
         return "invalid_chat_id"
@@ -693,17 +778,21 @@ def _reaction_reputation_skip_reason(
     return "unknown"
 
 
-def _first_added_thumbs_up_reaction(
+def _first_added_reputation_reaction(
     old_reaction: Any,
     new_reaction: Any,
-) -> str | None:
-    old_thumbs = {
-        emoji for emoji in _reaction_emojis(old_reaction) if is_thumbs_up_reaction_emoji(emoji)
+) -> tuple[str | None, str | None]:
+    old_signals = {
+        signal
+        for emoji in _reaction_emojis(old_reaction)
+        for signal in (normalize_reputation_reaction_emoji(emoji),)
+        if signal is not None
     }
     for emoji in _reaction_emojis(new_reaction):
-        if is_thumbs_up_reaction_emoji(emoji) and emoji not in old_thumbs:
-            return emoji
-    return None
+        signal = normalize_reputation_reaction_emoji(emoji)
+        if signal is not None and signal not in old_signals:
+            return signal, emoji
+    return None, None
 
 
 def _reaction_emojis(reactions: Any) -> tuple[str, ...]:
@@ -795,6 +884,32 @@ def _build_spam_review(
     )
 
 
+def _has_mostly_non_cyrillic_latin_signal(signals: tuple[str, ...] | None) -> bool:
+    return signals is not None and "mostly_non_cyrillic_latin" in signals
+
+
+def _mostly_non_cyrillic_latin_spam_result() -> _DeterministicSpamClassifierResult:
+    return _DeterministicSpamClassifierResult(
+        classifier_provider="deterministic_policy",
+        model="mostly_non_cyrillic_latin:v1",
+        fallback_to_primary_model=None,
+        output=_DeterministicSpamClassifierOutput(
+            spam_probability=0.95,
+            confidence=1.0,
+            category="unknown",
+            short_reason="mostly non-cyrillic-latin text",
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class _VoteSessionWarningResult:
+    session: Any | None
+    voting_message_id: int | None
+    events: list[AuditEvent]
+    action_status: str
+
+
 async def _start_vote_flow(
     *,
     bot: Any,
@@ -813,6 +928,43 @@ async def _start_vote_flow(
         ),
         spam_probability=review.spam_probability,
     )
+    result = await _start_vote_session_with_warning(
+        bot=bot,
+        message=message,
+        vote_repository=vote_repository,
+        created_at=created_at,
+        warning=warning,
+        author_telegram_user_id=review.author.telegram_user_id,
+        author_display_name=review.author.display_name,
+        audit_sink=audit_sink,
+    )
+    if result.action_status == "failed_provider_error":
+        return replace(review, action_status="failed_provider_error"), result.events
+
+    return (
+        replace(
+            review,
+            target_message=TelegramMessageRef(
+                telegram_chat_id=message.chat.id,
+                telegram_message_id=message.message_id,
+                voting_message_id=result.voting_message_id,
+            ),
+        ),
+        result.events,
+    )
+
+
+async def _start_vote_session_with_warning(
+    *,
+    bot: Any,
+    message: Any,
+    vote_repository: Any,
+    created_at: datetime,
+    warning: str,
+    author_telegram_user_id: int | None,
+    author_display_name: str,
+    audit_sink: AuditSink | None,
+) -> _VoteSessionWarningResult:
     vote_session_key = _vote_session_key(message.chat.id, message.message_id)
     existing_session = await _maybe_get_vote_session(vote_repository, vote_session_key)
     if existing_session is not None:
@@ -843,19 +995,14 @@ async def _start_vote_flow(
         )
         _emit(audit_sink, action_event)
         _emit(audit_sink, vote_event)
-        return (
-            replace(
-                review,
-                target_message=TelegramMessageRef(
-                    telegram_chat_id=message.chat.id,
-                    telegram_message_id=message.message_id,
-                    voting_message_id=voting_message_id,
-                ),
-            ),
-            [action_event, vote_event],
+        return _VoteSessionWarningResult(
+            session=existing_session,
+            voting_message_id=voting_message_id,
+            events=[action_event, vote_event],
+            action_status="already_satisfied",
         )
 
-    if review.author.telegram_user_id is None:
+    if author_telegram_user_id is None:
         action_event = _spam_action_event(
             message=message,
             created_at=created_at,
@@ -864,7 +1011,12 @@ async def _start_vote_flow(
             error_code="E503_TELEGRAM_PROVIDER_ERROR",
         )
         _emit(audit_sink, action_event)
-        return replace(review, action_status="failed_provider_error"), [action_event]
+        return _VoteSessionWarningResult(
+            session=None,
+            voting_message_id=None,
+            events=[action_event],
+            action_status="failed_provider_error",
+        )
 
     keyboard = create_spam_vote_keyboard(vote_session_key)
     try:
@@ -888,7 +1040,12 @@ async def _start_vote_flow(
             error_code="E503_TELEGRAM_PROVIDER_ERROR",
         )
         _emit(audit_sink, action_event)
-        return replace(review, action_status="failed_provider_error"), [action_event]
+        return _VoteSessionWarningResult(
+            session=None,
+            voting_message_id=None,
+            events=[action_event],
+            action_status="failed_provider_error",
+        )
 
     voting_message_id = getattr(sent, "message_id", None)
     store = _SingleSessionStore()
@@ -897,8 +1054,8 @@ async def _start_vote_flow(
             vote_session_key=vote_session_key,
             telegram_chat_id=message.chat.id,
             telegram_message_id=message.message_id,
-            author_telegram_user_id=review.author.telegram_user_id,
-            author_display_name=review.author.display_name,
+            author_telegram_user_id=author_telegram_user_id,
+            author_display_name=author_display_name,
             voting_message_id=voting_message_id,
             group_title=_group_name(message),
         ),
@@ -926,16 +1083,11 @@ async def _start_vote_flow(
     )
     _emit(audit_sink, action_event)
     _emit(audit_sink, vote_event)
-    return (
-        replace(
-            review,
-            target_message=TelegramMessageRef(
-                telegram_chat_id=message.chat.id,
-                telegram_message_id=message.message_id,
-                voting_message_id=voting_message_id,
-            ),
-        ),
-        [action_event, vote_event],
+    return _VoteSessionWarningResult(
+        session=session,
+        voting_message_id=voting_message_id,
+        events=[action_event, vote_event],
+        action_status="succeeded",
     )
 
 
@@ -1075,6 +1227,31 @@ def _vote_session_key(chat_id: int, message_id: int) -> str:
     return f"telegram-group:{chat_id}:message:{message_id}:spam-vote"
 
 
+def _build_manual_report_voting_warning(
+    *,
+    reporter: SpamReviewAuthor,
+    target_author: SpamReviewAuthor,
+) -> str:
+    reporter_display_name = display_name_for_author(
+        SpamAuthorDisplay(
+            telegram_user_id=reporter.telegram_user_id,
+            username=reporter.username,
+            full_name=reporter.full_name or reporter.display_name,
+        )
+    )
+    target_display_name = display_name_for_author(
+        SpamAuthorDisplay(
+            telegram_user_id=target_author.telegram_user_id,
+            username=target_author.username,
+            full_name=target_author.full_name or target_author.display_name,
+        )
+    )
+    return (
+        f"Пользователь {reporter_display_name} пожаловался на сообщение пользователя "
+        f"{target_display_name}.\nПодтвердите: это спам?"
+    )
+
+
 async def _maybe_get_vote_session(vote_repository: Any, vote_session_key: str) -> Any | None:
     getter = getattr(vote_repository, "get_session", None)
     if not callable(getter):
@@ -1132,12 +1309,15 @@ def _default_vote_repository() -> Any:
 
 __all__ = [
     "AuditEvent",
+    "ManualSpamReportVoteResult",
     "ReputationIntegrationResult",
     "SpamReviewIntegrationResult",
     "attach_message_observation_metadata",
     "process_reaction_reputation_signal",
     "process_reputation_signal",
+    "reaction_update_adds_reputation_reaction",
     "reaction_update_adds_thumbs_up",
     "recent_observations_from_history",
     "review_message_for_spam",
+    "start_manual_report_vote_session",
 ]

@@ -12,7 +12,7 @@ L0 goal: Prepare the specification model for AI anti-spam.
 -> L1 schema: `spec/schemas/spam-assessment-core.json`
 -> Why critical: Anti-spam needs an explicit observable decision object before implementation, moderation, or game effects can safely depend on it.
 
-L0 goal: Reward useful participants through simple global karma signals based on reply thank-you messages.
+L0 goal: Reward useful participants through simple global karma signals based on reply thank-you messages and supported Telegram reactions.
 -> L1 schema: `spec/schemas/participant-reputation-core.json`
 -> L1 policy: `spec/policies/reputation-policy.md`, `spec/policies/reputation-normalization-policy.md`
 -> L1 event: `spec/events/reputation-event.json`
@@ -28,6 +28,12 @@ L0 goal: Let the community resolve uncertain spam decisions through inline votin
 -> L1 schema: `spec/schemas/spam-vote-session-core.json`
 -> L1 event: `spec/events/spam-vote-event.json`, `spec/events/spam-action-event.json`
 -> Why critical: Voting has durable thresholds, eligibility rules, timeout, and Telegram-visible outcomes that need a stable contract.
+
+L0 goal: Let participants manually report a replied-to message as suspected spam and start the same community voting workflow without counting the report as a vote.
+-> L1 schema: `spec/schemas/spam-vote-session-core.json`
+-> L1 API: `spec/api/telegram-interface.yaml`
+-> L1 policy: `spec/policies/anti-spam-policy.md`
+-> Why critical: Manual reports reuse the severe spam-vote workflow and therefore need explicit initiator, message, and public-copy rules before runtime code can delete messages or ban users.
 
 L0 goal: Limit repeated participant-to-assistant calls in group chats so one participant cannot turn the group assistant into a long one-on-one dialogue.
 -> L1 schema: `spec/schemas/conversation-session-core.json`

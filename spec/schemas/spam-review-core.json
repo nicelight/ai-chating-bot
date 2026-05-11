@@ -235,7 +235,8 @@
               "contains_url",
               "contains_telegram_invite",
               "repeated_same_text_by_author_within_10_min",
-              "contains_scam_keyword"
+              "contains_scam_keyword",
+              "mostly_non_cyrillic_latin"
             ]
           }
         },
@@ -255,7 +256,8 @@
         "provider": {
           "type": "string",
           "enum": [
-            "voidai"
+            "voidai",
+            "deterministic_policy"
           ]
         },
         "model": {

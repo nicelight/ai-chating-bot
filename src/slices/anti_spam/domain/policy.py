@@ -13,6 +13,7 @@ HighRiskSignal = Literal[
     "contains_telegram_invite",
     "repeated_same_text_by_author_within_10_min",
     "contains_scam_keyword",
+    "mostly_non_cyrillic_latin",
 ]
 
 
@@ -80,8 +81,30 @@ def detect_high_risk_signals(
         signals.append("repeated_same_text_by_author_within_10_min")
     if any(keyword in lowered_text for keyword in SCAM_KEYWORDS):
         signals.append("contains_scam_keyword")
+    if _mostly_non_cyrillic_latin(message_text):
+        signals.append("mostly_non_cyrillic_latin")
 
     return tuple(signals)
+
+
+def _mostly_non_cyrillic_latin(text: str) -> bool:
+    visible_chars = [char for char in text if not char.isspace()]
+    if not visible_chars:
+        return False
+    allowed = sum(1 for char in visible_chars if _is_valid_script_char(char))
+    return (len(visible_chars) - allowed) > allowed
+
+
+def _is_valid_script_char(char: str) -> bool:
+    return not char.isalpha() or _is_cyrillic_or_latin(char)
+
+
+def _is_cyrillic_or_latin(char: str) -> bool:
+    return (
+        "A" <= char <= "Z"
+        or "a" <= char <= "z"
+        or "\u0400" <= char <= "\u04ff"
+    )
 
 
 def _has_recent_repeat(

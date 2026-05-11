@@ -604,6 +604,61 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
             reply_to_message_id=55,
         )
 
+    async def test_thumbs_down_reaction_uses_history_author_for_reputation(self):
+        bot = FakeBot()
+        state = FakeState()
+        state.storage.set_chat_data(
+            bot,
+            CHAT_ID,
+            {
+                "history": [
+                    {
+                        "role": "user",
+                        "content": "Test User: useful answer",
+                        "author_id": AUTHOR_ID,
+                        "message_id": 55,
+                    }
+                ]
+            },
+        )
+        reaction_update = make_reaction_update(
+            new_reaction=(emoji_reaction("\U0001f44e"),)
+        )
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings()),
+            ),
+            patch.object(
+                messages,
+                "process_reaction_reputation_signal",
+                AsyncMock(
+                    return_value=SimpleNamespace(
+                        processed=True,
+                        event=SimpleNamespace(outcome="karma_decremented"),
+                        reputation=SimpleNamespace(karma=2),
+                    )
+                ),
+            ) as process_reaction,
+            patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
+        ):
+            await messages.handle_group_message_reaction(reaction_update, bot, state)
+
+        process_reaction.assert_awaited_once_with(
+            reaction_update,
+            target_author_user_id=AUTHOR_ID,
+            conversation_mode_active=True,
+        )
+        send_chunks.assert_awaited_once_with(
+            bot,
+            CHAT_ID,
+            "Репутация понижена: -1. Текущая карма: 2.",
+            reply_to_message_id=55,
+        )
+
     async def test_thumbs_up_reaction_without_injected_state_is_skipped(self):
         bot = FakeBot()
         reaction_update = make_reaction_update(
@@ -674,11 +729,11 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         process_reaction.assert_not_awaited()
 
-    async def test_non_thumbs_up_reaction_is_ignored_before_settings_lookup(self):
+    async def test_unsupported_reaction_is_ignored_before_settings_lookup(self):
         bot = FakeBot()
         state = FakeState()
         reaction_update = make_reaction_update(
-            new_reaction=(emoji_reaction("\U0001f44e"),)
+            new_reaction=(emoji_reaction("\u2764\ufe0f"),)
         )
 
         with (

@@ -5,6 +5,7 @@ from __future__ import annotations
 from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.types import Message
+from src.handlers.anti_spam.integration import start_manual_report_vote_session
 from src.contracts.telegram import parse_public_group_username
 from src.slices.admin_control.application.admin_policy import (
     can_mutate_group_configuration,
@@ -43,7 +44,7 @@ from .settings import (
     set_spam_auto_ban_threshold,
     set_spam_vote_threshold,
 )
-from .utils import is_user_admin
+from .utils import is_user_admin, try_is_user_admin
 
 router = Router()
 
@@ -379,6 +380,58 @@ async def cmd_raiting(message: Message, bot: Bot) -> None:
     )
 
 
+@router.message(Command("report"))
+async def cmd_report(message: Message, bot: Bot) -> None:
+    """Start a manual spam vote for the message this command replies to."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+
+    if message.from_user is None or getattr(message.from_user, "is_bot", False):
+        await message.answer("Не могу определить пользователя для жалобы.")
+        return
+
+    reply = message.reply_to_message
+    if reply is None:
+        await message.answer(
+            "Ответьте командой /report на сообщение, которое нужно проверить."
+        )
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    settings = await get_conversation_settings(group_id)
+    if not settings.get("is_active", False):
+        await message.answer(
+            "Жалобы доступны только при включенном разговорном режиме."
+        )
+        return
+
+    if getattr(reply, "sender_chat", None) is not None:
+        await message.answer("На это сообщение нельзя пожаловаться.")
+        return
+
+    target_author = getattr(reply, "from_user", None)
+    target_user_id = getattr(target_author, "id", None)
+    if (
+        target_author is None
+        or not isinstance(target_user_id, int)
+        or target_user_id < 1
+        or getattr(target_author, "is_bot", False)
+    ):
+        await message.answer("На это сообщение нельзя пожаловаться.")
+        return
+
+    target_is_admin = await try_is_user_admin(bot, message.chat.id, target_user_id)
+    if target_is_admin is None:
+        await message.answer("Не удалось проверить автора сообщения.")
+        return
+    if target_is_admin:
+        await message.answer("На это сообщение нельзя пожаловаться.")
+        return
+
+    await start_manual_report_vote_session(message, bot)
+
+
 @router.message(Command("repliescap"))
 async def cmd_set_replies_cap(message: Message, bot: Bot) -> None:
     """Configure per-user assistant-call cap before redirect/fallback appears."""
@@ -601,6 +654,7 @@ async def cmd_help(message: Message) -> None:
             "/help - показать эту справку.\n"
             "/statusconv - показать текущие настройки группы.\n"
             "/raiting - показать топ-30 пользователей по карме и вашу карму.\n"
+            "/report - пожаловаться на сообщение ответом на него.\n"
             "\n"
             "Команды администратора:\n"
             "/startconv - включить разговорный режим.\n"

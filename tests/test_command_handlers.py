@@ -33,7 +33,11 @@ class FakeMessage:
         full_name=None,
         first_name=None,
         last_name=None,
+        is_bot=False,
+        message_id=1,
+        reply_to_message=None,
     ):
+        self.message_id = message_id
         self.text = text
         self.chat = SimpleNamespace(id=chat_id, type=chat_type)
         self.from_user = (
@@ -43,6 +47,7 @@ class FakeMessage:
                 full_name=full_name,
                 first_name=first_name,
                 last_name=last_name,
+                is_bot=is_bot,
             )
             if from_user_id is not None
             else None
@@ -50,6 +55,7 @@ class FakeMessage:
         self.sender_chat = (
             SimpleNamespace(id=sender_chat_id) if sender_chat_id is not None else None
         )
+        self.reply_to_message = reply_to_message
         self.answers = []
 
     async def answer(self, text):
@@ -70,6 +76,7 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "/help",
                 "/statusconv",
                 "/raiting",
+                "/report",
                 "/startconv",
                 "/stopconv",
                 "/role",
@@ -103,6 +110,7 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
             "/banlevel",
             "/voteforbanlevel",
             "/raiting",
+            "/report",
             "/statusconv",
             "/help",
         ):
@@ -113,6 +121,10 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/voteforbanlevel <0..100>", message.answers[0])
         self.assertIn(
             "/raiting - показать топ-30 пользователей по карме и вашу карму.",
+            message.answers[0],
+        )
+        self.assertIn(
+            "/report - пожаловаться на сообщение ответом на него.",
             message.answers[0],
         )
 
@@ -268,6 +280,101 @@ class RaitingCommandTests(unittest.IsolatedAsyncioTestCase):
             ["Не могу определить пользователя для рейтинга."],
         )
 
+    async def test_report_starts_manual_spam_vote_for_replied_normal_user_message(self):
+        replied = SimpleNamespace(
+            message_id=55,
+            sender_chat=None,
+            from_user=SimpleNamespace(id=101, is_bot=False),
+        )
+        message = FakeMessage("/report", reply_to_message=replied)
+        bot = SimpleNamespace()
+
+        with (
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"is_active": True}),
+            ),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(
+                commands,
+                "start_manual_report_vote_session",
+                AsyncMock(),
+            ) as start_vote,
+        ):
+            await commands.cmd_report(message, bot)
+
+        start_vote.assert_awaited_once_with(message, bot)
+        self.assertEqual(message.answers, [])
+
+    async def test_report_requires_reply(self):
+        message = FakeMessage("/report")
+
+        await commands.cmd_report(message, SimpleNamespace())
+
+        self.assertEqual(
+            message.answers,
+            ["Ответьте командой /report на сообщение, которое нужно проверить."],
+        )
+
+    async def test_report_rejects_bot_and_sender_chat_targets(self):
+        cases = (
+            SimpleNamespace(
+                message_id=55,
+                sender_chat=SimpleNamespace(id=GROUP_CHAT_ID),
+                from_user=None,
+            ),
+            SimpleNamespace(
+                message_id=55,
+                sender_chat=None,
+                from_user=SimpleNamespace(id=101, is_bot=True),
+            ),
+        )
+        for replied in cases:
+            with self.subTest(replied=replied):
+                message = FakeMessage("/report", reply_to_message=replied)
+                with (
+                    patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+                    patch.object(
+                        commands,
+                        "get_conversation_settings",
+                        AsyncMock(return_value={"is_active": True}),
+                    ),
+                    patch.object(
+                        commands,
+                        "start_manual_report_vote_session",
+                        AsyncMock(),
+                    ) as start_vote,
+                ):
+                    await commands.cmd_report(message, SimpleNamespace())
+
+                start_vote.assert_not_called()
+                self.assertEqual(message.answers, ["На это сообщение нельзя пожаловаться."])
+
+    async def test_report_rejects_admin_target(self):
+        replied = SimpleNamespace(
+            message_id=55,
+            sender_chat=None,
+            from_user=SimpleNamespace(id=101, is_bot=False),
+        )
+        message = FakeMessage("/report", reply_to_message=replied)
+
+        with (
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"is_active": True}),
+            ),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "start_manual_report_vote_session", AsyncMock()) as start_vote,
+        ):
+            await commands.cmd_report(message, SimpleNamespace())
+
+        start_vote.assert_not_called()
+        self.assertEqual(message.answers, ["На это сообщение нельзя пожаловаться."])
+
     async def test_raiting_falls_back_to_id_only_when_telegram_lookup_fails(self):
         message = FakeMessage("/raiting")
         repo = SimpleNamespace(
@@ -288,6 +395,139 @@ class RaitingCommandTests(unittest.IsolatedAsyncioTestCase):
             await commands.cmd_raiting(message, bot)
 
         self.assertIn("1. Пользователь 101 — 9", message.answers[0])
+
+
+class ReportCommandTests(unittest.IsolatedAsyncioTestCase):
+    def make_reply(self, *, is_bot=False, sender_chat=None, author_id=42):
+        return SimpleNamespace(
+            message_id=55,
+            text="reported",
+            caption=None,
+            chat=SimpleNamespace(id=GROUP_CHAT_ID, title="Group", type="supergroup"),
+            from_user=SimpleNamespace(
+                id=author_id,
+                username="target",
+                full_name="Target User",
+                is_bot=is_bot,
+            ),
+            sender_chat=sender_chat,
+        )
+
+    async def test_report_starts_manual_vote_for_normal_replied_message(self):
+        message = FakeMessage(
+            "/report",
+            reply_to_message=self.make_reply(),
+            full_name="Reporter",
+        )
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+        )
+
+        with (
+            patch.object(
+                commands,
+                "get_or_create_group",
+                AsyncMock(return_value=GROUP_ID),
+            ) as get_group,
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"is_active": True}),
+            ) as get_settings,
+            patch.object(
+                commands,
+                "start_manual_report_vote_session",
+                AsyncMock(),
+            ) as start_vote,
+        ):
+            await commands.cmd_report(message, bot)
+
+        get_group.assert_awaited_once_with(GROUP_CHAT_ID)
+        get_settings.assert_awaited_once_with(GROUP_ID)
+        bot.get_chat_member.assert_awaited_once_with(GROUP_CHAT_ID, 42)
+        start_vote.assert_awaited_once_with(message, bot)
+        self.assertEqual(message.answers, [])
+
+    async def test_report_requires_reply_and_active_conversation_mode(self):
+        no_reply = FakeMessage("/report")
+        await commands.cmd_report(no_reply, object())
+        self.assertEqual(
+            no_reply.answers,
+            ["Ответьте командой /report на сообщение, которое нужно проверить."],
+        )
+
+        inactive = FakeMessage("/report", reply_to_message=self.make_reply())
+        with (
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"is_active": False}),
+            ),
+            patch.object(commands, "start_manual_report_vote_session", AsyncMock()) as start_vote,
+        ):
+            await commands.cmd_report(inactive, object())
+
+        start_vote.assert_not_called()
+        self.assertEqual(
+            inactive.answers,
+            ["Жалобы доступны только при включенном разговорном режиме."],
+        )
+
+    async def test_report_rejects_ineligible_report_targets(self):
+        cases = [
+            self.make_reply(is_bot=True),
+            self.make_reply(sender_chat=SimpleNamespace(id=GROUP_CHAT_ID, title="Group")),
+            SimpleNamespace(
+                message_id=55,
+                text="anonymous",
+                caption=None,
+                chat=SimpleNamespace(id=GROUP_CHAT_ID, title="Group", type="supergroup"),
+                from_user=None,
+                sender_chat=None,
+            ),
+        ]
+
+        for reply in cases:
+            with self.subTest(reply=reply):
+                message = FakeMessage("/report", reply_to_message=reply)
+                with (
+                    patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+                    patch.object(
+                        commands,
+                        "get_conversation_settings",
+                        AsyncMock(return_value={"is_active": True}),
+                    ),
+                    patch.object(
+                        commands,
+                        "start_manual_report_vote_session",
+                        AsyncMock(),
+                    ) as start_vote,
+                ):
+                    await commands.cmd_report(message, object())
+
+                start_vote.assert_not_called()
+                self.assertEqual(message.answers, ["На это сообщение нельзя пожаловаться."])
+
+    async def test_report_rejects_admin_targets(self):
+        message = FakeMessage("/report", reply_to_message=self.make_reply())
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="administrator"))
+        )
+
+        with (
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"is_active": True}),
+            ),
+            patch.object(commands, "start_manual_report_vote_session", AsyncMock()) as start_vote,
+        ):
+            await commands.cmd_report(message, bot)
+
+        start_vote.assert_not_called()
+        self.assertEqual(message.answers, ["На это сообщение нельзя пожаловаться."])
 
 
 class AdminCommandPermissionTests(unittest.IsolatedAsyncioTestCase):

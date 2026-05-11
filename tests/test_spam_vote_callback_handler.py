@@ -105,10 +105,18 @@ class FakeCallbackQuery:
 
 
 class FakeBot:
-    def __init__(self, *, delete_errors=None, ban_error=None, send_error=None):
+    def __init__(
+        self,
+        *,
+        delete_errors=None,
+        ban_error=None,
+        send_error=None,
+        admin_user_ids=None,
+    ):
         self.delete_errors = delete_errors or {}
         self.ban_error = ban_error
         self.send_error = send_error
+        self.admin_user_ids = set(admin_user_ids or ())
         self.deleted_messages = []
         self.banned_members = []
         self.sent_messages = []
@@ -128,6 +136,11 @@ class FakeBot:
         self.sent_messages.append((args, kwargs))
         if self.send_error is not None:
             raise self.send_error
+
+    async def get_chat_member(self, chat_id, user_id):
+        del chat_id
+        status = "administrator" if user_id in self.admin_user_ids else "member"
+        return SimpleNamespace(status=status)
 
 
 def make_session():
@@ -257,6 +270,7 @@ class SpamVoteCallbackHandlerTests(unittest.IsolatedAsyncioTestCase):
                 **repo.session.__dict__,
                 "status": "resolved_not_spam",
                 "closed_at": NOW,
+                "resolution_reason": "vote_threshold",
                 "resolution_action": "delete_vote_only",
                 "resolution_action_status": "succeeded",
             }
@@ -296,6 +310,35 @@ class SpamVoteCallbackHandlerTests(unittest.IsolatedAsyncioTestCase):
             [{"chat_id": CHAT_ID, "user_id": 42, "until_date": None}],
         )
         self.assertEqual(repo.claimed, [SESSION_KEY])
+
+    async def test_admin_vote_resolves_through_moderation_adapters(self):
+        repo = MemoryVoteRepository(make_session())
+        bot = FakeBot(admin_user_ids={7})
+
+        events = await process_spam_vote_callback(
+            FakeCallbackQuery(user_id=7),
+            bot,
+            repository=repo,
+            now=NOW,
+        )
+
+        self.assertEqual(repo.session.status, "resolved_spam")
+        self.assertEqual(repo.session.votes.spam_count, 1)
+        self.assertEqual(repo.session.resolution_reason, "privileged_vote")
+        self.assertEqual(repo.session.resolution_action_status, "succeeded")
+        self.assertEqual(
+            bot.banned_members,
+            [{"chat_id": CHAT_ID, "user_id": 42, "until_date": None}],
+        )
+        self.assertTrue(
+            any(
+                event["event_type"] == "spam_vote_resolved"
+                and event["outcome"] == "resolved_spam"
+                and event["resolution_reason"] == "privileged_vote"
+                and event["is_privileged_vote"] is True
+                for event in events
+            )
+        )
 
     async def test_resolved_callback_does_not_apply_actions_when_claim_is_taken(self):
         repo = MemoryVoteRepository(make_session())

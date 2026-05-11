@@ -28,13 +28,16 @@ from src.contracts.spam_review import (
 from src.contracts.spam_vote_session import (
     SpamVote,
     SpamVoteChoice,
+    SpamVotePrivilegedResolution,
     SpamVoteResolutionAction,
     SpamVoteResolutionActionStatus,
+    SpamVoteResolutionReason,
     SpamVoteSession,
     SpamVoteSessionAuthor,
     SpamVoteSessionStatus,
     SpamVoteTally,
     SpamVoteThresholds,
+    SpamVoteVoterKind,
 )
 from src.contracts.telegram import TelegramGroupOwner
 
@@ -145,13 +148,16 @@ __all__ = [
     "SpamVerdict",
     "SpamVote",
     "SpamVoteChoice",
+    "SpamVotePrivilegedResolution",
     "SpamVoteResolutionAction",
     "SpamVoteResolutionActionStatus",
+    "SpamVoteResolutionReason",
     "SpamVoteSession",
     "SpamVoteSessionAuthor",
     "SpamVoteSessionStatus",
     "SpamVoteTally",
     "SpamVoteThresholds",
+    "SpamVoteVoterKind",
     "TelegramMessageRef",
     "TelegramUserActor",
 ]

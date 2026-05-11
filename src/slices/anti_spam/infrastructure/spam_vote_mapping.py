@@ -41,17 +41,31 @@ def session_values(session: SpamVoteSession) -> tuple[object, ...]:
 
 
 def vote_values(vote_session_key: str, vote: SpamVote) -> tuple[object, ...]:
+    voter_id = (
+        vote.telegram_user_id
+        if vote.telegram_user_id is not None
+        else vote.sender_chat_id
+    )
     return (
         vote_session_key,
-        vote.telegram_user_id,
+        voter_id,
         vote.choice,
         format_datetime(vote.voted_at),
     )
 
 
 def vote_from_row(row: tuple[object, ...]) -> SpamVote:
+    voter_id = int(row[0])
+    if voter_id > 0:
+        return SpamVote(
+            telegram_user_id=voter_id,
+            choice=str(row[1]),
+            voted_at=parse_datetime(row[2]),
+        )
     return SpamVote(
-        telegram_user_id=int(row[0]),
+        sender_chat_id=voter_id,
+        voter_kind="group_sender_chat",
+        is_privileged=True,
         choice=str(row[1]),
         voted_at=parse_datetime(row[2]),
     )
@@ -95,10 +109,26 @@ def session_from_row(
             check_interval_seconds=int(row[17]),
             timeout_minutes=int(row[18]),
         ),
+        resolution_reason=_legacy_resolution_reason(
+            status=str(row[13]),
+            resolution_action=str(row[19]) if row[19] is not None else None,
+        ),
         resolution_action=str(row[19]) if row[19] is not None else None,
         resolution_action_status=str(row[20]) if row[20] is not None else None,
         failure_error_code=str(row[21]) if row[21] is not None else None,
     )
+
+
+def _legacy_resolution_reason(
+    *,
+    status: str,
+    resolution_action: str | None,
+) -> str | None:
+    if status == "active":
+        return None
+    if status == "expired" or resolution_action == "delete_vote_expired":
+        return "timeout"
+    return "vote_threshold"
 
 
 def format_datetime(value: datetime) -> str:

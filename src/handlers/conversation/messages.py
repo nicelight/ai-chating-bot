@@ -18,7 +18,7 @@ from src.handlers.anti_spam.integration import (
     attach_message_observation_metadata,
     process_reaction_reputation_signal,
     process_reputation_signal,
-    reaction_update_adds_thumbs_up,
+    reaction_update_adds_reputation_reaction,
     recent_observations_from_history,
     review_message_for_spam,
 )
@@ -667,11 +667,11 @@ async def handle_group_message_reaction(
     bot: Bot,
     state: FSMContext | None = None,
 ) -> None:
-    """Award reputation when a user newly reacts with thumbs-up to a known message."""
+    """Update reputation when a user newly adds a supported reaction to a known message."""
     try:
-        if not reaction_update_adds_thumbs_up(reaction_update):
+        if not reaction_update_adds_reputation_reaction(reaction_update):
             logger.debug(
-                "Reputation reaction ignored: no newly-added thumbs-up chat_id=%s msg_id=%s old=%s new=%s",
+                "Reputation reaction ignored: no newly-added supported reaction chat_id=%s msg_id=%s old=%s new=%s",
                 reaction_update.chat.id,
                 reaction_update.message_id,
                 _reaction_debug_payload(getattr(reaction_update, "old_reaction", ())),
@@ -682,7 +682,7 @@ async def handle_group_message_reaction(
         actor = reaction_update.user
         if actor is None:
             logger.info(
-                "Skipping thumbs-up reaction without user actor chat_id=%s msg_id=%s",
+                "Skipping reputation reaction without user actor chat_id=%s msg_id=%s",
                 reaction_update.chat.id,
                 reaction_update.message_id,
             )
@@ -700,7 +700,7 @@ async def handle_group_message_reaction(
 
         if state is None:
             logger.info(
-                "Skipping thumbs-up reaction without FSM state chat_id=%s msg_id=%s actor_user_id=%s",
+                "Skipping reputation reaction without FSM state chat_id=%s msg_id=%s actor_user_id=%s",
                 reaction_update.chat.id,
                 reaction_update.message_id,
                 actor.id,
@@ -717,7 +717,7 @@ async def handle_group_message_reaction(
         )
         if target_author_id is None:
             logger.info(
-                "Skipping thumbs-up reaction because target author is unknown chat_id=%s msg_id=%s actor_user_id=%s",
+                "Skipping reputation reaction because target author is unknown chat_id=%s msg_id=%s actor_user_id=%s",
                 reaction_update.chat.id,
                 reaction_update.message_id,
                 actor.id,
@@ -747,7 +747,7 @@ async def handle_group_message_reaction(
         )
         if result.processed and result.event is not None:
             logger.info(
-                "Processed thumbs-up reputation reaction chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s outcome=%s",
+                "Processed reputation reaction chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s outcome=%s",
                 reaction_update.chat.id,
                 reaction_update.message_id,
                 actor.id,

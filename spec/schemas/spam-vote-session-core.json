@@ -150,6 +150,57 @@
         }
       }
     },
+    "started_by": {
+      "type": "object",
+      "description": "Actor or system path that initiated the vote session. Manual /report sessions use source=manual_report and include the report initiator.",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "source": {
+                "const": "manual_report"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          },
+          "then": {
+            "required": [
+              "telegram_user_id",
+              "display_name"
+            ]
+          }
+        }
+      ],
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "manual_report",
+            "classifier_review"
+          ]
+        },
+        "telegram_user_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
     "status": {
       "type": "string",
       "enum": [
@@ -178,19 +229,60 @@
         },
         "voters": {
           "type": "array",
-          "x-unique-by": "telegram_user_id",
+          "x-unique-by": "voter_key when present, otherwise telegram_user_id",
           "items": {
             "type": "object",
+            "anyOf": [
+              {
+                "required": [
+                  "telegram_user_id"
+                ]
+              },
+              {
+                "required": [
+                  "sender_chat_id"
+                ]
+              }
+            ],
             "required": [
-              "telegram_user_id",
               "choice",
               "voted_at"
             ],
             "additionalProperties": false,
             "properties": {
+              "voter_key": {
+                "type": "string",
+                "description": "Stable per-session voter identity. Normal users use user:<telegram_user_id>; group/sender_chat actors use sender_chat:<sender_chat_id>.",
+                "pattern": "^(user:[1-9][0-9]*|sender_chat:-?[1-9][0-9]*)$",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "voter_kind": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "admin",
+                  "group_sender_chat"
+                ]
+              },
               "telegram_user_id": {
                 "type": "integer",
                 "minimum": 1
+              },
+              "sender_chat_id": {
+                "type": "integer"
+              },
+              "display_name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "is_admin": {
+                "type": "boolean"
+              },
+              "is_privileged": {
+                "type": "boolean",
+                "description": "True when the vote came from a Telegram group admin or from the group/sender_chat actor and therefore resolves the session immediately."
               },
               "choice": {
                 "type": "string",
@@ -205,6 +297,54 @@
               }
             }
           }
+        }
+      }
+    },
+    "privileged_resolution": {
+      "type": "object",
+      "description": "Optional diagnostic snapshot when the session was resolved by the first privileged vote from an admin or group/sender_chat actor. Implementations may omit this from durable session storage when the final status and action are already persisted.",
+      "required": [
+        "voter_key",
+        "choice",
+        "resolved_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "voter_key": {
+          "type": "string",
+          "pattern": "^(user:[1-9][0-9]*|sender_chat:-?[1-9][0-9]*)$",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "voter_kind": {
+          "type": "string",
+          "enum": [
+            "admin",
+            "group_sender_chat"
+          ]
+        },
+        "telegram_user_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sender_chat_id": {
+          "type": "integer"
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "choice": {
+          "type": "string",
+          "enum": [
+            "spam",
+            "not_spam"
+          ]
+        },
+        "resolved_at": {
+          "type": "string",
+          "format": "date-time"
         }
       }
     },
@@ -250,6 +390,15 @@
         "delete_message_and_ban_author",
         "delete_vote_expired"
       ]
+    },
+    "resolution_reason": {
+      "type": "string",
+      "enum": [
+        "vote_threshold",
+        "privileged_vote",
+        "timeout"
+      ],
+      "description": "Optional diagnostic reason the session left active status. Durable storage may preserve only final status/action and omit this field."
     },
     "resolution_action_status": {
       "type": "string",

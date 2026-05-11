@@ -6,14 +6,17 @@ from src.slices.participant_reputation.application.reputation_service import (
     ReactionThankYouCommand,
     ReputationEvent,
     ReplyThankYouCommand,
+    process_reaction_reputation,
     process_reaction_thumbs_up,
     process_reply_thanks,
 )
 from src.slices.participant_reputation.domain.reputation_policy import (
     build_reaction_reputation_event_key,
     build_reputation_event_key,
+    is_thumbs_down_reaction_emoji,
     is_thumbs_up_reaction_emoji,
     is_thank_you_text,
+    normalize_reputation_reaction_emoji,
     normalize_thank_you_text,
 )
 
@@ -126,6 +129,15 @@ class ReputationNormalizationTests(unittest.TestCase):
             with self.subTest(emoji=emoji):
                 self.assertFalse(is_thumbs_up_reaction_emoji(emoji))
 
+    def test_detects_reputation_reaction_polarity(self):
+        for emoji in ("\U0001f44e", "\U0001f44e\ufe0f", "\U0001f44e\U0001f3fd"):
+            with self.subTest(emoji=emoji):
+                self.assertTrue(is_thumbs_down_reaction_emoji(emoji))
+                self.assertEqual(normalize_reputation_reaction_emoji(emoji), "thumbs_down")
+
+        self.assertEqual(normalize_reputation_reaction_emoji("\U0001f44d"), "thumbs_up")
+        self.assertIsNone(normalize_reputation_reaction_emoji("thanks"))
+
     def test_builds_reaction_event_key_without_conflicting_with_reply_thanks(self):
         self.assertEqual(
             build_reaction_reputation_event_key(-1001234567890, 55, 42),
@@ -137,6 +149,18 @@ class ReputationNormalizationTests(unittest.TestCase):
         self.assertNotEqual(
             build_reaction_reputation_event_key(-1001234567890, 55, 42),
             build_reputation_event_key(-1001234567890, 55),
+        )
+        self.assertEqual(
+            build_reaction_reputation_event_key(
+                -1001234567890,
+                55,
+                42,
+                "thumbs_down",
+            ),
+            (
+                "telegram-group:-1001234567890:message:55:"
+                "reputation-event:reaction-thumbs-down:42"
+            ),
         )
 
 
@@ -235,6 +259,40 @@ class ReputationApplicationTests(unittest.TestCase):
         self.assertEqual(duplicate.event.outcome, "duplicate_event")
         self.assertEqual(duplicate.event.karma_delta, 0)
         self.assertEqual(duplicate.reputation.karma, 1)
+        self.assertEqual(store.reputations[7].karma, 1)
+        self.assertEqual(len(store.events), 1)
+
+    def test_processes_thumbs_down_reaction_and_decrements_target_karma(self):
+        store = InMemoryReputationStore()
+        store.reputations[7] = ParticipantReputation(
+            id="reputation:7",
+            reputation_key="telegram-user:7:reputation",
+            created_at=NOW,
+            actor=TelegramUserActor(type="telegram_user", telegram_user_id=7),
+            telegram_user_id=7,
+            karma=2,
+            source="reply_thanks",
+        )
+
+        result = process_reaction_reputation(
+            make_reaction_command(emoji="\U0001f44e"),
+            store,
+            now=NOW,
+        )
+        duplicate = process_reaction_reputation(
+            make_reaction_command(emoji="\U0001f44e"),
+            store,
+            now=NOW,
+        )
+
+        self.assertTrue(result.processed)
+        self.assertEqual(result.reputation.karma, 1)
+        self.assertEqual(result.event.event_type, "reaction_thumbs_down_processed")
+        self.assertEqual(result.event.normalized_text, "thumbs_down")
+        self.assertEqual(result.event.karma_delta, -1)
+        self.assertEqual(result.event.outcome, "karma_decremented")
+        self.assertEqual(duplicate.event.outcome, "duplicate_event")
+        self.assertEqual(duplicate.event.karma_delta, 0)
         self.assertEqual(store.reputations[7].karma, 1)
         self.assertEqual(len(store.events), 1)
 

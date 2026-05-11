@@ -8,6 +8,7 @@ from typing import Literal, Protocol
 
 from src.contracts import (
     SpamVote,
+    SpamVotePrivilegedResolution,
     SpamVoteSession,
     SpamVoteSessionAuthor,
     SpamVoteTally,
@@ -45,8 +46,12 @@ class StartSpamVoteSessionCommand:
 @dataclass(frozen=True)
 class CastSpamVoteCommand:
     vote_session_key: str
-    voter_telegram_user_id: int
     choice: Literal["spam", "not_spam"]
+    voter_telegram_user_id: int | None = None
+    sender_chat_id: int | None = None
+    display_name: str | None = None
+    is_admin: bool = False
+    is_privileged: bool = False
 
 
 @dataclass(frozen=True)
@@ -120,6 +125,7 @@ def cast_spam_vote(
             closed_at=voted_at,
             status="expired",
             resolution_action="delete_vote_expired",
+            resolution_reason="timeout",
         )
         return SpamVoteSessionResult(
             outcome="expired",
@@ -132,10 +138,24 @@ def cast_spam_vote(
     updated_session, outcome = _upsert_vote(
         session=session,
         voter_telegram_user_id=command.voter_telegram_user_id,
+        sender_chat_id=command.sender_chat_id,
+        display_name=command.display_name,
+        is_admin=command.is_admin,
+        is_privileged=command.is_privileged,
         choice=command.choice,
         voted_at=voted_at,
     )
-    resolved_session = resolve_spam_vote_session(updated_session, now=voted_at)
+    if command.is_privileged:
+        resolved_session = resolve_spam_vote_session_by_privileged_vote(
+            updated_session,
+            choice=command.choice,
+            voter_telegram_user_id=command.voter_telegram_user_id,
+            sender_chat_id=command.sender_chat_id,
+            display_name=command.display_name,
+            resolved_at=voted_at,
+        )
+    else:
+        resolved_session = resolve_spam_vote_session(updated_session, now=voted_at)
     return SpamVoteSessionResult(
         outcome=outcome,
         session=repository.save_vote_session(resolved_session),
@@ -162,6 +182,7 @@ def expire_spam_vote_session(
         closed_at=checked_at,
         status="expired",
         resolution_action="delete_vote_expired",
+        resolution_reason="timeout",
     )
     return SpamVoteSessionResult(
         outcome="expired",
@@ -183,6 +204,7 @@ def resolve_spam_vote_session(
             closed_at=resolved_at,
             status="expired",
             resolution_action="delete_vote_expired",
+            resolution_reason="timeout",
         )
 
     spam_votes = session.votes.spam_count
@@ -198,6 +220,7 @@ def resolve_spam_vote_session(
             closed_at=resolved_at,
             status="resolved_not_spam",
             resolution_action="delete_vote_only",
+            resolution_reason="vote_threshold",
         )
     if (
         spam_votes >= thresholds.spam_min_votes
@@ -208,6 +231,7 @@ def resolve_spam_vote_session(
             closed_at=resolved_at,
             status="resolved_spam",
             resolution_action="delete_message_and_ban_author",
+            resolution_reason="vote_threshold",
         )
     return session
 
@@ -215,12 +239,30 @@ def resolve_spam_vote_session(
 def _upsert_vote(
     *,
     session: SpamVoteSession,
-    voter_telegram_user_id: int,
+    voter_telegram_user_id: int | None,
+    sender_chat_id: int | None = None,
+    display_name: str | None = None,
+    is_admin: bool = False,
+    is_privileged: bool = False,
     choice: Literal["spam", "not_spam"],
     voted_at: datetime,
 ) -> tuple[SpamVoteSession, Literal["recorded", "changed", "unchanged"]]:
-    existing = {vote.telegram_user_id: vote for vote in session.votes.voters}
-    previous = existing.get(voter_telegram_user_id)
+    voter_kind = _voter_kind(
+        sender_chat_id=sender_chat_id,
+        is_admin=is_admin,
+    )
+    vote = SpamVote(
+        telegram_user_id=voter_telegram_user_id,
+        sender_chat_id=sender_chat_id,
+        display_name=display_name,
+        voter_kind=voter_kind,
+        is_admin=is_admin,
+        is_privileged=is_privileged,
+        choice=choice,
+        voted_at=voted_at,
+    )
+    existing = {existing_vote.effective_voter_key: existing_vote for existing_vote in session.votes.voters}
+    previous = existing.get(vote.effective_voter_key)
     if previous is None:
         outcome: Literal["recorded", "changed", "unchanged"] = "recorded"
     elif previous.choice == choice:
@@ -228,13 +270,56 @@ def _upsert_vote(
     else:
         outcome = "changed"
 
-    existing[voter_telegram_user_id] = SpamVote(
-        telegram_user_id=voter_telegram_user_id,
-        choice=choice,
-        voted_at=voted_at,
-    )
-    voters = tuple(existing[user_id] for user_id in sorted(existing))
+    existing[vote.effective_voter_key] = vote
+    voters = tuple(existing[voter_key] for voter_key in sorted(existing))
     return replace(session, votes=_tally(voters)), outcome
+
+
+def resolve_spam_vote_session_by_privileged_vote(
+    session: SpamVoteSession,
+    *,
+    choice: Literal["spam", "not_spam"],
+    voter_telegram_user_id: int | None = None,
+    sender_chat_id: int | None = None,
+    display_name: str | None = None,
+    resolved_at: datetime | None = None,
+) -> SpamVoteSession:
+    """Resolve an active session immediately from an admin/group vote."""
+    closed_at = _now(resolved_at)
+    voter_key = (
+        f"sender_chat:{sender_chat_id}"
+        if sender_chat_id is not None
+        else f"user:{voter_telegram_user_id}"
+    )
+    voter_kind: Literal["admin", "group_sender_chat"] = (
+        "group_sender_chat" if sender_chat_id is not None else "admin"
+    )
+    privileged_resolution = SpamVotePrivilegedResolution(
+        voter_key=voter_key,
+        voter_kind=voter_kind,
+        telegram_user_id=voter_telegram_user_id,
+        sender_chat_id=sender_chat_id,
+        display_name=display_name,
+        choice=choice,
+        resolved_at=closed_at,
+    )
+    if choice == "spam":
+        return _close_session(
+            session,
+            closed_at=closed_at,
+            status="resolved_spam",
+            resolution_action="delete_message_and_ban_author",
+            resolution_reason="privileged_vote",
+            privileged_resolution=privileged_resolution,
+        )
+    return _close_session(
+        session,
+        closed_at=closed_at,
+        status="resolved_not_spam",
+        resolution_action="delete_vote_only",
+        resolution_reason="privileged_vote",
+        privileged_resolution=privileged_resolution,
+    )
 
 
 def _tally(voters: tuple[SpamVote, ...]) -> SpamVoteTally:
@@ -257,15 +342,31 @@ def _close_session(
         "delete_message_and_ban_author",
         "delete_vote_expired",
     ],
+    resolution_reason: Literal["vote_threshold", "privileged_vote", "timeout"],
+    privileged_resolution: SpamVotePrivilegedResolution | None = None,
 ) -> SpamVoteSession:
     return replace(
         session,
         status=status,
         closed_at=closed_at,
+        resolution_reason=resolution_reason,
         resolution_action=resolution_action,
         resolution_action_status="not_attempted",
         failure_error_code=None,
+        privileged_resolution=privileged_resolution,
     )
+
+
+def _voter_kind(
+    *,
+    sender_chat_id: int | None,
+    is_admin: bool,
+) -> Literal["user", "admin", "group_sender_chat"]:
+    if sender_chat_id is not None:
+        return "group_sender_chat"
+    if is_admin:
+        return "admin"
+    return "user"
 
 
 def _is_expired(session: SpamVoteSession, now: datetime) -> bool:
@@ -285,5 +386,6 @@ __all__ = [
     "cast_spam_vote",
     "expire_spam_vote_session",
     "resolve_spam_vote_session",
+    "resolve_spam_vote_session_by_privileged_vote",
     "start_spam_vote_session",
 ]

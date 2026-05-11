@@ -234,6 +234,7 @@ class L11DbCompatibilityTests(unittest.IsolatedAsyncioTestCase):
             make_vote_session(),
             status="resolved_spam",
             closed_at=NOW,
+            resolution_reason="vote_threshold",
             resolution_action="delete_message_and_ban_author",
             resolution_action_status="not_attempted",
         )
@@ -267,6 +268,7 @@ class L11DbCompatibilityTests(unittest.IsolatedAsyncioTestCase):
             make_vote_session(),
             status="resolved_not_spam",
             closed_at=NOW,
+            resolution_reason="vote_threshold",
             resolution_action="delete_vote_only",
             resolution_action_status="succeeded",
         )

@@ -9,7 +9,7 @@ L1.0 focuses on three vertical slices:
 | `conversation_assistant` | AI assistant answers direct calls and speaks after useful inactivity windows. | Current product core; must remain traceable. |
 | `admin_control` | Admins configure group behaviour and inspect status. | Operator control surface for current and future slices. |
 | `anti_spam` | Detect spam-like behaviour using deterministic and AI-based signals. | First safety slice; expanded in L1.1 with cheap-model review and community voting. |
-| `participant_reputation` | Track global participant karma from reply-based thanks signals. | L1.1 narrow reputation slice used by anti-spam gating. |
+| `participant_reputation` | Track global participant karma from reply-based thanks and supported Telegram reaction signals. | L1.1 narrow reputation slice used by anti-spam gating. |
 
 Out of L1.0 scope:
 
@@ -49,7 +49,7 @@ L1.1 keeps the L1.0 core intact and adds three focused core entities for reputat
 
 Entity rationale:
 
-- `ParticipantReputation`: captures global karma by `telegram_user_id`; karma gates anti-spam checks and is incremented by reply thank-you events.
+- `ParticipantReputation`: captures global karma by `telegram_user_id`; karma gates anti-spam checks and changes through reply thank-you events and supported Telegram reactions.
 - `SpamReview`: captures one cheap-model spam review, including message text retained for audit, probability, model name, gating reason, verdict, and applied action.
 - `SpamVoteSession`: captures the community review state for suspicious messages below the auto-ban threshold.
 
@@ -69,13 +69,15 @@ The L1 API surface is `Telegram commands/messages`.
 
 API artifacts under `spec/api/` describe Telegram bot interactions as public product contracts. They do not imply that the bot exposes an HTTP REST server.
 
-Public Telegram commands include `/help`, `/statusconv`, and `/raiting`. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. `/raiting` is a read-only participant reputation command available to normal Telegram users. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, `/banreport`, `/banlevel`, and `/voteforbanlevel`, require a Telegram group admin actor.
+Public Telegram commands include `/help`, `/statusconv`, `/raiting`, and `/report`. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. `/raiting` is a read-only participant reputation command available to normal Telegram users. `/report` is a public group command used in reply to a message that should be reviewed by community spam voting. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, `/banreport`, `/banlevel`, and `/voteforbanlevel`, require a Telegram group admin actor.
 
 The literal conversation assistant name trigger for L1.0 is `бригадир`.
 
-L1.1 adds observable Telegram interactions for reply-based reputation signals, spam review of eligible messages, and inline spam vote callbacks.
+L1.1 adds observable Telegram interactions for reply-based and reaction-based reputation signals, spam review of eligible messages, and inline spam vote callbacks.
 
 L1.2 extends the conversation assistant Telegram message contract with a participant-level assistant-call cap. The cap counts both direct replies to the bot and literal `бригадир` name-trigger messages, uses a 2-hour sliding window, and locks the participant out of assistant responses in that group until the next UTC calendar day after the cap is exceeded.
+
+L1.3 adds `/report` as a manual anti-spam escalation command. `/report` starts the standard spam vote session for the replied-to message. The report initiator's vote is not counted automatically; the initiator may vote later through the same inline voting buttons as other eligible participants.
 
 ## Policy Decision
 
@@ -120,24 +122,39 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 ## L1.1 Product Decisions
 
 - Reputation events are processed only in groups where `/startconv` has enabled conversation mode.
-- Reputation ignores Telegram reactions.
+- Reputation supports reply thank-you messages and Telegram reaction signals.
 - A reply thank-you message increments the original message author's global karma by `+1`.
+- A newly added thumbs-up reaction to a known message author increments that author's global karma by `+1`.
+- A newly added thumbs-down reaction to a known message author decrements that author's global karma by `-1`.
 - Global karma is keyed by `telegram_user_id`.
 - `/raiting` displays the top 30 global karma participants and the caller's own karma.
-- Anti-farming is intentionally out of scope except idempotency for one processed reply event.
+- Anti-farming is intentionally out of scope except idempotency for one processed reply event and one processed reaction signal per actor/message/reaction kind.
 - Anti-spam is active only in groups where `/startconv` has enabled conversation mode.
 - Telegram admins and bots are excluded from anti-spam checks.
 - Users with karma `<= 0` have every message checked by the cheap spam classifier.
 - Users with karma `> 0` are checked only when deterministic high-risk signals fire.
-- Deterministic high-risk signals v1 are: `contains_url`, `contains_telegram_invite`, `repeated_same_text_by_author_within_10_min`, and `contains_scam_keyword`.
+- Deterministic high-risk signals v1 are: `contains_url`, `contains_telegram_invite`, `repeated_same_text_by_author_within_10_min`, `contains_scam_keyword`, and `mostly_non_cyrillic_latin`.
 - Spam thresholds are group settings: below `/voteforbanlevel` allows the message, from `/voteforbanlevel` through `/banlevel` starts community voting, and above `/banlevel` auto-spams for karma `<= 0`.
 - `/banlevel` must always be greater than `/voteforbanlevel`.
 - Positive-karma users are never auto-banned from classifier output; suspicious or high-probability results go to voting.
 - `/banreport off` disables the public auto-ban warning for future automatic spam bans in the group; `/banreport on` enables it again.
 - Spam voting uses inline keyboard callbacks and expires after 2 hours without action.
+- A vote from a Telegram group admin or from the group/sender_chat actor is privileged and immediately resolves the vote session according to that vote.
 - Confirmed spam deletes the original message and permanently bans the author with Telegram `banChatMember`.
 - A not-spam vote decision deletes the voting message and sends the visible apology: `приношу извинения что принял ваше сообщение за спам, я еще только учусь`.
 - Reviewed message text is retained in audit for 90 days.
+
+## L1.3 Product Decisions
+
+- `/report` is a public group command used as a reply to the message being reported.
+- `/report` may report only messages authored by normal Telegram users.
+- `/report` must reject messages authored by Telegram admins, bots, anonymous admins, or channel-style group/sender_chat actors.
+- `/report` starts the standard spam voting workflow for the replied-to message.
+- `/report` does not run the cheap spam classifier and does not use or display a spam probability.
+- The report initiator's vote is not counted when the vote session is created.
+- The report initiator may later vote through the same inline keyboard as other eligible participants.
+- The manual-report voting message names the report initiator instead of displaying a spam probability.
+- Privileged-vote diagnostics, including the exact admin or group actor that closed a vote, are not required as durable `SpamVoteSession` state when the final status and resolution action are persisted.
 
 ## L1.2 Product Decisions
 

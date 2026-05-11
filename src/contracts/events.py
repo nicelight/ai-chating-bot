@@ -13,8 +13,16 @@ from src.contracts._validation import (
 )
 
 
-ReputationEventType = Literal["reply_thanks_processed", "reaction_thumbs_up_processed"]
-ReputationEventOutcome = Literal["karma_incremented", "duplicate_event"]
+ReputationEventType = Literal[
+    "reply_thanks_processed",
+    "reaction_thumbs_up_processed",
+    "reaction_thumbs_down_processed",
+]
+ReputationEventOutcome = Literal[
+    "karma_incremented",
+    "karma_decremented",
+    "duplicate_event",
+]
 SpamReviewEventOutcome = Literal[
     "skipped",
     "allowed",
@@ -31,6 +39,7 @@ SpamVoteEventType = Literal[
 ]
 SpamVoteEventOutcome = Literal[
     "vote_started",
+    "vote_already_started",
     "vote_accepted",
     "vote_changed",
     "rejected_author_vote",
@@ -40,6 +49,8 @@ SpamVoteEventOutcome = Literal[
     "expired",
 ]
 SpamVoteChoice = Literal["spam", "not_spam"]
+SpamVoteVoterKind = Literal["user", "admin", "group_sender_chat"]
+SpamVoteResolutionReason = Literal["vote_threshold", "privileged_vote", "timeout"]
 SpamActionEventAction = Literal[
     "send_warning",
     "delete_reviewed_message",
@@ -57,7 +68,7 @@ SpamActionEventStatus = Literal[
 
 _REPUTATION_EVENT_KEY_PATTERN = re.compile(
     r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event"
-    r"(:reaction-thumbs-up:[1-9][0-9]*)?$"
+    r"(:reaction-(thumbs-up|thumbs-down):[1-9][0-9]*)?$"
 )
 _SPAM_REVIEW_EVENT_KEY_PATTERN = re.compile(
     r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-review-event$"
@@ -75,10 +86,15 @@ _SPAM_VOTE_SESSION_KEY_PATTERN = re.compile(
     r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-vote$"
 )
 
-_REPUTATION_EVENT_OUTCOMES = {"karma_incremented", "duplicate_event"}
+_REPUTATION_EVENT_OUTCOMES = {
+    "karma_incremented",
+    "karma_decremented",
+    "duplicate_event",
+}
 _REPUTATION_EVENT_TYPES = {
     "reply_thanks_processed",
     "reaction_thumbs_up_processed",
+    "reaction_thumbs_down_processed",
 }
 _SPAM_REVIEW_EVENT_OUTCOMES = {
     "skipped",
@@ -106,6 +122,7 @@ _SPAM_VOTE_EVENT_TYPES = {
 }
 _SPAM_VOTE_EVENT_OUTCOMES = {
     "vote_started",
+    "vote_already_started",
     "vote_accepted",
     "vote_changed",
     "rejected_author_vote",
@@ -115,6 +132,11 @@ _SPAM_VOTE_EVENT_OUTCOMES = {
     "expired",
 }
 _SPAM_VOTE_CHOICES = {"spam", "not_spam"}
+_SPAM_VOTE_VOTER_KINDS = {"user", "admin", "group_sender_chat"}
+_SPAM_VOTE_RESOLUTION_REASONS = {"vote_threshold", "privileged_vote", "timeout"}
+_SPAM_VOTE_VOTER_KEY_PATTERN = re.compile(
+    r"^(user:[1-9][0-9]*|sender_chat:-?[1-9][0-9]*)$"
+)
 _SPAM_VOTE_RESOLUTION_ACTION_STATUSES = {
     "not_attempted",
     "succeeded",
@@ -196,7 +218,7 @@ class ReputationEvent:
     actor_user_id: int
     target_user_id: int
     normalized_text: str
-    karma_delta: Literal[0, 1]
+    karma_delta: Literal[-1, 0, 1]
     outcome: ReputationEventOutcome
     replied_message_id: int | None = None
 
@@ -219,10 +241,12 @@ class ReputationEvent:
         if not 1 <= len(self.normalized_text) <= 64:
             raise ValueError("normalized_text must be between 1 and 64 chars")
         validate_enum("outcome", self.outcome, _REPUTATION_EVENT_OUTCOMES)
-        if self.karma_delta not in {0, 1}:
-            raise ValueError("karma_delta must be one of 0|1")
+        if self.karma_delta not in {-1, 0, 1}:
+            raise ValueError("karma_delta must be one of -1|0|1")
         if self.outcome == "karma_incremented":
             validate_const("karma_delta", self.karma_delta, 1)
+        if self.outcome == "karma_decremented":
+            validate_const("karma_delta", self.karma_delta, -1)
         if self.outcome == "duplicate_event":
             validate_const("karma_delta", self.karma_delta, 0)
 
@@ -311,9 +335,14 @@ class SpamVoteEvent:
     target_message_id: int
     outcome: SpamVoteEventOutcome
     voter_user_id: int | None = None
+    voter_key: str | None = None
+    voter_kind: SpamVoteVoterKind | None = None
+    voter_sender_chat_id: int | None = None
+    is_privileged_vote: bool | None = None
     choice: SpamVoteChoice | None = None
     spam_count: int | None = None
     not_spam_count: int | None = None
+    resolution_reason: SpamVoteResolutionReason | None = None
     resolution_action_status: str | None = None
     failure_error_code: str | None = None
 
@@ -338,11 +367,33 @@ class SpamVoteEvent:
         _validate_integer("telegram_chat_id", self.telegram_chat_id)
         _validate_integer("target_message_id", self.target_message_id, minimum=1)
         _validate_optional_integer("voter_user_id", self.voter_user_id, minimum=1)
+        if self.voter_key is not None:
+            validate_pattern(
+                "voter_key",
+                self.voter_key,
+                _SPAM_VOTE_VOTER_KEY_PATTERN,
+                min_length=1,
+                max_length=80,
+            )
+        if self.voter_kind is not None:
+            validate_enum("voter_kind", self.voter_kind, _SPAM_VOTE_VOTER_KINDS)
+        _validate_optional_integer("voter_sender_chat_id", self.voter_sender_chat_id)
+        if self.is_privileged_vote is not None and type(self.is_privileged_vote) is not bool:
+            raise ValueError("is_privileged_vote must be a boolean")
         if self.choice is not None:
             validate_enum("choice", self.choice, _SPAM_VOTE_CHOICES)
         _validate_optional_integer("spam_count", self.spam_count, minimum=0)
         _validate_optional_integer("not_spam_count", self.not_spam_count, minimum=0)
         validate_enum("outcome", self.outcome, _SPAM_VOTE_EVENT_OUTCOMES)
+        if self.resolution_reason is not None:
+            validate_enum(
+                "resolution_reason",
+                self.resolution_reason,
+                _SPAM_VOTE_RESOLUTION_REASONS,
+            )
+        if self.event_type in {"spam_vote_resolved", "spam_vote_expired"}:
+            if self.resolution_reason is None:
+                raise ValueError("resolution_reason is required for resolved vote events")
         if self.resolution_action_status is not None:
             validate_enum(
                 "resolution_action_status",

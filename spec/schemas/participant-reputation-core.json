@@ -65,7 +65,7 @@
     },
     "karma": {
       "type": "integer",
-      "description": "Global karma score. Positive karma reduces routine anti-spam checks."
+      "description": "Global karma score changed by supported reputation signals. Positive karma reduces routine anti-spam checks."
     },
     "source": {
       "type": "string",

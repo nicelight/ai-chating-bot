@@ -287,6 +287,19 @@ class SpamReviewValidationTests(unittest.TestCase):
                     make_spam_review(**values)
 
     def test_rejects_invalid_eligibility_and_author(self):
+        eligibility = SpamReviewEligibility(
+            conversation_mode_active=True,
+            is_admin=False,
+            is_bot=False,
+            karma_gate="positive_karma_high_risk",
+            checked=True,
+            high_risk_signals=("mostly_non_cyrillic_latin",),
+        )
+        self.assertEqual(
+            eligibility.high_risk_signals,
+            ("mostly_non_cyrillic_latin",),
+        )
+
         invalid_eligibility_values = (
             {
                 "conversation_mode_active": True,
@@ -347,6 +360,7 @@ class SpamVoteSessionValidationTests(unittest.TestCase):
         session = make_spam_vote_session(
             status="resolved_spam",
             closed_at=EXPIRES_AT,
+            resolution_reason="vote_threshold",
             resolution_action="delete_message_and_ban_author",
             resolution_action_status="failed_missing_permissions",
             failure_error_code="E503_TELEGRAM_PERMISSION_MISSING",
@@ -445,6 +459,7 @@ class SpamVoteSessionValidationTests(unittest.TestCase):
             make_spam_vote_session(
                 status="resolved_spam",
                 closed_at=EXPIRES_AT,
+                resolution_reason="vote_threshold",
                 resolution_action="delete_message_and_ban_author",
                 resolution_action_status="failed_missing_permissions",
             )

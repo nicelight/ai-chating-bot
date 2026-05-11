@@ -32,6 +32,11 @@ Deterministic high-risk signals v1:
 - `contains_telegram_invite`
 - `repeated_same_text_by_author_within_10_min`
 - `contains_scam_keyword`
+- `mostly_non_cyrillic_latin`
+
+`mostly_non_cyrillic_latin` means that more visible characters in the message are alphabetic characters outside Cyrillic and Latin ranges than valid characters. Latin letters, Cyrillic letters, digits, punctuation, symbols, and emoji are valid for this signal. Whitespace is ignored.
+
+When this signal is present, the runtime assigns `spam_probability: 0.95` through a local deterministic policy result and must not call the cheap spam classifier for that message. The existing threshold rules still decide whether the result allows, starts voting, or auto-bans.
 
 Scam keyword v1:
 
@@ -64,9 +69,21 @@ For users with global karma `> 0` and a deterministic high-risk signal:
 - `spam_probability >= vote_threshold`: publish warning and start community voting.
 - Auto-ban is never applied directly from classifier output.
 
+## Manual Reports
+
+`/report` starts the standard spam voting workflow for the replied-to message.
+
+`/report` may report only messages authored by normal Telegram users. Messages authored by Telegram admins, bots, anonymous admins, or channel-style group/sender_chat actors must be rejected and must not start voting.
+
+The report command does not run the cheap spam classifier and does not use or display a spam probability.
+
+The report initiator's vote is not counted when the vote session is created. The report initiator may later vote through the same inline keyboard as other eligible participants.
+
 ## Public Messages
 
 Public anti-spam messages name the message author and spam probability, but must not quote the reviewed message text.
+
+Manual report voting messages name the report initiator instead of showing a spam probability.
 
 The admin command `/banreport off` disables the public auto-ban warning for future automatic spam bans in the group.
 
@@ -84,6 +101,13 @@ Voting warning:
 
 ```text
 Сообщение пользователя {display_name} похоже на спам. Вероятность: {probability}%.
+Подтвердите: это спам?
+```
+
+Manual report voting warning:
+
+```text
+Пользователь {reporter_display_name} пожаловался на сообщение пользователя {display_name}.
 Подтвердите: это спам?
 ```
 
@@ -110,7 +134,16 @@ Not-spam voting apology:
 
 Voting uses an inline keyboard with `Спам` and `Не спам`.
 
-All group participants may vote except the author of the reviewed message. One Telegram user has one active vote per vote session and may change that vote.
+All group participants may vote except the author of the reviewed message. One Telegram user has one active vote per vote session and may change that vote while the session remains active.
+
+A vote from a Telegram group admin or from the group/sender_chat actor is privileged. The first privileged vote immediately resolves the vote session according to that choice:
+
+- privileged `Спам`: resolve as spam;
+- privileged `Не спам`: resolve as not spam.
+
+After a privileged vote resolves the session, later votes are rejected as closed-session votes.
+
+The durable vote session must preserve the final status and resolution action. It may omit privileged-vote diagnostic metadata, such as which admin or group actor cast the final vote, when that metadata is not needed for runtime action application.
 
 Voting is checked once per minute.
 
@@ -133,6 +166,8 @@ Spam decision:
 - delete the original message;
 - permanently ban the author with Telegram `banChatMember`;
 - do not change author karma.
+
+Privileged vote decisions use the same not-spam and spam resolution actions as threshold-based decisions.
 
 ## Telegram Permission Failures
 

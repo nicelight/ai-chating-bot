@@ -81,6 +81,26 @@ class HighRiskSignalTests(unittest.TestCase):
 
         self.assertEqual(signals, ("contains_scam_keyword",))
 
+    def test_detects_mostly_non_cyrillic_latin_text(self):
+        signals = detect_high_risk_signals(
+            message_text="你好世界!!!",
+            telegram_user_id=42,
+            observed_at=OBSERVED_AT,
+        )
+
+        self.assertEqual(signals, ("mostly_non_cyrillic_latin",))
+
+    def test_mostly_non_cyrillic_latin_allows_symbols_digits_and_regular_text(self):
+        for text in ("Привет, team! Цена 100?", "🔥🔥🔥 999 $$$ ✅"):
+            with self.subTest(text=text):
+                signals = detect_high_risk_signals(
+                    message_text=text,
+                    telegram_user_id=42,
+                    observed_at=OBSERVED_AT,
+                )
+
+                self.assertEqual(signals, ())
+
 
 class EligibilityTests(unittest.TestCase):
     def test_inactive_group_admin_bot_and_non_user_authors_are_skipped(self):
@@ -204,6 +224,23 @@ class EligibilityTests(unittest.TestCase):
         self.assertTrue(eligibility.checked)
         self.assertEqual(eligibility.karma_gate, "positive_karma_high_risk")
         self.assertEqual(eligibility.high_risk_signals, ("contains_scam_keyword",))
+
+    def test_positive_karma_checks_mostly_non_cyrillic_latin_text(self):
+        eligibility = evaluate_eligibility(
+            AntiSpamDecisionInput(
+                conversation_mode_active=True,
+                is_admin=False,
+                is_bot=False,
+                karma=3,
+                message_text="你好世界!!!",
+                observed_at=OBSERVED_AT,
+                telegram_user_id=42,
+            )
+        )
+
+        self.assertTrue(eligibility.checked)
+        self.assertEqual(eligibility.karma_gate, "positive_karma_high_risk")
+        self.assertEqual(eligibility.high_risk_signals, ("mostly_non_cyrillic_latin",))
 
     def test_non_positive_karma_still_checks_ru_private_message_job_scam_pattern(self):
         eligibility = evaluate_eligibility(

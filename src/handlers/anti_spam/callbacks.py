@@ -23,6 +23,7 @@ from src.infrastructure.telegram.spam_voting import (
     answer_vote_rejected,
     parse_spam_vote_callback_data,
 )
+from src.slices.admin_control.application.admin_policy import status_has_admin_rights
 from src.slices.anti_spam.application.spam_resolution_actions import (
     AuditEvent,
     NOT_SPAM_APOLOGY,
@@ -43,6 +44,46 @@ logger = logging.getLogger(__name__)
 router = Router()
 
 AuditSink = Callable[[AuditEvent], None]
+GROUP_ANONYMOUS_BOT_USER_ID = 1087968824
+
+
+class _VoterContext:
+    def __init__(
+        self,
+        *,
+        telegram_user_id: int | None,
+        sender_chat_id: int | None,
+        display_name: str | None,
+        is_admin: bool,
+    ) -> None:
+        self.telegram_user_id = telegram_user_id
+        self.sender_chat_id = sender_chat_id
+        self.display_name = display_name
+        self.is_admin = is_admin
+
+    @property
+    def is_group_sender_chat(self) -> bool:
+        return self.sender_chat_id is not None
+
+    @property
+    def is_privileged(self) -> bool:
+        return self.is_admin or self.is_group_sender_chat
+
+    @property
+    def voter_key(self) -> str | None:
+        if self.sender_chat_id is not None:
+            return f"sender_chat:{self.sender_chat_id}"
+        if self.telegram_user_id is not None:
+            return f"user:{self.telegram_user_id}"
+        return None
+
+    @property
+    def voter_kind(self) -> str:
+        if self.sender_chat_id is not None:
+            return "group_sender_chat"
+        if self.is_admin:
+            return "admin"
+        return "user"
 
 
 class _SingleSessionStore:
@@ -89,12 +130,6 @@ async def process_spam_vote_callback(
         await answer_vote_rejected(callback_query, "Некорректные данные голосования")
         return ()
 
-    voter = getattr(callback_query, "from_user", None)
-    voter_user_id = getattr(voter, "id", None)
-    if not isinstance(voter_user_id, int) or voter_user_id < 1:
-        await answer_vote_rejected(callback_query, "Не удалось определить участника")
-        return ()
-
     existing = await repo.get_session(payload.vote_session_key)
     if existing is None:
         await answer_vote_rejected(callback_query, "Голосование не найдено")
@@ -103,11 +138,16 @@ async def process_spam_vote_callback(
         await answer_vote_rejected(callback_query, "Некорректные данные голосования")
         return ()
 
+    voter_context = await _resolve_voter_context(callback_query, bot, payload.telegram_chat_id)
+    if voter_context.voter_key is None:
+        await answer_vote_rejected(callback_query, "Не удалось определить участника")
+        return ()
+
     result, atomic_vote = await _cast_vote(
         repo=repo,
         existing=existing,
         payload=payload,
-        voter_user_id=voter_user_id,
+        voter_context=voter_context,
         created_at=created_at,
     )
 
@@ -126,7 +166,7 @@ async def process_spam_vote_callback(
             created_at=created_at,
             event_type="spam_vote_rejected",
             outcome="rejected_author_vote",
-            voter_user_id=voter_user_id,
+            voter_context=voter_context,
             choice=payload.choice,
         )
         _emit(audit_sink, event)
@@ -143,7 +183,7 @@ async def process_spam_vote_callback(
             outcome="rejected_closed_session"
             if result.outcome == "session_closed"
             else "expired",
-            voter_user_id=voter_user_id,
+            voter_context=voter_context,
             choice=payload.choice,
         )
         _emit(audit_sink, event)
@@ -160,7 +200,7 @@ async def process_spam_vote_callback(
         created_at=created_at,
         event_type="spam_vote_recorded",
         outcome="vote_changed" if result.outcome == "changed" else "vote_accepted",
-        voter_user_id=voter_user_id,
+        voter_context=voter_context,
         choice=payload.choice,
     )
     events.append(vote_event)
@@ -188,7 +228,7 @@ async def process_spam_vote_callback(
             created_at=created_at,
             event_type="spam_vote_resolved",
             outcome=saved_session.status,
-            voter_user_id=voter_user_id,
+            voter_context=voter_context,
             choice=payload.choice,
         )
         events.append(resolved_event)
@@ -202,14 +242,18 @@ async def _cast_vote(
     repo: Any,
     existing: Any,
     payload: SpamVoteCallbackPayload,
-    voter_user_id: int,
+    voter_context: _VoterContext,
     created_at: datetime,
 ) -> tuple[SpamVoteSessionResult, bool]:
     if hasattr(repo, "cast_vote"):
         return (
             await repo.cast_vote(
                 payload.vote_session_key,
-                voter_telegram_user_id=voter_user_id,
+                voter_telegram_user_id=voter_context.telegram_user_id,
+                sender_chat_id=voter_context.sender_chat_id,
+                display_name=voter_context.display_name,
+                is_admin=voter_context.is_admin,
+                is_privileged=voter_context.is_privileged,
                 choice=payload.choice,
                 voted_at=created_at,
             ),
@@ -221,7 +265,11 @@ async def _cast_vote(
         cast_spam_vote(
             CastSpamVoteCommand(
                 vote_session_key=payload.vote_session_key,
-                voter_telegram_user_id=voter_user_id,
+                voter_telegram_user_id=voter_context.telegram_user_id,
+                sender_chat_id=voter_context.sender_chat_id,
+                display_name=voter_context.display_name,
+                is_admin=voter_context.is_admin,
+                is_privileged=voter_context.is_privileged,
                 choice=payload.choice,
             ),
             store,
@@ -252,6 +300,87 @@ def _callback_matches_session(
     if voting_message_id is not None and callback_message_id != voting_message_id:
         return False
     return True
+
+
+async def _resolve_voter_context(
+    callback_query: Any,
+    bot: Any,
+    chat_id: int,
+) -> _VoterContext:
+    sender_chat = getattr(callback_query, "sender_chat", None)
+    sender_chat_id = getattr(sender_chat, "id", None)
+    if isinstance(sender_chat_id, int):
+        return _VoterContext(
+            telegram_user_id=None,
+            sender_chat_id=sender_chat_id,
+            display_name=_sender_chat_display_name(sender_chat),
+            is_admin=False,
+        )
+
+    voter = getattr(callback_query, "from_user", None)
+    voter_user_id = getattr(voter, "id", None)
+    if voter_user_id == GROUP_ANONYMOUS_BOT_USER_ID:
+        message = getattr(callback_query, "message", None)
+        chat = getattr(message, "chat", None)
+        return _VoterContext(
+            telegram_user_id=None,
+            sender_chat_id=chat_id,
+            display_name=getattr(chat, "title", None),
+            is_admin=False,
+        )
+
+    if not isinstance(voter_user_id, int) or voter_user_id < 1:
+        return _VoterContext(
+            telegram_user_id=None,
+            sender_chat_id=None,
+            display_name=None,
+            is_admin=False,
+        )
+
+    return _VoterContext(
+        telegram_user_id=voter_user_id,
+        sender_chat_id=None,
+        display_name=_user_display_name(voter),
+        is_admin=await _is_voter_admin(bot, chat_id, voter_user_id),
+    )
+
+
+async def _is_voter_admin(bot: Any, chat_id: int, user_id: int) -> bool:
+    getter = getattr(bot, "get_chat_member", None)
+    if not callable(getter):
+        return False
+    try:
+        member = await getter(chat_id, user_id)
+    except Exception:
+        logger.exception(
+            "Failed to check spam vote voter admin status chat_id=%s user_id=%s",
+            chat_id,
+            user_id,
+        )
+        return False
+    return status_has_admin_rights(getattr(member, "status", None))
+
+
+def _user_display_name(user: Any) -> str | None:
+    username = getattr(user, "username", None)
+    if isinstance(username, str) and username.strip():
+        username = username.strip()
+        return username if username.startswith("@") else f"@{username}"
+    full_name = getattr(user, "full_name", None)
+    if isinstance(full_name, str) and full_name.strip():
+        return full_name.strip()
+    return None
+
+
+def _sender_chat_display_name(sender_chat: Any) -> str | None:
+    username = getattr(sender_chat, "username", None)
+    if isinstance(username, str) and username.strip():
+        username = username.strip()
+        return username if username.startswith("@") else f"@{username}"
+    title = getattr(sender_chat, "title", None)
+    if isinstance(title, str) and title.strip():
+        return title.strip()
+    return None
 
 
 async def _apply_resolution_actions(
@@ -418,10 +547,11 @@ def _vote_event(
     created_at: datetime,
     event_type: str,
     outcome: str,
-    voter_user_id: int | None = None,
+    voter_context: _VoterContext | None = None,
     choice: str | None = None,
 ) -> AuditEvent:
-    suffix = f"{event_type}:{voter_user_id or 'system'}:{created_at.timestamp():.0f}"
+    voter_key = voter_context.voter_key if voter_context is not None else None
+    suffix = f"{event_type}:{voter_key or 'system'}:{created_at.timestamp():.0f}"
     event: AuditEvent = {
         "id": (
             f"spam-vote-event:{session.target_message.telegram_chat_id}:"
@@ -440,10 +570,19 @@ def _vote_event(
         "not_spam_count": session.votes.not_spam_count,
         "outcome": outcome,
     }
-    if voter_user_id is not None:
-        event["voter_user_id"] = voter_user_id
+    if voter_context is not None:
+        if voter_context.telegram_user_id is not None:
+            event["voter_user_id"] = voter_context.telegram_user_id
+        if voter_context.sender_chat_id is not None:
+            event["voter_sender_chat_id"] = voter_context.sender_chat_id
+        if voter_context.voter_key is not None:
+            event["voter_key"] = voter_context.voter_key
+        event["voter_kind"] = voter_context.voter_kind
+        event["is_privileged_vote"] = voter_context.is_privileged
     if choice is not None:
         event["choice"] = choice
+    if getattr(session, "resolution_reason", None) is not None:
+        event["resolution_reason"] = session.resolution_reason
     if session.resolution_action_status is not None:
         event["resolution_action_status"] = session.resolution_action_status
     if (

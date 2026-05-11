@@ -19,8 +19,9 @@ The spec-layer now also covers a first safety and reputation expansion: global p
   - participant relationship and game mechanics;
   - admin configuration and observability.
 - Use cheaper LLM classification for anti-spam decisions without forcing the conversation assistant onto the same model.
-- Reward useful participants through simple global karma signals based on reply thank-you messages.
+- Reward useful participants through simple global karma signals based on reply thank-you messages and supported Telegram reactions.
 - Let the community resolve uncertain spam decisions through inline voting before severe actions are applied.
+- Let participants manually report a replied-to message as suspected spam and start the same community voting workflow without counting the report as a vote.
 - Keep public anti-spam messages privacy-conscious by naming the author and probability without quoting the original message.
 - Limit repeated participant-to-assistant calls in group chats so one participant cannot turn the group assistant into a long one-on-one dialogue.
 - Avoid premature infrastructure complexity in the MVP.
@@ -33,9 +34,8 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - No direct-message product surface unless it is explicitly promoted into scope later.
 - No voice, image, payment, or external knowledge-base product contract in the initial L1 core.
 - No generic shared business engine unless at least two vertical slices need the same rule and its contract is stable.
-- No Telegram reaction-based reputation in the first reputation expansion.
 - Keep anti-spam settings minimal: group admins may use `/banreport on|off`, `/banlevel <percent>`, and `/voteforbanlevel <percent>`; model selection remains configuration/environment driven.
-- No rating anti-farming limits beyond idempotency of one processed thank-you reply event.
+- No rating anti-farming limits beyond idempotency of one processed thank-you reply event and one processed reaction signal per actor/message/reaction kind.
 
 ## Constraints
 
@@ -80,7 +80,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 | ID | Status | Question | Why it blocks progress |
 | --- | --- | --- | --- |
 | L0-Q1 | resolved | Which 2-3 vertical slices should be treated as the L1 core for the next spec iteration? Answer: `conversation_assistant`, `admin_control`, `anti_spam`. | L1 core schemas and contracts must be limited. Choosing too many slices now will make the spec-layer broad and unstable. |
-| L0-Q2 | resolved | Should the first reputation expansion use Telegram reactions or only reply-based thanks? Answer: only reply-based thanks. | The rating event source determines Telegram update requirements and idempotency keys. |
+| L0-Q2 | resolved | Should the first reputation expansion use Telegram reactions or only reply-based thanks? Answer: reply-based thanks plus supported Telegram reactions. | The rating event source determines Telegram update requirements and idempotency keys. |
 | L0-Q3 | resolved | Should anti-spam inspect every message or only selected users? Answer: inspect every message from non-admin, non-bot users with global karma `<= 0`; inspect positive-karma users only when deterministic high-risk signals fire. | This controls cost, latency, and false-positive exposure. |
 | L0-Q4 | resolved | Should spam voting be required for uncertain decisions and what happens on confirmed spam? Answer: uncertain decisions use inline voting; confirmed spam deletes the message and permanently bans the author. | This defines the observable safety workflow and Telegram permission requirements. |
 

@@ -9,12 +9,17 @@ from src.slices.participant_reputation.domain.reputation_policy import (
     build_reaction_reputation_event_key,
     build_reputation_event_key,
     is_thank_you_text,
+    normalize_reputation_reaction_emoji,
     normalize_thank_you_text,
 )
 
 
-ReputationOutcome = Literal["karma_incremented", "duplicate_event"]
-ReputationEventType = Literal["reply_thanks_processed", "reaction_thumbs_up_processed"]
+ReputationOutcome = Literal["karma_incremented", "karma_decremented", "duplicate_event"]
+ReputationEventType = Literal[
+    "reply_thanks_processed",
+    "reaction_thumbs_up_processed",
+    "reaction_thumbs_down_processed",
+]
 
 
 @dataclass(frozen=True)
@@ -49,7 +54,7 @@ class ReputationEvent:
     actor_user_id: int
     target_user_id: int
     normalized_text: str
-    karma_delta: Literal[0, 1]
+    karma_delta: Literal[-1, 0, 1]
     outcome: ReputationOutcome
     replied_message_id: int | None = None
 
@@ -136,7 +141,7 @@ def process_reply_thanks(
         outcome="karma_incremented",
         karma_delta=1,
     )
-    reputation = _increment_reputation(
+    reputation = _apply_reputation_delta(
         existing=store.get_participant_reputation(command.replied_author_user_id),
         telegram_user_id=command.replied_author_user_id,
         event=event,
@@ -152,7 +157,17 @@ def process_reaction_thumbs_up(
     *,
     now: datetime | None = None,
 ) -> ReputationProcessingResult:
-    if not _is_eligible_reaction_thumbs_up(command):
+    return process_reaction_reputation(command, store, now=now)
+
+
+def process_reaction_reputation(
+    command: ReactionThankYouCommand,
+    store: ParticipantReputationStore,
+    *,
+    now: datetime | None = None,
+) -> ReputationProcessingResult:
+    normalized_reaction = normalize_reputation_reaction_emoji(command.emoji)
+    if normalized_reaction is None or not _is_eligible_reaction(command):
         return ReputationProcessingResult(event=None, reputation=None)
 
     created_at = now or datetime.now(timezone.utc)
@@ -160,6 +175,11 @@ def process_reaction_thumbs_up(
         command.telegram_chat_id,
         command.telegram_message_id,
         command.actor_user_id,
+        normalized_reaction,
+    )
+    karma_delta = _reaction_karma_delta(normalized_reaction)
+    outcome: ReputationOutcome = (
+        "karma_incremented" if karma_delta > 0 else "karma_decremented"
     )
 
     if store.has_reputation_event(event_key):
@@ -168,6 +188,7 @@ def process_reaction_thumbs_up(
                 command=command,
                 event_key=event_key,
                 created_at=created_at,
+                normalized_reaction=normalized_reaction,
                 outcome="duplicate_event",
                 karma_delta=0,
             ),
@@ -178,10 +199,11 @@ def process_reaction_thumbs_up(
         command=command,
         event_key=event_key,
         created_at=created_at,
-        outcome="karma_incremented",
-        karma_delta=1,
+        normalized_reaction=normalized_reaction,
+        outcome=outcome,
+        karma_delta=karma_delta,
     )
-    reputation = _increment_reputation(
+    reputation = _apply_reputation_delta(
         existing=store.get_participant_reputation(command.target_author_user_id),
         telegram_user_id=command.target_author_user_id,
         event=event,
@@ -203,7 +225,7 @@ def _is_eligible_reply_thanks(command: ReplyThankYouCommand) -> bool:
     )
 
 
-def _is_eligible_reaction_thumbs_up(command: ReactionThankYouCommand) -> bool:
+def _is_eligible_reaction(command: ReactionThankYouCommand) -> bool:
     return (
         command.conversation_mode_active
         and command.actor_user_id > 0
@@ -243,28 +265,39 @@ def _build_reaction_event(
     command: ReactionThankYouCommand,
     event_key: str,
     created_at: datetime,
+    normalized_reaction: str,
     outcome: ReputationOutcome,
-    karma_delta: Literal[0, 1],
+    karma_delta: Literal[-1, 0, 1],
 ) -> ReputationEvent:
+    reaction_token = normalized_reaction.replace("_", "-")
     return ReputationEvent(
         id=(
             f"reputation-event:{command.telegram_chat_id}:"
-            f"{command.telegram_message_id}:reaction-thumbs-up:{command.actor_user_id}"
+            f"{command.telegram_message_id}:reaction-{reaction_token}:"
+            f"{command.actor_user_id}"
         ),
         event_key=event_key,
-        event_type="reaction_thumbs_up_processed",
+        event_type=f"reaction_{normalized_reaction}_processed",
         created_at=created_at,
         telegram_chat_id=command.telegram_chat_id,
         source_message_id=command.telegram_message_id,
         actor_user_id=command.actor_user_id,
         target_user_id=command.target_author_user_id,
-        normalized_text="thumbs_up",
+        normalized_text=normalized_reaction,
         karma_delta=karma_delta,
         outcome=outcome,
     )
 
 
-def _increment_reputation(
+def _reaction_karma_delta(normalized_reaction: str) -> Literal[-1, 1]:
+    if normalized_reaction == "thumbs_up":
+        return 1
+    if normalized_reaction == "thumbs_down":
+        return -1
+    raise ValueError("unsupported reputation reaction")
+
+
+def _apply_reputation_delta(
     *,
     existing: ParticipantReputation | None,
     telegram_user_id: int,
@@ -274,7 +307,7 @@ def _increment_reputation(
     if existing is not None:
         return replace(
             existing,
-            karma=existing.karma + 1,
+            karma=existing.karma + event.karma_delta,
             source=source,
             updated_at=event.created_at,
             last_event_id=event.id,
@@ -290,7 +323,7 @@ def _increment_reputation(
             telegram_user_id=telegram_user_id,
         ),
         telegram_user_id=telegram_user_id,
-        karma=1,
+        karma=event.karma_delta,
         source=source,
         last_event_id=event.id,
     )

@@ -168,6 +168,7 @@ def make_closed_session(status, action):
     return make_session(
         status=status,
         closed_at=NOW,
+        resolution_reason="timeout" if status == "expired" else "vote_threshold",
         resolution_action=action,
         resolution_action_status="not_attempted",
     )

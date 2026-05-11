@@ -27,7 +27,7 @@ Read these first:
 | `spec/schemas/spam-vote-session-core.json` | Core schema for community spam voting. |
 | `spec/api/telegram-interface.yaml` | Public Telegram commands/messages interaction contract. |
 | `spec/errors/errors.yaml` | Shared error dictionary used by API contracts. |
-| `spec/policies/reputation-policy.md` | Stable rules for reply-based karma. |
+| `spec/policies/reputation-policy.md` | Stable rules for reply-based and reaction-based karma. |
 | `spec/policies/reputation-normalization-policy.md` | Stable normalization and dictionary matching rules for reply thank-you text. |
 | `spec/policies/anti-spam-policy.md` | Stable rules for spam thresholds, voting, actions, and audit retention. |
 | `spec/policies/model-output-policy.md` | Required strict JSON output contract for the cheap anti-spam classifier. |
@@ -36,7 +36,7 @@ Read these first:
 
 | Artifact | Purpose |
 | --- | --- |
-| `spec/events/reputation-event.json` | Audit event schema for processed reply thank-you reputation signals. |
+| `spec/events/reputation-event.json` | Audit event schema for processed reply thank-you and reaction reputation signals. |
 | `spec/events/spam-review-event.json` | Audit event schema for spam review completion, skip, or classifier failure. |
 | `spec/events/spam-vote-event.json` | Audit event schema for spam vote start, vote changes, rejections, resolutions, and expiration. |
 | `spec/events/spam-action-event.json` | Audit event schema for Telegram-visible anti-spam actions and failures. |

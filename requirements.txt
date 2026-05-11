@@ -2,3 +2,5 @@ aiogram
 aiosqlite
 python-dotenv
 aiohttp
+PyYAML
+pytest

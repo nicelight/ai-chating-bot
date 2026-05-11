@@ -11,6 +11,7 @@ from src.contracts import (
 )
 from src.slices.anti_spam.application.spam_vote_sessions import (
     SpamVoteSessionResult,
+    resolve_spam_vote_session_by_privileged_vote,
     resolve_spam_vote_session,
 )
 from src.slices.anti_spam.infrastructure.spam_vote_mapping import (
@@ -217,10 +218,18 @@ class SpamVoteSessionRepository:
         self,
         vote_session_key: str,
         *,
-        voter_telegram_user_id: int,
+        voter_telegram_user_id: int | None = None,
+        sender_chat_id: int | None = None,
+        display_name: str | None = None,
+        is_admin: bool = False,
+        is_privileged: bool = False,
         choice: str,
         voted_at: datetime,
     ) -> SpamVoteSessionResult:
+        storage_voter_id = _storage_voter_id(
+            voter_telegram_user_id=voter_telegram_user_id,
+            sender_chat_id=sender_chat_id,
+        )
         async with aiosqlite.connect(self.database_path) as db:
             await db.execute("PRAGMA foreign_keys = ON;")
             await db.execute("BEGIN IMMEDIATE;")
@@ -250,12 +259,16 @@ class SpamVoteSessionRepository:
                     closed_at=voted_at,
                     status="expired",
                     resolution_action="delete_vote_expired",
+                    resolution_reason="timeout",
                 )
                 await _update_session_resolution(db, expired)
                 await db.commit()
                 return SpamVoteSessionResult(outcome="expired", session=expired)
 
-            if voter_telegram_user_id == session.author.telegram_user_id:
+            if (
+                voter_telegram_user_id is not None
+                and voter_telegram_user_id == session.author.telegram_user_id
+            ):
                 await db.commit()
                 return SpamVoteSessionResult(
                     outcome="rejected_author",
@@ -268,7 +281,7 @@ class SpamVoteSessionRepository:
                 FROM SpamVotes
                 WHERE vote_session_key = ? AND voter_telegram_user_id = ?
                 """,
-                (vote_session_key, voter_telegram_user_id),
+                (vote_session_key, storage_voter_id),
             )
             previous_row = await previous_cursor.fetchone()
             if previous_row is None:
@@ -283,6 +296,15 @@ class SpamVoteSessionRepository:
                 vote_session_key,
                 SpamVote(
                     telegram_user_id=voter_telegram_user_id,
+                    sender_chat_id=sender_chat_id,
+                    display_name=display_name,
+                    voter_kind="group_sender_chat"
+                    if sender_chat_id is not None
+                    else "admin"
+                    if is_admin
+                    else "user",
+                    is_admin=is_admin,
+                    is_privileged=is_privileged,
                     choice=choice,
                     voted_at=voted_at,
                 ),
@@ -291,7 +313,17 @@ class SpamVoteSessionRepository:
                 row,
                 await _fetch_votes(db, vote_session_key),
             )
-            resolved = resolve_spam_vote_session(voted_session, now=voted_at)
+            if is_privileged:
+                resolved = resolve_spam_vote_session_by_privileged_vote(
+                    voted_session,
+                    choice=choice,
+                    voter_telegram_user_id=voter_telegram_user_id,
+                    sender_chat_id=sender_chat_id,
+                    display_name=display_name,
+                    resolved_at=voted_at,
+                )
+            else:
+                resolved = resolve_spam_vote_session(voted_session, now=voted_at)
             if resolved.status != voted_session.status:
                 await _update_session_resolution(db, resolved)
             await db.commit()
@@ -413,6 +445,7 @@ def _close_session_for_vote(
     closed_at: datetime,
     status: str,
     resolution_action: str,
+    resolution_reason: str,
 ) -> SpamVoteSession:
     from dataclasses import replace
 
@@ -420,10 +453,23 @@ def _close_session_for_vote(
         session,
         status=status,
         closed_at=closed_at,
+        resolution_reason=resolution_reason,
         resolution_action=resolution_action,
         resolution_action_status="not_attempted",
         failure_error_code=None,
     )
+
+
+def _storage_voter_id(
+    *,
+    voter_telegram_user_id: int | None,
+    sender_chat_id: int | None,
+) -> int:
+    if voter_telegram_user_id is not None:
+        return voter_telegram_user_id
+    if sender_chat_id is not None:
+        return sender_chat_id
+    raise ValueError("voter_telegram_user_id or sender_chat_id is required")
 
 
 async def _fetch_votes(

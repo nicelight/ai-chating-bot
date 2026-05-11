@@ -79,12 +79,17 @@ def reaction_debug_payload(reactions: Any) -> tuple[str, ...]:
 
 
 def reputation_confirmation_text(result: Any) -> str | None:
-    """Build public confirmation only for a fresh reputation increment."""
+    """Build public confirmation only for a fresh reputation change."""
     event = getattr(result, "event", None)
-    if event is None or getattr(event, "outcome", None) != "karma_incremented":
+    outcome = getattr(event, "outcome", None)
+    if event is None or outcome not in {"karma_incremented", "karma_decremented"}:
         return None
     reputation = getattr(result, "reputation", None)
     karma = getattr(reputation, "karma", None)
+    if outcome == "karma_decremented":
+        if isinstance(karma, int):
+            return f"Репутация понижена: -1. Текущая карма: {karma}."
+        return "Репутация понижена: -1."
     if isinstance(karma, int):
         return f"Репутация повышена: +1. Текущая карма: {karma}."
     return "Репутация повышена: +1."

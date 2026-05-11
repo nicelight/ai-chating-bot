@@ -120,6 +120,21 @@ class ReputationEventValidationTests(unittest.TestCase):
 
         self.assertEqual(event.event_type, "reaction_thumbs_up_processed")
 
+    def test_accepts_reaction_thumbs_down_event(self):
+        event = make_reputation_event(
+            event_key=(
+                f"telegram-group:{CHAT_ID}:message:{MESSAGE_ID}:"
+                "reputation-event:reaction-thumbs-down:42"
+            ),
+            event_type="reaction_thumbs_down_processed",
+            normalized_text="thumbs_down",
+            karma_delta=-1,
+            outcome="karma_decremented",
+            replied_message_id=None,
+        )
+
+        self.assertEqual(event.event_type, "reaction_thumbs_down_processed")
+
     def test_rejects_schema_drift(self):
         invalid_values = (
             {"id": "bad id"},
@@ -144,6 +159,7 @@ class ReputationEventValidationTests(unittest.TestCase):
             {"karma_delta": 2},
             {"outcome": "unknown"},
             {"karma_delta": 0, "outcome": "karma_incremented"},
+            {"karma_delta": 0, "outcome": "karma_decremented"},
             {"karma_delta": 1, "outcome": "duplicate_event"},
         )
 
@@ -214,15 +230,28 @@ class SpamReviewEventValidationTests(unittest.TestCase):
 class SpamVoteEventValidationTests(unittest.TestCase):
     def test_accepts_valid_vote_and_failed_resolution_events(self):
         recorded = make_spam_vote_event()
+        already_started = make_spam_vote_event(
+            id="spam-vote-event-duplicate-start",
+            event_key=(
+                f"telegram-group:{CHAT_ID}:message:{MESSAGE_ID}:"
+                "spam-vote-event:spam_vote_started:system"
+            ),
+            event_type="spam_vote_started",
+            voter_user_id=None,
+            choice=None,
+            outcome="vote_already_started",
+        )
         failed_resolution = make_spam_vote_event(
             id="spam-vote-event-2",
             event_type="spam_vote_resolved",
             outcome="resolved_spam",
+            resolution_reason="vote_threshold",
             resolution_action_status="failed_missing_permissions",
             failure_error_code="E503_TELEGRAM_PERMISSION_MISSING",
         )
 
         self.assertEqual(recorded.choice, "spam")
+        self.assertEqual(already_started.outcome, "vote_already_started")
         self.assertEqual(failed_resolution.outcome, "resolved_spam")
 
     def test_rejects_invalid_fields_and_requires_failed_resolution_code(self):

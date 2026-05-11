@@ -72,6 +72,7 @@ _SPAM_REVIEW_HIGH_RISK_SIGNALS = {
     "contains_telegram_invite",
     "repeated_same_text_by_author_within_10_min",
     "contains_scam_keyword",
+    "mostly_non_cyrillic_latin",
 }
 _LLM_PROVIDER_ERROR = "E502_LLM_PROVIDER_ERROR"
 
@@ -113,12 +114,16 @@ class SpamReviewEligibility:
 
 @dataclass(frozen=True)
 class SpamClassifierReview:
-    provider: Literal["voidai"]
+    provider: Literal["voidai", "deterministic_policy"]
     model: str
     fallback_to_primary_model: bool | None = None
 
     def __post_init__(self) -> None:
-        validate_const("classifier.provider", self.provider, "voidai")
+        validate_enum(
+            "classifier.provider",
+            self.provider,
+            {"voidai", "deterministic_policy"},
+        )
         if not 1 <= len(self.model) <= 128:
             raise ValueError("classifier.model must be between 1 and 128 chars")
 

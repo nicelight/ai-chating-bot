@@ -148,6 +148,56 @@ class CastSpamVoteTests(unittest.TestCase):
         self.assertEqual(result.session.votes.voters, ())
         self.assertEqual(len(repository.saved_sessions), 1)
 
+    def test_admin_vote_resolves_session_immediately(self):
+        repository = InMemorySpamVoteSessionRepository()
+        repository.save_vote_session(make_session())
+
+        result = cast_spam_vote(
+            CastSpamVoteCommand(
+                vote_session_key=SESSION_KEY,
+                voter_telegram_user_id=7,
+                choice="spam",
+                is_admin=True,
+                is_privileged=True,
+            ),
+            repository,
+            now=NOW,
+        )
+
+        self.assertEqual(result.outcome, "recorded")
+        self.assertEqual(result.session.status, "resolved_spam")
+        self.assertEqual(result.session.votes.spam_count, 1)
+        self.assertEqual(result.session.resolution_reason, "privileged_vote")
+        self.assertEqual(
+            result.session.resolution_action,
+            "delete_message_and_ban_author",
+        )
+        self.assertEqual(result.session.privileged_resolution.voter_kind, "admin")
+
+    def test_group_sender_vote_resolves_session_immediately(self):
+        repository = InMemorySpamVoteSessionRepository()
+        repository.save_vote_session(make_session())
+
+        result = cast_spam_vote(
+            CastSpamVoteCommand(
+                vote_session_key=SESSION_KEY,
+                sender_chat_id=-1001234567890,
+                choice="not_spam",
+                is_privileged=True,
+            ),
+            repository,
+            now=NOW,
+        )
+
+        self.assertEqual(result.session.status, "resolved_not_spam")
+        self.assertEqual(result.session.votes.not_spam_count, 1)
+        self.assertEqual(result.session.resolution_reason, "privileged_vote")
+        self.assertEqual(result.session.resolution_action, "delete_vote_only")
+        self.assertEqual(
+            result.session.privileged_resolution.voter_kind,
+            "group_sender_chat",
+        )
+
     def test_unknown_and_closed_sessions_are_rejected_without_write(self):
         repository = InMemorySpamVoteSessionRepository()
         missing = cast_spam_vote(command(7, "spam"), repository, now=NOW)
@@ -155,6 +205,7 @@ class CastSpamVoteTests(unittest.TestCase):
         closed = make_session(
             status="resolved_not_spam",
             closed_at=NOW,
+            resolution_reason="vote_threshold",
             resolution_action="delete_vote_only",
             resolution_action_status="not_attempted",
         )

@@ -53,6 +53,10 @@ _THUMBS_UP_SKIN_TONES = frozenset(
     }
 )
 _EMOJI_VARIATION_SELECTORS = ("\ufe0e", "\ufe0f")
+_REACTION_SIGNAL_TOKENS = {
+    "thumbs_up": "thumbs-up",
+    "thumbs_down": "thumbs-down",
+}
 _THANK_YOU_TEXT_PHRASES = tuple(
     sorted(
         (phrase for phrase in THANK_YOU_DICTIONARY if phrase != "thumbs_up"),
@@ -106,20 +110,47 @@ def build_reaction_reputation_event_key(
     telegram_chat_id: int,
     telegram_message_id: int,
     actor_user_id: int,
+    reaction_signal: str = "thumbs_up",
 ) -> str:
     if actor_user_id < 1:
         raise ValueError("actor_user_id must be a positive Telegram user id")
+    try:
+        reaction_token = _REACTION_SIGNAL_TOKENS[reaction_signal]
+    except KeyError as exc:
+        raise ValueError("reaction_signal must be thumbs_up or thumbs_down") from exc
     return (
         f"{build_reputation_event_key(telegram_chat_id, telegram_message_id)}:"
-        f"reaction-thumbs-up:{actor_user_id}"
+        f"reaction-{reaction_token}:{actor_user_id}"
     )
 
 
 def is_thumbs_up_reaction_emoji(emoji: str) -> bool:
+    emoji = _strip_emoji_variation_selectors(emoji)
+    return _is_reaction_emoji_with_supported_skin_tone(emoji, "\U0001f44d")
+
+
+def is_thumbs_down_reaction_emoji(emoji: str) -> bool:
+    emoji = _strip_emoji_variation_selectors(emoji)
+    return _is_reaction_emoji_with_supported_skin_tone(emoji, "\U0001f44e")
+
+
+def normalize_reputation_reaction_emoji(emoji: str) -> str | None:
+    if is_thumbs_up_reaction_emoji(emoji):
+        return "thumbs_up"
+    if is_thumbs_down_reaction_emoji(emoji):
+        return "thumbs_down"
+    return None
+
+
+def _strip_emoji_variation_selectors(emoji: str) -> str:
     for selector in _EMOJI_VARIATION_SELECTORS:
         emoji = emoji.replace(selector, "")
+    return emoji
+
+
+def _is_reaction_emoji_with_supported_skin_tone(emoji: str, base: str) -> bool:
     return (
         len(emoji) in {1, 2}
-        and emoji.startswith("\U0001f44d")
+        and emoji.startswith(base)
         and emoji[1:] in _THUMBS_UP_SKIN_TONES
     )

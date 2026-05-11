@@ -4,7 +4,7 @@
   "title": "SpamVoteEvent",
   "type": "object",
   "x-compatibility": "backward",
-  "description": "Audit event emitted when a spam vote is accepted, changed, rejected, or resolved.",
+  "description": "Audit event emitted when a spam vote starts, is already started, is accepted, changed, rejected, expired, or resolved.",
   "required": [
     "id",
     "event_key",
@@ -80,6 +80,27 @@
       "type": "integer",
       "minimum": 1
     },
+    "voter_key": {
+      "type": "string",
+      "pattern": "^(user:[1-9][0-9]*|sender_chat:-?[1-9][0-9]*)$",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "voter_kind": {
+      "type": "string",
+      "enum": [
+        "user",
+        "admin",
+        "group_sender_chat"
+      ]
+    },
+    "voter_sender_chat_id": {
+      "type": "integer"
+    },
+    "is_privileged_vote": {
+      "type": "boolean",
+      "description": "True when the vote came from a Telegram group admin or group/sender_chat actor and immediately resolved the session."
+    },
     "choice": {
       "type": "string",
       "enum": [
@@ -99,6 +120,7 @@
       "type": "string",
       "enum": [
         "vote_started",
+        "vote_already_started",
         "vote_accepted",
         "vote_changed",
         "rejected_author_vote",
@@ -106,6 +128,15 @@
         "resolved_spam",
         "resolved_not_spam",
         "expired"
+      ]
+    },
+    "resolution_reason": {
+      "type": "string",
+      "description": "Optional diagnostic reason for a resolved or expired vote event. Privileged callback events should include privileged_vote when available, but durable session storage is not required to preserve it.",
+      "enum": [
+        "vote_threshold",
+        "privileged_vote",
+        "timeout"
       ]
     },
     "resolution_action_status": {
