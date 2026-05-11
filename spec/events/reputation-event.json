@@ -4,7 +4,7 @@
   "title": "ReputationEvent",
   "type": "object",
   "x-compatibility": "backward",
-  "description": "Audit event emitted when a reply-based or supported reaction reputation signal is processed.",
+  "description": "Audit event emitted when a reply-based, supported reaction, or manual admin adjustment reputation signal is processed.",
   "x-idempotent": true,
   "required": [
     "id",
@@ -35,7 +35,8 @@
       "then": {
         "properties": {
           "karma_delta": {
-            "const": 1
+            "type": "integer",
+            "minimum": 1
           }
         }
       }
@@ -54,7 +55,8 @@
       "then": {
         "properties": {
           "karma_delta": {
-            "const": -1
+            "type": "integer",
+            "maximum": -1
           }
         }
       }
@@ -88,17 +90,18 @@
     },
     "event_key": {
       "type": "string",
-      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event(?::reaction-(thumbs-up|thumbs-down):[1-9][0-9]*)?$",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event(?:(?::reaction-(thumbs-up|thumbs-down):[1-9][0-9]*)|(?::manual-karma-adjustment))?$",
       "minLength": 1,
       "maxLength": 200,
-      "description": "Idempotency key for one Telegram reply message, or for one user's supported reaction signal to one Telegram message."
+      "description": "Idempotency key for one Telegram reply message, one user's or group actor's supported reaction signal to one Telegram message, or one admin manual karma adjustment command."
     },
     "event_type": {
       "type": "string",
       "enum": [
         "reply_thanks_processed",
         "reaction_thumbs_up_processed",
-        "reaction_thumbs_down_processed"
+        "reaction_thumbs_down_processed",
+        "manual_karma_adjusted"
       ]
     },
     "created_at": {
@@ -111,16 +114,17 @@
     "source_message_id": {
       "type": "integer",
       "minimum": 1,
-      "description": "Telegram message id of the thank-you reply, or the reacted-to message for a reaction signal."
+      "description": "Telegram message id of the thank-you reply, the reacted-to message for a reaction signal, or the /carma command message for a manual adjustment."
     },
     "replied_message_id": {
       "type": "integer",
-      "minimum": 1
+      "minimum": 1,
+      "description": "Required for reply-based thank-you events and reply-form manual karma adjustments; absent for username-form manual karma adjustments."
     },
     "actor_user_id": {
       "type": "integer",
       "minimum": 1,
-      "description": "Telegram user id of the user who sent the thank-you reply or reaction."
+      "description": "Telegram user id of the user who sent the thank-you reply or reaction, or Telegram's GroupAnonymousBot service actor id for reactions made on behalf of the group."
     },
     "target_user_id": {
       "type": "integer",
@@ -134,11 +138,7 @@
     },
     "karma_delta": {
       "type": "integer",
-      "enum": [
-        -1,
-        0,
-        1
-      ]
+      "description": "Signed karma change. Duplicate events use 0; processed weighted reactions and manual admin adjustments may use any non-zero integer allowed by policy."
     },
     "outcome": {
       "type": "string",

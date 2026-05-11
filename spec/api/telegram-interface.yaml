@@ -303,7 +303,11 @@ components:
         telegram_chat_id:
           type: integer
         actor:
-          $ref: "#/components/schemas/TelegramUserActor"
+          $ref: "#/components/schemas/TelegramActor"
+          description: >
+            Public command initiator. For /report this may be a normal user or
+            Telegram's GroupAnonymousBot represented as the group actor; other
+            bot actors are rejected.
         reply_target:
           $ref: "#/components/schemas/ReportCommandTarget"
           description: Required when command is report.
@@ -362,6 +366,21 @@ components:
         - telegram_chat_id
         - actor
       additionalProperties: false
+      allOf:
+        - if:
+            properties:
+              command:
+                const: carma
+            required:
+              - command
+          then:
+            required:
+              - argument_text
+            anyOf:
+              - required:
+                  - reply_target
+              - required:
+                  - target_username
       properties:
         command:
           type: string
@@ -378,6 +397,7 @@ components:
             - banreport
             - banlevel
             - voteforbanlevel
+            - carma
         telegram_chat_id:
           type: integer
         actor:
@@ -389,6 +409,38 @@ components:
             Command payload. For /banreport this must be exactly `on` or `off`.
             For /banlevel and /voteforbanlevel this must be a whole percent
             from 0 to 100, and banlevel must remain greater than voteforbanlevel.
+            For /carma this must start with a signed non-zero integer such as
+            `+5` or `-5`; an optional second token may be a Telegram username
+            such as `@username`. There is no product-level maximum for the
+            absolute value.
+        reply_target:
+          $ref: "#/components/schemas/KarmaAdjustmentTarget"
+          description: Required when command is carma without a username.
+        target_username:
+          type: string
+          pattern: "^@[A-Za-z0-9_]{5,32}$"
+          description: Optional /carma target username. It must resolve from local bot data; Telegram username search is not required.
+
+    KarmaAdjustmentTarget:
+      type: object
+      required:
+        - telegram_chat_id
+        - telegram_message_id
+        - author
+      additionalProperties: false
+      properties:
+        telegram_chat_id:
+          type: integer
+        telegram_message_id:
+          type: integer
+          minimum: 1
+        author:
+          $ref: "#/components/schemas/TelegramUserActor"
+          description: >
+            The replied-to message author whose karma is adjusted. /carma
+            accepts only Telegram user-authored messages and rejects bot,
+            sender_chat, and group-authored messages. Target admin status does
+            not reject the command.
 
     AdminControlCommandResult:
       type: object
@@ -415,6 +467,9 @@ components:
           $ref: "../schemas/group-control-profile-core.json"
         conversation_session:
           $ref: "../schemas/conversation-session-core.json"
+        participant_reputation:
+          $ref: "../schemas/participant-reputation-core.json"
+          description: Present when /carma changes a participant's global karma.
 
     TelegramConversationMessage:
       type: object

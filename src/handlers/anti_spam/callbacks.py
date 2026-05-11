@@ -16,6 +16,7 @@ from src.infrastructure.telegram.moderation import (
     delete_message,
     permanently_ban_chat_member,
 )
+from src.infrastructure.telegram.actors import GROUP_ANONYMOUS_BOT_USER_ID
 from src.infrastructure.telegram.spam_voting import (
     SpamVoteCallbackPayload,
     answer_vote_accepted,
@@ -44,7 +45,6 @@ logger = logging.getLogger(__name__)
 router = Router()
 
 AuditSink = Callable[[AuditEvent], None]
-GROUP_ANONYMOUS_BOT_USER_ID = 1087968824
 
 
 class _VoterContext:

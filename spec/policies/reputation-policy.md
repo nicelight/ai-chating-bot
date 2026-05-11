@@ -15,7 +15,9 @@ The v1 rating sources are:
 - a reply message that expresses thanks to the author of the replied-to message;
 - a standalone thumbs-up reply text to a message;
 - a newly added Telegram thumbs-up reaction to a known message author;
-- a newly added Telegram thumbs-down reaction to a known message author.
+- a newly added Telegram thumbs-down reaction to a known message author;
+- an admin `/carma +N` or `/carma -N` command sent in reply to the target user's message;
+- an admin `/carma +N @username` or `/carma -N @username` command when the username can be resolved to a locally known Telegram user id.
 
 ## Thank-You Dictionary
 
@@ -35,17 +37,48 @@ Long or ambiguous phrases are not model-classified in v1. If the normalized repl
 
 ## Karma Rule
 
-One processed thank-you reply or thumbs-up reaction increments the target message author's global karma by `+1`.
+One processed thank-you reply increments the target message author's global karma by `+1`.
 
-One processed thumbs-down reaction decrements the target message author's global karma by `-1`.
+Reaction-based karma depends on the reaction actor and reaction signal:
+
+| Actor condition | Thumbs-up reaction | Thumbs-down reaction |
+| --- | ---: | ---: |
+| Same concrete user as the target message author | ignored | ignored |
+| Non-admin actor with global karma `< 0` | ignored | ignored |
+| Non-admin actor with global karma `0` | ignored | `-1` |
+| Non-admin actor with global karma `1..50` | `+1` | `-1` |
+| Non-admin actor with global karma `> 50` | `+2` | `-2` |
+| Group admin actor | `+3` | `-1` |
+| Group actor / anonymous admin actor | `+3` | `-1` |
+
+Self-reaction rejection has highest precedence for concrete Telegram users. Admin and group-actor weights apply before ordinary actor-karma thresholds.
+
+An admin `/carma +N` command increments the target user's global karma by `N`.
+
+An admin `/carma -N` command decrements the target user's global karma by `N`.
+
+`/carma +N` and `/carma -N` without a username require a reply to the target user's message.
+
+`/carma +N @username` and `/carma -N @username` do not require a reply, but must resolve `@username` from local bot data to a Telegram user id. Telegram Bot API username search is not a product requirement; if the username is unknown locally, the command must be rejected with guidance to use the reply form.
+
+`/carma` has no product-level maximum for `N`; the command payload must still start with a non-zero signed integer.
 
 Karma is global by `telegram_user_id`, not scoped to a group.
 
-Self-thanks and self-reactions are allowed in v1: if the actor replies to their own message with a dictionary thank-you phrase or reacts to their own message with a supported reaction, the event changes their own global karma.
+Self-thanks are allowed in v1: if the actor replies to their own message with a dictionary thank-you phrase, the event changes their own global karma.
+
+Self-reactions are ignored and must not change karma.
 
 If the replied-to or reacted-to message has no normal Telegram user author, no reputation event is produced.
 
-Anti-farming limits are intentionally out of scope in v1. The required guard is idempotency: the same Telegram reply message must not produce more than one karma increment, and the same user's same reaction signal to the same Telegram message must not produce more than one karma change.
+Reply-form `/carma` may target only messages authored by Telegram user actors. Messages authored by bots or sender_chat/group actors must be rejected and must not change karma. The target author's admin status is not a rejection criterion for `/carma`.
+
+Telegram reactions made on behalf of the group are accepted as group-actor
+reaction signals. Telegram does not expose the concrete anonymous admin behind
+that reaction, so the group reaction uses Telegram's `GroupAnonymousBot` service
+actor id for idempotency and audit event actor fields.
+
+Anti-farming limits are intentionally out of scope in v1. The required guard is idempotency: the same Telegram reply message must not produce more than one karma increment, the same user's or group actor's same reaction signal to the same Telegram message must not produce more than one karma change, and the same `/carma` command message must not produce more than one manual adjustment.
 
 Spam and not-spam decisions do not change karma.
 

@@ -73,17 +73,21 @@ For users with global karma `> 0` and a deterministic high-risk signal:
 
 `/report` starts the standard spam voting workflow for the replied-to message.
 
+`/report` may be initiated by a normal Telegram user or by Telegram's
+`GroupAnonymousBot` actor when an anonymous admin sends the command on behalf of
+the group. Other bot actors must be rejected as report initiators.
+
 `/report` may report only messages authored by normal Telegram users. Messages authored by Telegram admins, bots, anonymous admins, or channel-style group/sender_chat actors must be rejected and must not start voting.
 
 The report command does not run the cheap spam classifier and does not use or display a spam probability.
 
-The report initiator's vote is not counted when the vote session is created. The report initiator may later vote through the same inline keyboard as other eligible participants.
+The report initiator's vote is not counted when the vote session is created. A normal-user report initiator may later vote through the same inline keyboard as other eligible participants. An anonymous group-admin initiator is represented as the group actor until a concrete user votes through Telegram.
 
 ## Public Messages
 
 Public anti-spam messages name the message author and spam probability, but must not quote the reviewed message text.
 
-Manual report voting messages name the report initiator instead of showing a spam probability.
+Manual report voting messages name the report initiator instead of showing a spam probability. For anonymous group-admin reports, the initiator name is the group title.
 
 The admin command `/banreport off` disables the public auto-ban warning for future automatic spam bans in the group.
 
@@ -108,6 +112,13 @@ Manual report voting warning:
 
 ```text
 Пользователь {reporter_display_name} пожаловался на сообщение пользователя {display_name}.
+Подтвердите: это спам?
+```
+
+Manual report voting warning for anonymous group-admin reports:
+
+```text
+Группа {group_display_name} пожаловалась на сообщение пользователя {display_name}.
 Подтвердите: это спам?
 ```
 

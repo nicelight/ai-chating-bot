@@ -12,7 +12,7 @@ L0 goal: Prepare the specification model for AI anti-spam.
 -> L1 schema: `spec/schemas/spam-assessment-core.json`
 -> Why critical: Anti-spam needs an explicit observable decision object before implementation, moderation, or game effects can safely depend on it.
 
-L0 goal: Reward useful participants through simple global karma signals based on reply thank-you messages and supported Telegram reactions.
+L0 goal: Reward useful participants through global karma signals based on reply thank-you messages, supported Telegram reactions, and explicit admin adjustments.
 -> L1 schema: `spec/schemas/participant-reputation-core.json`
 -> L1 policy: `spec/policies/reputation-policy.md`, `spec/policies/reputation-normalization-policy.md`
 -> L1 event: `spec/events/reputation-event.json`

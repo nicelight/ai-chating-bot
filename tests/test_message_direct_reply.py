@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from src.handlers.conversation import messages
+from src.infrastructure.telegram.actors import GROUP_ANONYMOUS_BOT_USER_ID
 
 
 CHAT_ID = -1001234567890
@@ -596,6 +597,8 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
             reaction_update,
             target_author_user_id=AUTHOR_ID,
             conversation_mode_active=True,
+            actor_is_admin=False,
+            actor_is_group_actor=False,
         )
         send_chunks.assert_awaited_once_with(
             bot,
@@ -651,6 +654,8 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
             reaction_update,
             target_author_user_id=AUTHOR_ID,
             conversation_mode_active=True,
+            actor_is_admin=False,
+            actor_is_group_actor=False,
         )
         send_chunks.assert_awaited_once_with(
             bot,
@@ -682,9 +687,23 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         process_reaction.assert_not_awaited()
 
-    async def test_reaction_from_group_actor_without_user_is_skipped(self):
+    async def test_reaction_from_group_actor_without_user_counts_for_reputation(self):
         bot = FakeBot()
         state = FakeState()
+        state.storage.set_chat_data(
+            bot,
+            CHAT_ID,
+            {
+                "history": [
+                    {
+                        "role": "user",
+                        "content": "Test User: useful answer",
+                        "author_id": AUTHOR_ID,
+                        "message_id": 55,
+                    }
+                ]
+            },
+        )
         reaction_update = make_reaction_update(
             user=None,
             actor_chat=SimpleNamespace(id=CHAT_ID),
@@ -693,17 +712,38 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         reaction_update.user = None
 
         with (
-            patch.object(messages, "get_or_create_group", AsyncMock()) as get_group,
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings()),
+            ),
             patch.object(
                 messages,
                 "process_reaction_reputation_signal",
-                AsyncMock(),
+                AsyncMock(
+                    return_value=SimpleNamespace(
+                        processed=True,
+                        event=SimpleNamespace(outcome="karma_incremented"),
+                        reputation=SimpleNamespace(karma=3),
+                    )
+                ),
             ) as process_reaction,
+            patch.object(messages, "send_text_in_chunks", AsyncMock()),
         ):
             await messages.handle_group_message_reaction(reaction_update, bot, state)
 
-        get_group.assert_not_called()
-        process_reaction.assert_not_awaited()
+        process_reaction.assert_awaited_once_with(
+            reaction_update,
+            target_author_user_id=AUTHOR_ID,
+            conversation_mode_active=True,
+            actor_is_admin=True,
+            actor_is_group_actor=True,
+        )
+        self.assertEqual(
+            messages.reputation_reaction_actor_user_id(reaction_update),
+            GROUP_ANONYMOUS_BOT_USER_ID,
+        )
 
     async def test_thumbs_up_reaction_without_history_author_is_skipped(self):
         bot = FakeBot()

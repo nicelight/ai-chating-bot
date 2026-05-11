@@ -87,6 +87,36 @@
       "scope": "api",
       "type": "add",
       "description": "Added public /raiting command for top global karma and caller karma."
+    },
+    {
+      "scope": "api",
+      "type": "update",
+      "description": "Allowed /report initiation by Telegram's GroupAnonymousBot actor while keeping report targets limited to normal non-admin users."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Allowed group-actor Telegram reactions to affect participant reputation using the GroupAnonymousBot service actor id for idempotency."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified weighted reaction karma rules by actor karma/admin status and ignored self-reactions."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Specified admin /carma +N and /carma -N reply command for manual participant karma adjustments without a product-level maximum."
+    },
+    {
+      "scope": "events",
+      "type": "update",
+      "description": "Expanded ReputationEvent to support weighted reaction deltas and manual karma adjustment events."
+    },
+    {
+      "scope": "api",
+      "type": "update",
+      "description": "Allowed admin /carma adjustments by locally known @username without requiring a reply."
     }
   ],
   "semver_policy": {

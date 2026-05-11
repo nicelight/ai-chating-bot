@@ -19,7 +19,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
   - participant relationship and game mechanics;
   - admin configuration and observability.
 - Use cheaper LLM classification for anti-spam decisions without forcing the conversation assistant onto the same model.
-- Reward useful participants through simple global karma signals based on reply thank-you messages and supported Telegram reactions.
+- Reward useful participants through global karma signals based on reply thank-you messages, weighted Telegram reactions, and explicit admin adjustments.
 - Let the community resolve uncertain spam decisions through inline voting before severe actions are applied.
 - Let participants manually report a replied-to message as suspected spam and start the same community voting workflow without counting the report as a vote.
 - Keep public anti-spam messages privacy-conscious by naming the author and probability without quoting the original message.
@@ -35,7 +35,8 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - No voice, image, payment, or external knowledge-base product contract in the initial L1 core.
 - No generic shared business engine unless at least two vertical slices need the same rule and its contract is stable.
 - Keep anti-spam settings minimal: group admins may use `/banreport on|off`, `/banlevel <percent>`, and `/voteforbanlevel <percent>`; model selection remains configuration/environment driven.
-- No rating anti-farming limits beyond idempotency of one processed thank-you reply event and one processed reaction signal per actor/message/reaction kind.
+- Reputation controls remain simple: group admins may use `/carma +N`, `/carma -N`, `/carma +N @username`, and `/carma -N @username` as explicit adjustments, with no product-level maximum for `N`.
+- No rating anti-farming limits beyond self-reaction rejection, actor-karma reaction gates, admin reaction weights, idempotency of one processed thank-you reply event, and one processed reaction signal per actor/message/reaction kind.
 
 ## Constraints
 
@@ -70,7 +71,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - SQLite and in-memory FSM storage are adequate for the current MVP, but future multi-process deployment could require a deliberate persistence decision.
 - Anti-spam and moderation may create user trust and false-positive risks if decision reasons and admin override paths are not specified early.
 - Game mechanics can distort group behaviour if incentives, abuse prevention, and reset/appeal rules are not specified.
-- Global karma can be farmed because the first version intentionally allows repeated thank-you events.
+- Global karma can still be farmed because reply thank-you events remain intentionally simple, although self-reactions, negative-karma reaction actors, and duplicate reaction signals are gated.
 - Storing audit text increases privacy and operational risk; retention and access discipline are required.
 - Auto-ban for low-karma users can create false-positive harm if model output is malformed or Telegram permissions are missing.
 - A per-user assistant-call lockout can suppress legitimate follow-up questions if the cap window is too aggressive or if day-boundary semantics are unclear to users.
@@ -101,7 +102,7 @@ The next specification expansion adds:
 - `participant_reputation` as a narrow reputation slice for global karma;
 - expanded `anti_spam` for cheap-model spam review, audit, and inline voting.
 
-These capabilities remain gated by conversation mode in the group. Model selection is configuration/environment driven. Anti-spam group commands are `/banreport on|off`, `/banlevel <percent>`, and `/voteforbanlevel <percent>`.
+These capabilities remain gated by conversation mode in the group. Model selection is configuration/environment driven. Anti-spam group commands are `/banreport on|off`, `/banlevel <percent>`, and `/voteforbanlevel <percent>`. Reputation admin commands include `/carma +N` and `/carma -N` when used in reply to the target user's message, plus `/carma +N @username` and `/carma -N @username` when the username is already known locally.
 
 ## L1.2 Conversation Rate-Limit Decision
 

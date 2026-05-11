@@ -23,6 +23,10 @@ from src.infrastructure.telegram.moderation import (
     delete_message,
     permanently_ban_chat_member,
 )
+from src.infrastructure.telegram.actors import (
+    is_group_anonymous_bot_user,
+    reputation_reaction_actor_user_id,
+)
 from src.infrastructure.telegram.spam_voting import create_spam_vote_keyboard
 from src.handlers.anti_spam.audit_events import (
     AuditEvent,
@@ -54,11 +58,13 @@ from src.slices.anti_spam.application.spam_vote_sessions import (
 )
 from src.slices.anti_spam.domain.policy import RecentMessageObservation
 from src.slices.participant_reputation.application.reputation_service import (
+    ManualKarmaAdjustmentCommand,
     ParticipantReputationStore,
     ReactionThankYouCommand,
     ReplyThankYouCommand,
     ReputationEvent,
     ReputationProcessingResult,
+    process_manual_karma_adjustment,
     process_reaction_reputation,
     process_reply_thanks,
 )
@@ -273,6 +279,8 @@ async def process_reaction_reputation_signal(
     *,
     target_author_user_id: int | None,
     conversation_mode_active: bool,
+    actor_is_admin: bool = False,
+    actor_is_group_actor: bool = False,
     repository: Any | None = None,
     now: datetime | None = None,
     audit_sink: AuditSink | None = None,
@@ -319,6 +327,17 @@ async def process_reaction_reputation_signal(
     existing = None
     if command.target_author_user_id is not None:
         existing = await repo.get_participant_reputation(command.target_author_user_id)
+    actor_existing = None
+    if command.actor_user_id > 0:
+        actor_existing = await repo.get_participant_reputation(command.actor_user_id)
+    command = replace(
+        command,
+        actor_current_karma=getattr(actor_existing, "karma", 0),
+        actor_is_admin=actor_is_admin,
+        actor_is_group_actor=(
+            actor_is_group_actor or _reaction_update_has_group_actor(reaction_update)
+        ),
+    )
 
     store = _ReputationStoreSnapshot(has_event=has_event, reputation=existing)
     result = process_reaction_reputation(command, store, now=now)
@@ -344,6 +363,86 @@ async def process_reaction_reputation_signal(
         command.telegram_message_id,
         command.actor_user_id,
         command.target_author_user_id,
+        event.outcome,
+        getattr(reputation, "karma", None),
+    )
+
+    _emit(audit_sink, event.to_payload())
+    return ReputationIntegrationResult(
+        processed=True,
+        event=event,
+        reputation=reputation,
+    )
+
+
+async def process_manual_karma_adjustment_signal(
+    *,
+    telegram_chat_id: int,
+    command_message_id: int,
+    actor_user_id: int,
+    target_user_id: int | None,
+    replied_message_id: int | None,
+    karma_delta: int,
+    repository: Any | None = None,
+    now: datetime | None = None,
+    audit_sink: AuditSink | None = None,
+) -> ReputationIntegrationResult:
+    """Process an admin manual karma adjustment command."""
+    command = ManualKarmaAdjustmentCommand(
+        telegram_chat_id=telegram_chat_id,
+        telegram_message_id=command_message_id,
+        actor_user_id=actor_user_id,
+        target_user_id=target_user_id,
+        replied_message_id=replied_message_id,
+        karma_delta=karma_delta,
+    )
+
+    if repository is None:
+        from src.slices.participant_reputation.infrastructure.reputation_repository import (
+            ParticipantReputationRepository,
+        )
+
+        repo = ParticipantReputationRepository()
+    else:
+        repo = repository
+
+    from src.slices.participant_reputation.domain.reputation_policy import (
+        build_manual_karma_adjustment_event_key,
+    )
+
+    event_key = build_manual_karma_adjustment_event_key(
+        command.telegram_chat_id,
+        command.telegram_message_id,
+    )
+    has_event = await repo.has_reputation_event(event_key)
+    existing = None
+    if command.target_user_id is not None:
+        existing = await repo.get_participant_reputation(command.target_user_id)
+
+    store = _ReputationStoreSnapshot(has_event=has_event, reputation=existing)
+    result = process_manual_karma_adjustment(command, store, now=now)
+    if result.event is None:
+        logger.debug(
+            "Manual karma adjustment skipped chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s delta=%s",
+            command.telegram_chat_id,
+            command.telegram_message_id,
+            command.actor_user_id,
+            command.target_user_id,
+            command.karma_delta,
+        )
+        return ReputationIntegrationResult(processed=False)
+
+    event, reputation = await _save_reputation_result(
+        repo,
+        result,
+        store.saved_reputation,
+    )
+    logger.debug(
+        "Manual karma adjustment saved chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s outcome=%s karma=%s",
+        command.telegram_chat_id,
+        command.telegram_message_id,
+        command.actor_user_id,
+        command.target_user_id,
         event.outcome,
         getattr(reputation, "karma", None),
     )
@@ -654,6 +753,13 @@ def reaction_update_adds_reputation_reaction(reaction_update: Any) -> bool:
     )
 
 
+def _reaction_update_has_group_actor(reaction_update: Any) -> bool:
+    actor_chat = getattr(reaction_update, "actor_chat", None)
+    actor_chat_id = getattr(actor_chat, "id", None)
+    chat = getattr(reaction_update, "chat", None)
+    return isinstance(actor_chat_id, int) and actor_chat_id == getattr(chat, "id", None)
+
+
 def _build_reputation_command(
     message: Any,
     conversation_mode_active: bool,
@@ -715,11 +821,8 @@ def _build_reaction_reputation_command(
     target_author_user_id: int | None,
     conversation_mode_active: bool,
 ) -> ReactionThankYouCommand | None:
-    actor = getattr(reaction_update, "user", None)
-    if actor is None or getattr(actor, "is_bot", False):
-        return None
-    actor_user_id = getattr(actor, "id", None)
-    if not isinstance(actor_user_id, int):
+    actor_user_id = reputation_reaction_actor_user_id(reaction_update)
+    if actor_user_id is None:
         return None
     reaction_signal, added_emoji = _first_added_reputation_reaction(
         getattr(reaction_update, "old_reaction", ()),
@@ -750,13 +853,13 @@ def _reaction_reputation_skip_reason(
 ) -> str:
     if not conversation_mode_active:
         return "conversation_inactive"
-    actor = getattr(reaction_update, "user", None)
-    if actor is None:
-        return "missing_actor_user"
-    if getattr(actor, "is_bot", False):
-        return "actor_is_bot"
-    actor_user_id = getattr(actor, "id", None)
-    if not isinstance(actor_user_id, int) or actor_user_id < 1:
+    actor_user_id = reputation_reaction_actor_user_id(reaction_update)
+    if actor_user_id is None:
+        actor = getattr(reaction_update, "user", None)
+        if actor is None:
+            return "missing_actor_user"
+        if getattr(actor, "is_bot", False):
+            return "actor_is_bot"
         return "invalid_actor_user_id"
     if target_author_user_id is None:
         return "missing_target_author"
@@ -809,6 +912,21 @@ def _reaction_emojis(reactions: Any) -> tuple[str, ...]:
 def _spam_review_author(message: Any) -> SpamReviewAuthor:
     from_user = getattr(message, "from_user", None)
     sender_chat = getattr(message, "sender_chat", None)
+    if is_group_anonymous_bot_user(from_user):
+        chat = getattr(message, "chat", None)
+        display_name = (
+            getattr(sender_chat, "title", None)
+            or getattr(chat, "title", None)
+            or _display_name(message)
+        )
+        return SpamReviewAuthor(
+            telegram_user_id=None,
+            username=None,
+            full_name=display_name,
+            display_name=display_name,
+            sender_chat_id=getattr(sender_chat, "id", None) or getattr(chat, "id", None),
+            karma_at_review=None,
+        )
     return SpamReviewAuthor(
         telegram_user_id=getattr(from_user, "id", None),
         username=getattr(from_user, "username", None),
@@ -1246,6 +1364,11 @@ def _build_manual_report_voting_warning(
             full_name=target_author.full_name or target_author.display_name,
         )
     )
+    if reporter.telegram_user_id is None and reporter.sender_chat_id is not None:
+        return (
+            f"Группа {reporter_display_name} пожаловалась на сообщение пользователя "
+            f"{target_display_name}.\nПодтвердите: это спам?"
+        )
     return (
         f"Пользователь {reporter_display_name} пожаловался на сообщение пользователя "
         f"{target_display_name}.\nПодтвердите: это спам?"
@@ -1313,6 +1436,7 @@ __all__ = [
     "ReputationIntegrationResult",
     "SpamReviewIntegrationResult",
     "attach_message_observation_metadata",
+    "process_manual_karma_adjustment_signal",
     "process_reaction_reputation_signal",
     "process_reputation_signal",
     "reaction_update_adds_reputation_reaction",

@@ -8,7 +8,10 @@ from typing import Any
 import aiosqlite
 
 from src.config import DATABASE_PATH
-from src.contracts.telegram import normalize_group_username as normalize_telegram_group_username
+from src.contracts.telegram import (
+    normalize_group_username as normalize_telegram_group_username,
+    normalize_user_username,
+)
 
 from .constants import (
     DEFAULT_INACTIVITY_TIMEOUT,
@@ -26,6 +29,71 @@ LEGACY_DEFAULT_REDIRECTION_GROUP = DEFAULT_REDIRECTION_GROUP
 def normalize_group_username(raw_value: str | None) -> str | None:
     """Normalize a Telegram group username to canonical '@name' form."""
     return normalize_telegram_group_username(raw_value)
+
+
+def normalize_known_user_username(raw_value: str | None) -> str | None:
+    """Normalize a Telegram user username to canonical '@name' form."""
+    return normalize_user_username(raw_value)
+
+
+async def remember_telegram_user(user: Any) -> None:
+    """Remember a Telegram user's username for local admin commands."""
+    user_id = getattr(user, "id", None)
+    if not isinstance(user_id, int) or user_id < 1 or getattr(user, "is_bot", False):
+        return
+    username = normalize_known_user_username(getattr(user, "username", None))
+    if username is None:
+        return
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            """
+            INSERT INTO Users (telegram_user_id, username)
+            VALUES (?, ?)
+            ON CONFLICT(telegram_user_id) DO UPDATE SET
+                username = excluded.username
+            """,
+            (user_id, username),
+        )
+        await db.commit()
+
+
+async def resolve_telegram_user_id_by_username(raw_username: str) -> int | None:
+    """Resolve a username from locally stored bot data."""
+    username = normalize_known_user_username(raw_username)
+    if username is None:
+        return None
+    bare_username = username[1:]
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        cursor = await db.execute(
+            """
+            SELECT telegram_user_id
+            FROM Users
+            WHERE lower(ltrim(username, '@')) = ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (bare_username,),
+        )
+        row = await cursor.fetchone()
+        if row is not None:
+            return int(row[0])
+
+        cursor = await db.execute(
+            """
+            SELECT author_telegram_user_id
+            FROM SpamReviews
+            WHERE author_telegram_user_id IS NOT NULL
+              AND author_username IS NOT NULL
+              AND lower(ltrim(author_username, '@')) = ?
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (bare_username,),
+        )
+        row = await cursor.fetchone()
+        if row is not None:
+            return int(row[0])
+    return None
 
 
 def _now() -> datetime:

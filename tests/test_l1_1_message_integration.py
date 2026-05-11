@@ -10,6 +10,7 @@ import aiosqlite
 from src.contracts import ParticipantReputation, SpamVoteThresholds, TelegramUserActor
 from src.database.database import _initialize_l1_1_tables
 from src.handlers.anti_spam.integration import (
+    process_manual_karma_adjustment_signal,
     process_reaction_reputation_signal,
     process_reputation_signal,
     reaction_update_adds_reputation_reaction,
@@ -18,6 +19,7 @@ from src.handlers.anti_spam.integration import (
     review_message_for_spam,
     start_manual_report_vote_session,
 )
+from src.infrastructure.telegram.actors import GROUP_ANONYMOUS_BOT_USER_ID
 from src.infrastructure.telegram.moderation import TelegramModerationResult
 from src.slices.anti_spam.application.policy_decisions import SpamReviewThresholds
 from src.slices.participant_reputation.infrastructure.reputation_repository import (
@@ -164,12 +166,18 @@ def make_reaction_update(
     actor_id=100,
     old_reaction=(),
     new_reaction=(),
+    user=None,
+    actor_chat=None,
 ):
     return SimpleNamespace(
         message_id=message_id,
         chat=SimpleNamespace(id=CHAT_ID, title="Group", username="group"),
-        user=SimpleNamespace(id=actor_id, full_name="Reactor", is_bot=False),
-        actor_chat=None,
+        user=(
+            user
+            if user is not None
+            else SimpleNamespace(id=actor_id, full_name="Reactor", is_bot=False)
+        ),
+        actor_chat=actor_chat,
         old_reaction=list(old_reaction),
         new_reaction=list(new_reaction),
     )
@@ -342,6 +350,22 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 await _initialize_l1_1_tables(db)
                 await db.commit()
             repo = ParticipantReputationRepository(database_path)
+            for user_id in (100, 101):
+                await repo.save_participant_reputation(
+                    ParticipantReputation(
+                        id=f"reputation:{user_id}",
+                        reputation_key=f"telegram-user:{user_id}:reputation",
+                        created_at=NOW,
+                        actor=TelegramUserActor(
+                            type="telegram_user",
+                            telegram_user_id=user_id,
+                        ),
+                        telegram_user_id=user_id,
+                        karma=1,
+                        source="reply_thanks",
+                        updated_at=NOW,
+                    )
+                )
             reaction_update = make_reaction_update(
                 new_reaction=(emoji_reaction("\U0001f44d"),)
             )
@@ -376,8 +400,10 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
             os.unlink(database_path)
 
         self.assertEqual(first.event.outcome, "karma_incremented")
+        self.assertEqual(first.event.karma_delta, 1)
         self.assertEqual(duplicate.event.outcome, "duplicate_event")
         self.assertEqual(second_actor.event.outcome, "karma_incremented")
+        self.assertEqual(second_actor.event.karma_delta, 1)
         self.assertEqual(saved.karma, 2)
 
     async def test_negative_reaction_reputation_signal_decrements_once(self):
@@ -431,6 +457,162 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.event.karma_delta, -1)
         self.assertEqual(duplicate.event.outcome, "duplicate_event")
         self.assertEqual(saved.karma, 1)
+
+    async def test_reaction_reputation_signal_uses_actor_karma_weight(self):
+        repo = FakeReputationRepository(karma=0)
+        repo.reputations[100] = ParticipantReputation(
+            id="reputation:100",
+            reputation_key="telegram-user:100:reputation",
+            created_at=NOW,
+            actor=TelegramUserActor(type="telegram_user", telegram_user_id=100),
+            telegram_user_id=100,
+            karma=51,
+            source="reply_thanks",
+            updated_at=NOW,
+        )
+
+        result = await process_reaction_reputation_signal(
+            make_reaction_update(new_reaction=(emoji_reaction("\U0001f44d"),)),
+            target_author_user_id=AUTHOR_ID,
+            conversation_mode_active=True,
+            repository=repo,
+            now=NOW,
+        )
+
+        self.assertTrue(result.processed)
+        self.assertEqual(result.event.karma_delta, 2)
+        self.assertEqual(repo.reputations[AUTHOR_ID].karma, 2)
+
+    async def test_reaction_reputation_signal_ignores_zero_karma_thumbs_up(self):
+        result = await process_reaction_reputation_signal(
+            make_reaction_update(new_reaction=(emoji_reaction("\U0001f44d"),)),
+            target_author_user_id=AUTHOR_ID,
+            conversation_mode_active=True,
+            repository=FakeReputationRepository(karma=0),
+            now=NOW,
+        )
+
+        self.assertFalse(result.processed)
+
+    async def test_reaction_reputation_signal_applies_admin_weight(self):
+        repo = FakeReputationRepository(karma=0)
+
+        result = await process_reaction_reputation_signal(
+            make_reaction_update(new_reaction=(emoji_reaction("\U0001f44d"),)),
+            target_author_user_id=AUTHOR_ID,
+            conversation_mode_active=True,
+            actor_is_admin=True,
+            repository=repo,
+            now=NOW,
+        )
+
+        self.assertTrue(result.processed)
+        self.assertEqual(result.event.karma_delta, 3)
+        self.assertEqual(repo.reputations[AUTHOR_ID].karma, 3)
+
+    async def test_manual_karma_adjustment_signal_is_idempotent(self):
+        repo = FakeReputationRepository(karma=5)
+
+        first = await process_manual_karma_adjustment_signal(
+            telegram_chat_id=CHAT_ID,
+            command_message_id=90,
+            actor_user_id=100,
+            target_user_id=AUTHOR_ID,
+            replied_message_id=MESSAGE_ID,
+            karma_delta=-7,
+            repository=repo,
+            now=NOW,
+        )
+        repo.has_event = True
+        duplicate = await process_manual_karma_adjustment_signal(
+            telegram_chat_id=CHAT_ID,
+            command_message_id=90,
+            actor_user_id=100,
+            target_user_id=AUTHOR_ID,
+            replied_message_id=MESSAGE_ID,
+            karma_delta=-7,
+            repository=repo,
+            now=NOW,
+        )
+
+        self.assertTrue(first.processed)
+        self.assertEqual(first.event.event_type, "manual_karma_adjusted")
+        self.assertEqual(first.event.source_message_id, 90)
+        self.assertEqual(first.event.replied_message_id, MESSAGE_ID)
+        self.assertEqual(first.event.actor_user_id, 100)
+        self.assertEqual(first.event.target_user_id, AUTHOR_ID)
+        self.assertEqual(first.event.normalized_text, "manual_karma_adjustment:-7")
+        self.assertEqual(first.event.karma_delta, -7)
+        self.assertEqual(first.event.outcome, "karma_decremented")
+        self.assertEqual(first.reputation.karma, -2)
+        self.assertEqual(duplicate.event.outcome, "duplicate_event")
+        self.assertEqual(duplicate.event.karma_delta, 0)
+
+    async def test_manual_karma_adjustment_signal_accepts_username_form_without_reply(self):
+        repo = FakeReputationRepository(karma=5)
+
+        result = await process_manual_karma_adjustment_signal(
+            telegram_chat_id=CHAT_ID,
+            command_message_id=91,
+            actor_user_id=100,
+            target_user_id=AUTHOR_ID,
+            replied_message_id=None,
+            karma_delta=4,
+            repository=repo,
+            now=NOW,
+        )
+
+        self.assertTrue(result.processed)
+        self.assertEqual(result.event.event_type, "manual_karma_adjusted")
+        self.assertIsNone(result.event.replied_message_id)
+        self.assertEqual(result.event.karma_delta, 4)
+        self.assertEqual(result.event.outcome, "karma_incremented")
+        self.assertEqual(result.reputation.karma, 9)
+
+    async def test_group_actor_reaction_reputation_signal_is_idempotent(self):
+        db_file = tempfile.NamedTemporaryFile(delete=False)
+        database_path = db_file.name
+        db_file.close()
+        try:
+            async with aiosqlite.connect(database_path) as db:
+                await _initialize_l1_1_tables(db)
+                await db.commit()
+            repo = ParticipantReputationRepository(database_path)
+            reaction_update = make_reaction_update(
+                user=SimpleNamespace(id=GROUP_ANONYMOUS_BOT_USER_ID, is_bot=False),
+                actor_chat=SimpleNamespace(id=CHAT_ID, title="Group"),
+                new_reaction=(emoji_reaction("\U0001f44d"),),
+            )
+            reaction_update.user = None
+
+            first = await process_reaction_reputation_signal(
+                reaction_update,
+                target_author_user_id=AUTHOR_ID,
+                conversation_mode_active=True,
+                repository=repo,
+                now=NOW,
+            )
+            duplicate = await process_reaction_reputation_signal(
+                reaction_update,
+                target_author_user_id=AUTHOR_ID,
+                conversation_mode_active=True,
+                repository=repo,
+                now=NOW,
+            )
+
+            saved = await repo.get_participant_reputation(AUTHOR_ID)
+        finally:
+            os.unlink(database_path)
+
+        self.assertEqual(first.event.outcome, "karma_incremented")
+        self.assertEqual(first.event.actor_user_id, GROUP_ANONYMOUS_BOT_USER_ID)
+        self.assertIn(
+            f"reaction-thumbs-up:{GROUP_ANONYMOUS_BOT_USER_ID}",
+            first.event.event_key,
+        )
+        self.assertEqual(duplicate.event.outcome, "duplicate_event")
+        self.assertEqual(first.event.karma_delta, 3)
+        self.assertEqual(saved.karma, 3)
 
     async def test_reaction_signal_requires_newly_added_reputation_reaction(self):
         self.assertTrue(
@@ -582,6 +764,37 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("@author", warning)
         self.assertNotIn("Вероятность", warning)
         self.assertIn("vote_started", [event.get("outcome") for event in result.events])
+
+    async def test_manual_report_from_group_anonymous_bot_names_group(self):
+        target = make_message(text="normal user message")
+        report_message = make_message(
+            text="/report",
+            message_id=90,
+            author_id=GROUP_ANONYMOUS_BOT_USER_ID,
+            reply_to_message=target,
+        )
+        report_message.from_user = SimpleNamespace(
+            id=GROUP_ANONYMOUS_BOT_USER_ID,
+            full_name="GroupAnonymousBot",
+            username="GroupAnonymousBot",
+            is_bot=True,
+        )
+        report_message.sender_chat = SimpleNamespace(id=CHAT_ID, title="Group")
+        vote_repo = FakeVoteRepository()
+        bot = FakeBot()
+
+        result = await start_manual_report_vote_session(
+            report_message,
+            bot,
+            vote_repository=vote_repo,
+            now=NOW,
+        )
+
+        self.assertEqual(len(vote_repo.sessions), 1)
+        warning = bot.sent_messages[0][1]["text"]
+        self.assertIn("Группа Group пожаловалась", warning)
+        self.assertNotIn("GroupAnonymousBot", warning)
+        self.assertEqual(result.vote_session, vote_repo.sessions[0])
 
     async def test_existing_vote_session_does_not_send_duplicate_voting_message(self):
         message = make_message(text="airdrop https://example.com")

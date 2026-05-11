@@ -13,6 +13,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, MessageReactionUpdated
 from aiogram.utils.chat_action import ChatActionSender
 
+from src.infrastructure.telegram.actors import reputation_reaction_actor_user_id
 from src.infrastructure.telegram.message_sender import send_text_in_chunks
 from src.handlers.anti_spam.integration import (
     attach_message_observation_metadata,
@@ -67,6 +68,7 @@ from .settings import (
     get_role_and_goal,
     is_global_redirection_group_chat,
     record_assistant_call,
+    remember_telegram_user,
     reset_message_counter,
     update_message_counter_and_time,
 )
@@ -679,12 +681,14 @@ async def handle_group_message_reaction(
             )
             return
 
-        actor = reaction_update.user
-        if actor is None:
+        actor_user_id = reputation_reaction_actor_user_id(reaction_update)
+        if actor_user_id is None:
             logger.info(
-                "Skipping reputation reaction without user actor chat_id=%s msg_id=%s",
+                "Skipping reputation reaction without supported actor chat_id=%s msg_id=%s user_id=%s actor_chat_id=%s",
                 reaction_update.chat.id,
                 reaction_update.message_id,
+                getattr(getattr(reaction_update, "user", None), "id", None),
+                getattr(getattr(reaction_update, "actor_chat", None), "id", None),
             )
             return
 
@@ -703,7 +707,7 @@ async def handle_group_message_reaction(
                 "Skipping reputation reaction without FSM state chat_id=%s msg_id=%s actor_user_id=%s",
                 reaction_update.chat.id,
                 reaction_update.message_id,
-                actor.id,
+                actor_user_id,
             )
             return
 
@@ -720,7 +724,7 @@ async def handle_group_message_reaction(
                 "Skipping reputation reaction because target author is unknown chat_id=%s msg_id=%s actor_user_id=%s",
                 reaction_update.chat.id,
                 reaction_update.message_id,
-                actor.id,
+                actor_user_id,
             )
             logger.debug(
                 "Reputation reaction history lookup failed chat_id=%s msg_id=%s history_len=%s pending_len=%s",
@@ -735,22 +739,31 @@ async def handle_group_message_reaction(
             "Reputation reaction candidate chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s old=%s new=%s",
             reaction_update.chat.id,
             reaction_update.message_id,
-            actor.id,
+            actor_user_id,
             target_author_id,
             _reaction_debug_payload(getattr(reaction_update, "old_reaction", ())),
             _reaction_debug_payload(getattr(reaction_update, "new_reaction", ())),
         )
+        actor_chat = getattr(reaction_update, "actor_chat", None)
+        actor_is_group_actor = getattr(actor_chat, "id", None) == reaction_update.chat.id
+        actor_is_admin = actor_is_group_actor
+        if not actor_is_group_actor:
+            actor_is_admin = bool(
+                await try_is_user_admin(bot, reaction_update.chat.id, actor_user_id)
+            )
         result = await process_reaction_reputation_signal(
             reaction_update,
             target_author_user_id=target_author_id,
             conversation_mode_active=settings["is_active"],
+            actor_is_admin=actor_is_admin,
+            actor_is_group_actor=actor_is_group_actor,
         )
         if result.processed and result.event is not None:
             logger.info(
                 "Processed reputation reaction chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s outcome=%s",
                 reaction_update.chat.id,
                 reaction_update.message_id,
-                actor.id,
+                actor_user_id,
                 target_author_id,
                 result.event.outcome,
             )
@@ -779,6 +792,7 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
         msg_count = settings["message_count"]
         message_period = max(settings["message_period"], 1)
         author_id = _get_author_id(message)
+        await remember_telegram_user(getattr(message, "from_user", None))
         logger.info(
             "Group message received chat_id=%s user_id=%s msg_id=%s is_active=%s msg_count=%s period=%s",
             message.chat.id,

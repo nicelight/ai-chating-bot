@@ -3,9 +3,11 @@ from datetime import datetime, timezone
 
 from src.contracts import ParticipantReputation, TelegramUserActor
 from src.slices.participant_reputation.application.reputation_service import (
+    ManualKarmaAdjustmentCommand,
     ReactionThankYouCommand,
     ReputationEvent,
     ReplyThankYouCommand,
+    process_manual_karma_adjustment,
     process_reaction_reputation,
     process_reaction_thumbs_up,
     process_reply_thanks,
@@ -65,9 +67,23 @@ def make_reaction_command(**overrides):
         "actor_user_id": 42,
         "target_author_user_id": 7,
         "emoji": "\U0001f44d",
+        "actor_current_karma": 1,
     }
     values.update(overrides)
     return ReactionThankYouCommand(**values)
+
+
+def make_manual_adjustment_command(**overrides):
+    values = {
+        "telegram_chat_id": -1001234567890,
+        "telegram_message_id": 88,
+        "actor_user_id": 42,
+        "target_user_id": 7,
+        "replied_message_id": 55,
+        "karma_delta": 15,
+    }
+    values.update(overrides)
+    return ManualKarmaAdjustmentCommand(**values)
 
 
 class ReputationNormalizationTests(unittest.TestCase):
@@ -295,6 +311,134 @@ class ReputationApplicationTests(unittest.TestCase):
         self.assertEqual(duplicate.event.karma_delta, 0)
         self.assertEqual(store.reputations[7].karma, 1)
         self.assertEqual(len(store.events), 1)
+
+    def test_reaction_weight_depends_on_actor_karma_and_admin_context(self):
+        cases = (
+            (make_reaction_command(actor_current_karma=-1), False, None),
+            (make_reaction_command(actor_current_karma=0), False, None),
+            (make_reaction_command(actor_current_karma=0, emoji="\U0001f44e"), True, -1),
+            (make_reaction_command(actor_current_karma=1), True, 1),
+            (make_reaction_command(actor_current_karma=50, emoji="\U0001f44e"), True, -1),
+            (make_reaction_command(actor_current_karma=51), True, 2),
+            (make_reaction_command(actor_current_karma=51, emoji="\U0001f44e"), True, -2),
+            (make_reaction_command(actor_current_karma=-5, actor_is_admin=True), True, 3),
+            (
+                make_reaction_command(
+                    actor_current_karma=-5,
+                    actor_is_admin=True,
+                    emoji="\U0001f44e",
+                ),
+                True,
+                -1,
+            ),
+            (make_reaction_command(actor_is_group_actor=True), True, 3),
+        )
+
+        for command, expected_processed, expected_delta in cases:
+            with self.subTest(command=command):
+                store = InMemoryReputationStore()
+                result = process_reaction_reputation(command, store, now=NOW)
+
+                self.assertEqual(result.processed, expected_processed)
+                if expected_processed:
+                    self.assertEqual(result.event.karma_delta, expected_delta)
+                    self.assertEqual(store.reputations[7].karma, expected_delta)
+                else:
+                    self.assertEqual(store.reputations, {})
+                    self.assertEqual(store.events, {})
+
+    def test_self_reaction_from_concrete_user_is_ignored(self):
+        store = InMemoryReputationStore()
+
+        result = process_reaction_reputation(
+            make_reaction_command(
+                actor_user_id=7,
+                target_author_user_id=7,
+                actor_current_karma=100,
+            ),
+            store,
+            now=NOW,
+        )
+
+        self.assertFalse(result.processed)
+        self.assertEqual(store.reputations, {})
+        self.assertEqual(store.events, {})
+
+    def test_group_actor_pseudo_id_is_not_treated_as_concrete_self_reaction(self):
+        store = InMemoryReputationStore()
+
+        result = process_reaction_reputation(
+            make_reaction_command(
+                actor_user_id=7,
+                target_author_user_id=7,
+                actor_is_group_actor=True,
+            ),
+            store,
+            now=NOW,
+        )
+
+        self.assertTrue(result.processed)
+        self.assertEqual(result.event.karma_delta, 3)
+        self.assertEqual(store.reputations[7].karma, 3)
+
+    def test_manual_karma_adjustment_applies_signed_delta_and_is_idempotent(self):
+        store = InMemoryReputationStore()
+
+        first = process_manual_karma_adjustment(
+            make_manual_adjustment_command(karma_delta=-15),
+            store,
+            now=NOW,
+        )
+        duplicate = process_manual_karma_adjustment(
+            make_manual_adjustment_command(karma_delta=-15),
+            store,
+            now=NOW,
+        )
+
+        self.assertTrue(first.processed)
+        self.assertEqual(first.event.event_type, "manual_karma_adjusted")
+        self.assertEqual(first.event.event_key, (
+            "telegram-group:-1001234567890:message:88:"
+            "reputation-event:manual-karma-adjustment"
+        ))
+        self.assertEqual(first.event.source_message_id, 88)
+        self.assertEqual(first.event.replied_message_id, 55)
+        self.assertEqual(first.event.normalized_text, "manual_karma_adjustment:-15")
+        self.assertEqual(first.event.karma_delta, -15)
+        self.assertEqual(first.event.outcome, "karma_decremented")
+        self.assertEqual(first.reputation.karma, -15)
+        self.assertEqual(first.reputation.source, "manual_adjustment")
+        self.assertEqual(duplicate.event.outcome, "duplicate_event")
+        self.assertEqual(duplicate.event.karma_delta, 0)
+        self.assertEqual(store.reputations[7].karma, -15)
+
+    def test_manual_karma_adjustment_accepts_username_form_without_reply(self):
+        store = InMemoryReputationStore()
+
+        result = process_manual_karma_adjustment(
+            make_manual_adjustment_command(replied_message_id=None, karma_delta=9),
+            store,
+            now=NOW,
+        )
+
+        self.assertTrue(result.processed)
+        self.assertIsNone(result.event.replied_message_id)
+        self.assertEqual(result.event.karma_delta, 9)
+        self.assertEqual(result.event.outcome, "karma_incremented")
+        self.assertEqual(store.reputations[7].karma, 9)
+
+    def test_manual_karma_adjustment_rejects_zero_or_missing_target(self):
+        for command in (
+            make_manual_adjustment_command(karma_delta=0),
+            make_manual_adjustment_command(target_user_id=None),
+        ):
+            with self.subTest(command=command):
+                store = InMemoryReputationStore()
+                result = process_manual_karma_adjustment(command, store, now=NOW)
+
+                self.assertFalse(result.processed)
+                self.assertEqual(store.reputations, {})
+                self.assertEqual(store.events, {})
 
     def test_reaction_and_reply_events_on_same_message_do_not_conflict(self):
         store = InMemoryReputationStore()

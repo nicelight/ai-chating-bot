@@ -15,7 +15,12 @@ from src.contracts import (
     SpamVerdict,
     TelegramGroupOwner,
 )
-from src.contracts.telegram import normalize_group_username, parse_public_group_username
+from src.contracts.telegram import (
+    normalize_group_username,
+    normalize_user_username,
+    parse_public_group_username,
+    parse_telegram_user_username,
+)
 
 
 CREATED_AT = datetime(2026, 4, 29, tzinfo=timezone.utc)
@@ -43,6 +48,18 @@ class TelegramPublicGroupUsernameTests(unittest.TestCase):
         self.assertIsNone(parse_public_group_username("@abcd"))
         self.assertIsNone(parse_public_group_username("Public_123"))
         self.assertIsNone(parse_public_group_username("https://example.com/Public_123"))
+
+
+class TelegramUserUsernameTests(unittest.TestCase):
+    def test_normalizes_user_usernames(self):
+        self.assertEqual(normalize_user_username("  @User_123  "), "@user_123")
+        self.assertEqual(normalize_user_username("  User_123  "), "@user_123")
+        self.assertIsNone(normalize_user_username(""))
+
+    def test_parses_only_at_usernames(self):
+        self.assertEqual(parse_telegram_user_username("@User_123"), "@user_123")
+        self.assertIsNone(parse_telegram_user_username("User_123"))
+        self.assertIsNone(parse_telegram_user_username("@abcd"))
 
 
 def make_group_control_profile(**overrides):

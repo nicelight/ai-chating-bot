@@ -124,11 +124,13 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - Reputation events are processed only in groups where `/startconv` has enabled conversation mode.
 - Reputation supports reply thank-you messages and Telegram reaction signals.
 - A reply thank-you message increments the original message author's global karma by `+1`.
-- A newly added thumbs-up reaction to a known message author increments that author's global karma by `+1`.
-- A newly added thumbs-down reaction to a known message author decrements that author's global karma by `-1`.
+- A newly added thumbs-up reaction to a known message author changes karma according to actor weight: self-reaction ignored, negative-karma non-admin ignored, zero-karma non-admin ignored, positive non-admin `+1`, non-admin above 50 karma `+2`, admin/group actor `+3`.
+- A newly added thumbs-down reaction to a known message author changes karma according to actor weight: self-reaction ignored, negative-karma non-admin ignored, zero-or-positive non-admin through 50 karma `-1`, non-admin above 50 karma `-2`, admin/group actor `-1`.
+- Reactions sent on behalf of the group count as group-actor reputation reactions and use Telegram's `GroupAnonymousBot` service actor id for idempotency because Telegram does not expose the concrete anonymous admin.
+- Admins may use `/carma +N` and `/carma -N` in reply to a Telegram user-authored message to manually adjust that user's global karma by the signed integer value. Admins may also use `/carma +N @username` and `/carma -N @username` without a reply when the username resolves from local bot data to a known Telegram user id. There is no product-level maximum for `N`.
 - Global karma is keyed by `telegram_user_id`.
 - `/raiting` displays the top 30 global karma participants and the caller's own karma.
-- Anti-farming is intentionally out of scope except idempotency for one processed reply event and one processed reaction signal per actor/message/reaction kind.
+- Anti-farming is intentionally out of scope except self-reaction rejection, actor-karma reaction gates, admin reaction weights, idempotency for one processed reply event, one processed reaction signal per actor/message/reaction kind, and one processed `/carma` command message.
 - Anti-spam is active only in groups where `/startconv` has enabled conversation mode.
 - Telegram admins and bots are excluded from anti-spam checks.
 - Users with karma `<= 0` have every message checked by the cheap spam classifier.
@@ -147,13 +149,15 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 ## L1.3 Product Decisions
 
 - `/report` is a public group command used as a reply to the message being reported.
+- `/report` may be initiated by normal Telegram users or by Telegram's `GroupAnonymousBot` actor when an anonymous admin sends the command on behalf of the group.
+- `/report` must reject other bot actors as report initiators.
 - `/report` may report only messages authored by normal Telegram users.
 - `/report` must reject messages authored by Telegram admins, bots, anonymous admins, or channel-style group/sender_chat actors.
 - `/report` starts the standard spam voting workflow for the replied-to message.
 - `/report` does not run the cheap spam classifier and does not use or display a spam probability.
 - The report initiator's vote is not counted when the vote session is created.
-- The report initiator may later vote through the same inline keyboard as other eligible participants.
-- The manual-report voting message names the report initiator instead of displaying a spam probability.
+- A normal-user report initiator may later vote through the same inline keyboard as other eligible participants; an anonymous group-admin initiator is represented as the group actor until a concrete user votes.
+- The manual-report voting message names the report initiator instead of displaying a spam probability; for anonymous group-admin reports, it names the group.
 - Privileged-vote diagnostics, including the exact admin or group actor that closed a vote, are not required as durable `SpamVoteSession` state when the final status and resolution action are persisted.
 
 ## L1.2 Product Decisions

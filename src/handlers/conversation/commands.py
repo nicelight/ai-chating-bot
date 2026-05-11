@@ -5,8 +5,12 @@ from __future__ import annotations
 from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.types import Message
-from src.handlers.anti_spam.integration import start_manual_report_vote_session
-from src.contracts.telegram import parse_public_group_username
+from src.handlers.anti_spam.integration import (
+    process_manual_karma_adjustment_signal,
+    start_manual_report_vote_session,
+)
+from src.contracts.telegram import parse_public_group_username, parse_telegram_user_username
+from src.infrastructure.telegram.actors import is_group_anonymous_bot_user
 from src.slices.admin_control.application.admin_policy import (
     can_mutate_group_configuration,
     status_has_admin_rights,
@@ -32,6 +36,7 @@ from .settings import (
     get_conversation_settings,
     get_or_create_group,
     get_role_and_goal,
+    resolve_telegram_user_id_by_username,
     reset_message_counter,
     set_auto_ban_report_enabled,
     set_conversation_status,
@@ -98,6 +103,27 @@ def _parse_threshold_percent(raw_value: str) -> int | None:
     return value
 
 
+def _parse_manual_karma_command(text: str | None) -> tuple[int, str | None] | None:
+    parts = (text or "").split()
+    if len(parts) not in {2, 3}:
+        return None
+    raw_value = parts[1]
+    if len(raw_value) < 2 or raw_value[0] not in {"+", "-"}:
+        return None
+    digits = raw_value[1:]
+    if not digits.isdecimal():
+        return None
+    value = int(raw_value)
+    if value == 0:
+        return None
+    username = None
+    if len(parts) == 3:
+        username = parse_telegram_user_username(parts[2])
+        if username is None:
+            return None
+    return value, username
+
+
 def _telegram_user_display_name(user: object) -> str | None:
     username = getattr(user, "username", None)
     normalized_username = None
@@ -121,6 +147,15 @@ def _telegram_user_display_name(user: object) -> str | None:
     if name:
         return f"{name} ({normalized_username})" if normalized_username else name
     return normalized_username
+
+
+def _can_initiate_report(message: Message) -> bool:
+    actor = message.from_user
+    if actor is None:
+        return False
+    if is_group_anonymous_bot_user(actor):
+        return True
+    return not bool(getattr(actor, "is_bot", False))
 
 
 async def _resolve_raiting_display_names(
@@ -387,7 +422,7 @@ async def cmd_report(message: Message, bot: Bot) -> None:
         await message.answer("This command is only available in group chats.")
         return
 
-    if message.from_user is None or getattr(message.from_user, "is_bot", False):
+    if not _can_initiate_report(message):
         await message.answer("Не могу определить пользователя для жалобы.")
         return
 
@@ -430,6 +465,73 @@ async def cmd_report(message: Message, bot: Bot) -> None:
         return
 
     await start_manual_report_vote_session(message, bot)
+
+
+@router.message(Command("carma"))
+async def cmd_adjust_carma(message: Message, bot: Bot) -> None:
+    """Adjust a replied user's global karma by an admin-supplied signed integer."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    parsed = _parse_manual_karma_command(message.text)
+    if parsed is None:
+        await message.answer("Используйте `/carma +N`, `/carma -N` или `/carma +N @username`.")
+        return
+    karma_delta, target_username = parsed
+
+    reply = message.reply_to_message
+    replied_message_id: int | None = getattr(reply, "message_id", None)
+    if target_username is not None:
+        target_user_id = await resolve_telegram_user_id_by_username(target_username)
+        if target_user_id is None:
+            await message.answer(
+                f"Не знаю пользователя {target_username}. Используйте /carma reply на его сообщение."
+            )
+            return
+    elif reply is None:
+        await message.answer("Ответьте командой /carma на сообщение пользователя.")
+        return
+    else:
+        if getattr(reply, "sender_chat", None) is not None:
+            await message.answer("Карму можно менять только пользователям.")
+            return
+
+        target_author = getattr(reply, "from_user", None)
+        target_user_id = getattr(target_author, "id", None)
+        if (
+            target_author is None
+            or not isinstance(target_user_id, int)
+            or target_user_id < 1
+            or getattr(target_author, "is_bot", False)
+        ):
+            await message.answer("Карму можно менять только пользователям.")
+            return
+
+    actor_user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if not isinstance(actor_user_id, int) or actor_user_id < 1:
+        await message.answer("Не могу определить администратора для изменения кармы.")
+        return
+
+    result = await process_manual_karma_adjustment_signal(
+        telegram_chat_id=message.chat.id,
+        command_message_id=message.message_id,
+        actor_user_id=actor_user_id,
+        target_user_id=target_user_id,
+        replied_message_id=replied_message_id,
+        karma_delta=karma_delta,
+    )
+    if not result.processed or result.event is None:
+        await message.answer("Не удалось изменить карму.")
+        return
+
+    current_karma = getattr(result.reputation, "karma", None)
+    suffix = f" Текущая карма: {current_karma}." if current_karma is not None else ""
+    await message.answer(f"Карма изменена на {karma_delta:+d}.{suffix}")
 
 
 @router.message(Command("repliescap"))
@@ -657,6 +759,7 @@ async def cmd_help(message: Message) -> None:
             "/report - пожаловаться на сообщение ответом на него.\n"
             "\n"
             "Команды администратора:\n"
+            "/carma +N, /carma -N или /carma +N @username - изменить карму пользователя.\n"
             "/startconv - включить разговорный режим.\n"
             "/stopconv - выключить разговорный режим.\n"
             "/role <текст> - задать роль и стиль бота.\n"

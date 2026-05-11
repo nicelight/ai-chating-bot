@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import aiosqlite
@@ -186,6 +187,25 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
         settings = await settings_module.get_conversation_settings(group_id)
         self.assertEqual(settings["spam_vote_threshold"], 0.3)
         self.assertEqual(settings["spam_auto_ban_threshold"], 0.8)
+
+    async def test_known_user_username_round_trips_for_local_resolution(self):
+        await database_module.initialize_db()
+
+        await settings_module.remember_telegram_user(
+            SimpleNamespace(id=USER_ID, username="TargetUser", is_bot=False)
+        )
+
+        self.assertEqual(
+            await settings_module.resolve_telegram_user_id_by_username("@targetuser"),
+            USER_ID,
+        )
+        self.assertEqual(
+            await settings_module.resolve_telegram_user_id_by_username("TargetUser"),
+            USER_ID,
+        )
+        self.assertIsNone(
+            await settings_module.resolve_telegram_user_id_by_username("@unknown_user")
+        )
 
     async def test_assistant_call_limit_ignores_calls_older_than_two_hours(self):
         await database_module.initialize_db()

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from src.handlers.conversation import commands
+from src.infrastructure.telegram.actors import GROUP_ANONYMOUS_BOT_USER_ID
 from src.handlers.conversation.constants import (
     ADMIN_ONLY_MESSAGE,
     MAX_INACTIVITY_TIMEOUT,
@@ -77,6 +78,7 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "/statusconv",
                 "/raiting",
                 "/report",
+                "/carma",
                 "/startconv",
                 "/stopconv",
                 "/role",
@@ -111,6 +113,7 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
             "/voteforbanlevel",
             "/raiting",
             "/report",
+            "/carma",
             "/statusconv",
             "/help",
         ):
@@ -125,6 +128,10 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn(
             "/report - пожаловаться на сообщение ответом на него.",
+            message.answers[0],
+        )
+        self.assertIn(
+            "/carma +N, /carma -N или /carma +N @username - изменить карму пользователя.",
             message.answers[0],
         )
 
@@ -448,6 +455,58 @@ class ReportCommandTests(unittest.IsolatedAsyncioTestCase):
         start_vote.assert_awaited_once_with(message, bot)
         self.assertEqual(message.answers, [])
 
+    async def test_report_allows_group_anonymous_bot_initiator(self):
+        message = FakeMessage(
+            "/report",
+            from_user_id=GROUP_ANONYMOUS_BOT_USER_ID,
+            sender_chat_id=GROUP_CHAT_ID,
+            full_name="GroupAnonymousBot",
+            is_bot=True,
+            reply_to_message=self.make_reply(),
+        )
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+        )
+
+        with (
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"is_active": True}),
+            ),
+            patch.object(
+                commands,
+                "start_manual_report_vote_session",
+                AsyncMock(),
+            ) as start_vote,
+        ):
+            await commands.cmd_report(message, bot)
+
+        bot.get_chat_member.assert_awaited_once_with(GROUP_CHAT_ID, 42)
+        start_vote.assert_awaited_once_with(message, bot)
+        self.assertEqual(message.answers, [])
+
+    async def test_report_rejects_other_bot_initiator(self):
+        message = FakeMessage(
+            "/report",
+            from_user_id=999,
+            is_bot=True,
+            reply_to_message=self.make_reply(),
+        )
+        bot = SimpleNamespace(get_chat_member=AsyncMock())
+
+        with patch.object(
+            commands,
+            "start_manual_report_vote_session",
+            AsyncMock(),
+        ) as start_vote:
+            await commands.cmd_report(message, bot)
+
+        bot.get_chat_member.assert_not_called()
+        start_vote.assert_not_called()
+        self.assertEqual(message.answers, ["Не могу определить пользователя для жалобы."])
+
     async def test_report_requires_reply_and_active_conversation_mode(self):
         no_reply = FakeMessage("/report")
         await commands.cmd_report(no_reply, object())
@@ -528,6 +587,176 @@ class ReportCommandTests(unittest.IsolatedAsyncioTestCase):
 
         start_vote.assert_not_called()
         self.assertEqual(message.answers, ["На это сообщение нельзя пожаловаться."])
+
+
+class CarmaCommandTests(unittest.IsolatedAsyncioTestCase):
+    def make_reply(self, *, is_bot=False, sender_chat=None, author_id=42):
+        return SimpleNamespace(
+            message_id=55,
+            text="target",
+            caption=None,
+            chat=SimpleNamespace(id=GROUP_CHAT_ID, title="Group", type="supergroup"),
+            from_user=SimpleNamespace(
+                id=author_id,
+                username="target",
+                full_name="Target User",
+                is_bot=is_bot,
+            ),
+            sender_chat=sender_chat,
+        )
+
+    async def test_carma_adjusts_replied_user_karma_for_admin(self):
+        message = FakeMessage(
+            "/carma -15",
+            message_id=90,
+            reply_to_message=self.make_reply(),
+        )
+        bot = object()
+        result = SimpleNamespace(
+            processed=True,
+            event=SimpleNamespace(karma_delta=-15),
+            reputation=SimpleNamespace(karma=-10),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(return_value=result),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_adjust_carma(message, bot)
+
+        process_adjustment.assert_awaited_once_with(
+            telegram_chat_id=GROUP_CHAT_ID,
+            command_message_id=90,
+            actor_user_id=USER_ID,
+            target_user_id=42,
+            replied_message_id=55,
+            karma_delta=-15,
+        )
+        self.assertEqual(message.answers, ["Карма изменена на -15. Текущая карма: -10."])
+
+    async def test_carma_rejects_non_admin(self):
+        message = FakeMessage("/carma +5", reply_to_message=self.make_reply())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=False)),
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_adjust_carma(message, object())
+
+        process_adjustment.assert_not_called()
+        self.assertEqual(message.answers, [ADMIN_ONLY_MESSAGE])
+
+    async def test_carma_adjusts_known_username_for_admin_without_reply(self):
+        message = FakeMessage("/carma +25 @TargetUser", message_id=91)
+        result = SimpleNamespace(
+            processed=True,
+            event=SimpleNamespace(karma_delta=25),
+            reputation=SimpleNamespace(karma=40),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "resolve_telegram_user_id_by_username",
+                AsyncMock(return_value=42),
+            ) as resolve_username,
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(return_value=result),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_adjust_carma(message, object())
+
+        resolve_username.assert_awaited_once_with("@targetuser")
+        process_adjustment.assert_awaited_once_with(
+            telegram_chat_id=GROUP_CHAT_ID,
+            command_message_id=91,
+            actor_user_id=USER_ID,
+            target_user_id=42,
+            replied_message_id=None,
+            karma_delta=25,
+        )
+        self.assertEqual(message.answers, ["Карма изменена на +25. Текущая карма: 40."])
+
+    async def test_carma_rejects_unknown_username(self):
+        message = FakeMessage("/carma -5 @missing_user")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "resolve_telegram_user_id_by_username",
+                AsyncMock(return_value=None),
+            ),
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_adjust_carma(message, object())
+
+        process_adjustment.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["Не знаю пользователя @missing_user. Используйте /carma reply на его сообщение."],
+        )
+
+    async def test_carma_rejects_malformed_and_zero_delta(self):
+        for text in ("/carma", "/carma 5", "/carma +0", "/carma +abc", "/carma +5 target"):
+            with self.subTest(text=text):
+                message = FakeMessage(text, reply_to_message=self.make_reply())
+                with (
+                    patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+                    patch.object(
+                        commands,
+                        "process_manual_karma_adjustment_signal",
+                        AsyncMock(),
+                    ) as process_adjustment,
+                ):
+                    await commands.cmd_adjust_carma(message, object())
+
+                process_adjustment.assert_not_called()
+                self.assertEqual(
+                    message.answers,
+                    ["Используйте `/carma +N`, `/carma -N` или `/carma +N @username`."],
+                )
+
+    async def test_carma_requires_reply_to_normal_user_message(self):
+        cases = (
+            (None, "Ответьте командой /carma на сообщение пользователя."),
+            (
+                self.make_reply(sender_chat=SimpleNamespace(id=GROUP_CHAT_ID)),
+                "Карму можно менять только пользователям.",
+            ),
+            (self.make_reply(is_bot=True), "Карму можно менять только пользователям."),
+        )
+
+        for reply, expected_answer in cases:
+            with self.subTest(reply=reply):
+                message = FakeMessage("/carma +5", reply_to_message=reply)
+                with (
+                    patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+                    patch.object(
+                        commands,
+                        "process_manual_karma_adjustment_signal",
+                        AsyncMock(),
+                    ) as process_adjustment,
+                ):
+                    await commands.cmd_adjust_carma(message, object())
+
+                process_adjustment.assert_not_called()
+                self.assertEqual(message.answers, [expected_answer])
 
 
 class AdminCommandPermissionTests(unittest.IsolatedAsyncioTestCase):

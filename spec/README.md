@@ -36,7 +36,7 @@ Read these first:
 
 | Artifact | Purpose |
 | --- | --- |
-| `spec/events/reputation-event.json` | Audit event schema for processed reply thank-you and reaction reputation signals. |
+| `spec/events/reputation-event.json` | Audit event schema for processed reply thank-you, reaction reputation, and manual karma adjustment signals. |
 | `spec/events/spam-review-event.json` | Audit event schema for spam review completion, skip, or classifier failure. |
 | `spec/events/spam-vote-event.json` | Audit event schema for spam vote start, vote changes, rejections, resolutions, and expiration. |
 | `spec/events/spam-action-event.json` | Audit event schema for Telegram-visible anti-spam actions and failures. |
