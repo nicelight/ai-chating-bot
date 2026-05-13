@@ -7,6 +7,7 @@ from typing import Literal, Protocol
 from src.contracts import ParticipantReputation, TelegramUserActor
 from src.slices.participant_reputation.domain.reputation_policy import (
     build_manual_karma_adjustment_event_key,
+    build_profanity_penalty_event_key,
     build_reaction_reputation_event_key,
     build_reputation_event_key,
     is_thank_you_text,
@@ -21,6 +22,7 @@ ReputationEventType = Literal[
     "reaction_thumbs_up_processed",
     "reaction_thumbs_down_processed",
     "manual_karma_adjusted",
+    "profanity_penalty_applied",
 ]
 
 
@@ -56,6 +58,14 @@ class ManualKarmaAdjustmentCommand:
     target_user_id: int | None
     replied_message_id: int | None
     karma_delta: int
+
+
+@dataclass(frozen=True)
+class ProfanityPenaltyCommand:
+    conversation_mode_active: bool
+    telegram_chat_id: int
+    telegram_message_id: int
+    target_user_id: int | None
 
 
 @dataclass(frozen=True)
@@ -281,6 +291,44 @@ def process_manual_karma_adjustment(
     return ReputationProcessingResult(event=event, reputation=saved_reputation)
 
 
+def process_profanity_penalty(
+    command: ProfanityPenaltyCommand,
+    store: ParticipantReputationStore,
+    *,
+    now: datetime | None = None,
+) -> ReputationProcessingResult:
+    if not _is_eligible_profanity_penalty(command):
+        return ReputationProcessingResult(event=None, reputation=None)
+
+    created_at = now or datetime.now(timezone.utc)
+    event_key = build_profanity_penalty_event_key(
+        command.telegram_chat_id,
+        command.telegram_message_id,
+    )
+    if store.has_reputation_event(event_key):
+        return ReputationProcessingResult(
+            event=None,
+            reputation=store.get_participant_reputation(command.target_user_id),
+        )
+
+    event = _build_profanity_penalty_event(
+        command=command,
+        event_key=event_key,
+        created_at=created_at,
+        outcome="karma_decremented",
+        karma_delta=-1,
+    )
+    reputation = _apply_reputation_delta(
+        existing=store.get_participant_reputation(command.target_user_id),
+        telegram_user_id=command.target_user_id,
+        event=event,
+        source="profanity_moderation",
+    )
+    saved_reputation = store.save_participant_reputation(reputation)
+    store.save_reputation_event(event)
+    return ReputationProcessingResult(event=event, reputation=saved_reputation)
+
+
 def _is_eligible_reply_thanks(command: ReplyThankYouCommand) -> bool:
     return (
         command.conversation_mode_active
@@ -312,6 +360,16 @@ def _is_eligible_manual_adjustment(command: ManualKarmaAdjustmentCommand) -> boo
         and command.target_user_id > 0
         and (command.replied_message_id is None or command.replied_message_id > 0)
         and command.karma_delta != 0
+    )
+
+
+def _is_eligible_profanity_penalty(command: ProfanityPenaltyCommand) -> bool:
+    return (
+        command.conversation_mode_active
+        and command.telegram_chat_id != 0
+        and command.telegram_message_id > 0
+        and command.target_user_id is not None
+        and command.target_user_id > 0
     )
 
 
@@ -392,6 +450,29 @@ def _build_manual_adjustment_event(
         actor_user_id=command.actor_user_id,
         target_user_id=command.target_user_id,
         normalized_text=normalized_text,
+        karma_delta=karma_delta,
+        outcome=outcome,
+    )
+
+
+def _build_profanity_penalty_event(
+    *,
+    command: ProfanityPenaltyCommand,
+    event_key: str,
+    created_at: datetime,
+    outcome: ReputationOutcome,
+    karma_delta: Literal[-1],
+) -> ReputationEvent:
+    return ReputationEvent(
+        id=f"reputation-event:{command.telegram_chat_id}:{command.telegram_message_id}:profanity-penalty",
+        event_key=event_key,
+        event_type="profanity_penalty_applied",
+        created_at=created_at,
+        telegram_chat_id=command.telegram_chat_id,
+        source_message_id=command.telegram_message_id,
+        actor_user_id=command.target_user_id,
+        target_user_id=command.target_user_id,
+        normalized_text="profanity_detected",
         karma_delta=karma_delta,
         outcome=outcome,
     )

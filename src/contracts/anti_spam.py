@@ -17,6 +17,7 @@ from src.contracts.participant_reputation import (
     TelegramUserActor,
 )
 from src.contracts.spam_review import (
+    ProfanityAssessment,
     SpamClassifierReview,
     SpamReview,
     SpamReviewAction,
@@ -133,6 +134,7 @@ class SpamAssessment:
 __all__ = [
     "ParticipantReputation",
     "ParticipantReputationSource",
+    "ProfanityAssessment",
     "RecommendedSpamAction",
     "SpamActor",
     "SpamActorType",

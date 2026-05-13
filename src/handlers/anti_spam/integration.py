@@ -11,6 +11,7 @@ from typing import Any, Awaitable, Callable
 
 from src.contracts import (
     ParticipantReputation,
+    ProfanityAssessment,
     SpamClassifierReview,
     SpamReview,
     SpamReviewAuthor,
@@ -21,6 +22,7 @@ from src.infrastructure.telegram.message_sender import send_text_in_chunks
 from src.infrastructure.telegram.moderation import (
     TelegramModerationResult,
     delete_message,
+    mute_chat_member_until,
     permanently_ban_chat_member,
 )
 from src.infrastructure.telegram.actors import (
@@ -34,6 +36,7 @@ from src.handlers.anti_spam.audit_events import (
     NoopAuditSink as _NoopAuditSink,
     action_event_from_moderation as _action_event_from_moderation,
     emit as _emit,
+    moderation_action_event as _moderation_action_event,
     moderation_status as _moderation_status,
     review_outcome as _review_outcome,
     spam_action_event as _spam_action_event,
@@ -60,15 +63,18 @@ from src.slices.anti_spam.domain.policy import RecentMessageObservation
 from src.slices.participant_reputation.application.reputation_service import (
     ManualKarmaAdjustmentCommand,
     ParticipantReputationStore,
+    ProfanityPenaltyCommand,
     ReactionThankYouCommand,
     ReplyThankYouCommand,
     ReputationEvent,
     ReputationProcessingResult,
     process_manual_karma_adjustment,
+    process_profanity_penalty,
     process_reaction_reputation,
     process_reply_thanks,
 )
 from src.slices.participant_reputation.domain.reputation_policy import (
+    build_profanity_penalty_event_key,
     build_reaction_reputation_event_key,
     build_reputation_event_key,
     is_thank_you_text,
@@ -78,6 +84,20 @@ from src.slices.participant_reputation.domain.reputation_policy import (
 logger = logging.getLogger(__name__)
 
 Classifier = Callable[..., Awaitable[Any]]
+PROFANITY_CONFIDENCE_THRESHOLD = 0.85
+PROFANITY_WARNING_WITH_RULES_TEMPLATE = (
+    "{display_name}, я ограничил отправку сообщений на 24 часа из-за ненормативной лексики.\n\n"
+    "У нас так не принято: придерживаемся спокойной и уважительной культуры общения.\n"
+    "Правила группы: {rules_url}"
+)
+PROFANITY_WARNING_TEMPLATE = (
+    "{display_name}, я ограничил отправку сообщений на 24 часа из-за ненормативной лексики.\n\n"
+    "У нас так не принято: придерживаемся спокойной и уважительной культуры общения."
+)
+PROFANITY_MISSING_PERMISSION_WARNING_TEMPLATE = (
+    "{display_name}, сообщение нарушает правило уважительного общения, "
+    "но я не могу выдать мут: недостаточно прав."
+)
 
 
 @dataclass(frozen=True)
@@ -107,6 +127,7 @@ class _DeterministicSpamClassifierOutput:
     confidence: float
     category: str
     short_reason: str
+    profanity: None = None
 
 
 @dataclass(frozen=True)
@@ -455,6 +476,56 @@ async def process_manual_karma_adjustment_signal(
     )
 
 
+async def process_profanity_penalty_signal(
+    *,
+    telegram_chat_id: int,
+    message_id: int,
+    target_user_id: int | None,
+    conversation_mode_active: bool,
+    repository: Any | None = None,
+    now: datetime | None = None,
+    audit_sink: AuditSink | None = None,
+) -> ReputationIntegrationResult:
+    """Process the global -1 karma penalty for an actionable profanity signal."""
+    command = ProfanityPenaltyCommand(
+        conversation_mode_active=conversation_mode_active,
+        telegram_chat_id=telegram_chat_id,
+        telegram_message_id=message_id,
+        target_user_id=target_user_id,
+    )
+    if repository is None:
+        from src.slices.participant_reputation.infrastructure.reputation_repository import (
+            ParticipantReputationRepository,
+        )
+
+        repo = ParticipantReputationRepository()
+    else:
+        repo = repository
+
+    event_key = build_profanity_penalty_event_key(telegram_chat_id, message_id)
+    has_event = await repo.has_reputation_event(event_key)
+    existing = None
+    if target_user_id is not None:
+        existing = await repo.get_participant_reputation(target_user_id)
+
+    store = _ReputationStoreSnapshot(has_event=has_event, reputation=existing)
+    result = process_profanity_penalty(command, store, now=now)
+    if result.event is None:
+        return ReputationIntegrationResult(processed=False)
+
+    event, reputation = await _save_reputation_result(
+        repo,
+        result,
+        store.saved_reputation,
+    )
+    _emit(audit_sink, event.to_payload())
+    return ReputationIntegrationResult(
+        processed=True,
+        event=event,
+        reputation=reputation,
+    )
+
+
 async def review_message_for_spam(
     message: Any,
     bot: Any,
@@ -467,6 +538,8 @@ async def review_message_for_spam(
     classifier: Classifier | None = None,
     is_admin: bool = False,
     auto_ban_report_enabled: bool = True,
+    moderation_censure_enabled: bool = True,
+    moderation_rules_message_url: str | None = None,
     spam_review_thresholds: SpamReviewThresholds | None = None,
     now: datetime | None = None,
     audit_sink: AuditSink | None = None,
@@ -634,6 +707,24 @@ async def review_message_for_spam(
         )
         events.extend(action_events)
         stopped_message_flow = True
+
+    spam_auto_ban_applied = (
+        review.recommended_action == "delete_and_ban"
+        and review.action_status == "succeeded"
+    )
+    if moderation_censure_enabled and _is_actionable_profanity(review):
+        review, profanity_events = await _apply_profanity_flow(
+            bot=bot,
+            message=message,
+            review=review,
+            repository=reputation_repo,
+            created_at=observed_at,
+            moderation_rules_message_url=moderation_rules_message_url,
+            spam_auto_ban_applied=spam_auto_ban_applied,
+            auto_ban_warning_already_sent=_has_successful_auto_ban_warning(events),
+            audit_sink=audit_sink,
+        )
+        events.extend(profanity_events)
 
     saved_review = await review_repo.save_review(review)
     outcome = _review_outcome(saved_review)
@@ -955,6 +1046,7 @@ def _build_spam_review(
     category = None
     short_reason = None
     classifier_error = None
+    profanity = None
     if classifier_result is not None:
         classifier_review = SpamClassifierReview(
             provider=classifier_result.classifier_provider,
@@ -966,6 +1058,14 @@ def _build_spam_review(
             confidence = classifier_result.output.confidence
             category = classifier_result.output.category
             short_reason = classifier_result.output.short_reason
+            profanity_output = getattr(classifier_result.output, "profanity", None)
+            if profanity_output is not None:
+                profanity = ProfanityAssessment(
+                    present=profanity_output.present,
+                    obfuscated=profanity_output.obfuscated,
+                    severity=profanity_output.severity,
+                    confidence=profanity_output.confidence,
+                )
         classifier_error = classifier_result.error_code
     elif eligibility.checked:
         classifier_review = SpamClassifierReview(
@@ -994,6 +1094,7 @@ def _build_spam_review(
         confidence=confidence,
         category=category,
         short_reason=short_reason,
+        profanity=profanity,
         verdict=verdict,
         recommended_action=recommended_action,
         action_status=action_status,
@@ -1309,6 +1410,260 @@ async def _apply_auto_ban_flow(
     )
 
 
+async def _apply_profanity_flow(
+    *,
+    bot: Any,
+    message: Any,
+    review: SpamReview,
+    repository: Any,
+    created_at: datetime,
+    moderation_rules_message_url: str | None,
+    spam_auto_ban_applied: bool,
+    auto_ban_warning_already_sent: bool,
+    audit_sink: AuditSink | None,
+) -> tuple[SpamReview, list[AuditEvent]]:
+    target_user_id = review.author.telegram_user_id
+    if target_user_id is None:
+        return review, []
+
+    events: list[AuditEvent] = []
+    penalty = await process_profanity_penalty_signal(
+        telegram_chat_id=message.chat.id,
+        message_id=message.message_id,
+        target_user_id=target_user_id,
+        conversation_mode_active=review.eligibility.conversation_mode_active,
+        repository=repository,
+        now=created_at,
+        audit_sink=audit_sink,
+    )
+    reputation_event_key = penalty.event.event_key if penalty.event is not None else None
+
+    recommended_action = "mute_warn_and_decrement_karma"
+    mute_event_key = None
+    status = "not_attempted"
+
+    if spam_auto_ban_applied:
+        if not auto_ban_warning_already_sent:
+            warning_event = await _send_profanity_warning(
+                bot=bot,
+                message=message,
+                review=review,
+                created_at=created_at,
+                moderation_rules_message_url=moderation_rules_message_url,
+                audit_sink=audit_sink,
+            )
+            events.append(warning_event)
+            mute_event_key = str(warning_event["event_key"])
+        return (
+            replace(
+                review,
+                profanity_recommended_action=recommended_action,
+                profanity_action_status="succeeded",
+                profanity_action_event_key=mute_event_key,
+                profanity_reputation_event_key=reputation_event_key,
+            ),
+            events,
+        )
+
+    mute_until = created_at + timedelta(hours=24)
+    mute_result = await mute_chat_member_until(
+        bot,
+        message.chat.id,
+        target_user_id,
+        mute_until,
+    )
+    status = _moderation_status(mute_result.status)
+    error_code = _telegram_error_code_for_moderation_status(mute_result.status)
+    mute_event = _moderation_action_event(
+        message=message,
+        created_at=created_at,
+        action="mute_author_24h",
+        status=status,
+        target_user_id=target_user_id,
+        error_code=error_code,
+        mute_until=mute_until if status == "succeeded" else None,
+    )
+    events.append(mute_event)
+    _emit(audit_sink, mute_event)
+    mute_event_key = str(mute_event["event_key"])
+
+    if mute_result.status == "failed_missing_permissions":
+        warning = _build_profanity_missing_permission_warning(review.author)
+        warning_event = await _send_moderation_text_event(
+            bot=bot,
+            message=message,
+            created_at=created_at,
+            action="send_missing_permission_warning",
+            target_user_id=target_user_id,
+            text=warning,
+            rules_message_url=None,
+            audit_sink=audit_sink,
+        )
+        events.append(warning_event)
+        return (
+            replace(
+                review,
+                profanity_recommended_action=recommended_action,
+                profanity_action_status="failed_missing_permissions",
+                profanity_action_event_key=mute_event_key,
+                profanity_reputation_event_key=reputation_event_key,
+            ),
+            events,
+        )
+
+    if mute_result.succeeded:
+        warning_event = await _send_profanity_warning(
+            bot=bot,
+            message=message,
+            review=review,
+            created_at=created_at,
+            moderation_rules_message_url=moderation_rules_message_url,
+            audit_sink=audit_sink,
+        )
+        events.append(warning_event)
+
+    return (
+        replace(
+            review,
+            profanity_recommended_action=recommended_action,
+            profanity_action_status=status,
+            profanity_action_event_key=mute_event_key,
+            profanity_reputation_event_key=reputation_event_key,
+        ),
+        events,
+    )
+
+
+async def _send_profanity_warning(
+    *,
+    bot: Any,
+    message: Any,
+    review: SpamReview,
+    created_at: datetime,
+    moderation_rules_message_url: str | None,
+    audit_sink: AuditSink | None,
+) -> AuditEvent:
+    target_user_id = review.author.telegram_user_id
+    if target_user_id is None:
+        raise ValueError("target_user_id is required for profanity warning")
+    warning = _build_profanity_warning(
+        review.author,
+        moderation_rules_message_url=moderation_rules_message_url,
+    )
+    return await _send_moderation_text_event(
+        bot=bot,
+        message=message,
+        created_at=created_at,
+        action="send_profanity_warning",
+        target_user_id=target_user_id,
+        text=warning,
+        rules_message_url=moderation_rules_message_url,
+        audit_sink=audit_sink,
+    )
+
+
+async def _send_moderation_text_event(
+    *,
+    bot: Any,
+    message: Any,
+    created_at: datetime,
+    action: str,
+    target_user_id: int,
+    text: str,
+    rules_message_url: str | None,
+    audit_sink: AuditSink | None,
+) -> AuditEvent:
+    status = "succeeded"
+    error_code = None
+    try:
+        await send_text_in_chunks(bot, message.chat.id, text)
+    except Exception:
+        logger.exception(
+            "Failed to send moderation warning chat_id=%s msg_id=%s action=%s",
+            message.chat.id,
+            message.message_id,
+            action,
+        )
+        status = "failed_provider_error"
+        error_code = "E503_TELEGRAM_PROVIDER_ERROR"
+    event = _moderation_action_event(
+        message=message,
+        created_at=created_at,
+        action=action,
+        status=status,
+        target_user_id=target_user_id,
+        error_code=error_code,
+        rules_message_url=rules_message_url,
+        visible_reply=text if status == "succeeded" else None,
+    )
+    _emit(audit_sink, event)
+    return event
+
+
+def _is_actionable_profanity(review: SpamReview) -> bool:
+    profanity = review.profanity
+    return (
+        profanity is not None
+        and review.author.telegram_user_id is not None
+        and review.eligibility.conversation_mode_active
+        and not review.eligibility.is_admin
+        and not review.eligibility.is_bot
+        and review.author.sender_chat_id is None
+        and profanity.present
+        and profanity.severity != "none"
+        and profanity.confidence >= PROFANITY_CONFIDENCE_THRESHOLD
+    )
+
+
+def _has_successful_auto_ban_warning(events: list[AuditEvent]) -> bool:
+    return any(
+        event.get("event_type") == "spam_action_attempted"
+        and event.get("action") == "send_warning"
+        and event.get("status") == "succeeded"
+        for event in events
+    )
+
+
+def _telegram_error_code_for_moderation_status(status: str) -> str | None:
+    if status == "failed_missing_permissions":
+        return "E503_TELEGRAM_PERMISSION_MISSING"
+    if status == "failed_provider_error":
+        return "E503_TELEGRAM_PROVIDER_ERROR"
+    return None
+
+
+def _build_profanity_warning(
+    author: SpamReviewAuthor,
+    *,
+    moderation_rules_message_url: str | None,
+) -> str:
+    display_name = display_name_for_author(
+        SpamAuthorDisplay(
+            telegram_user_id=author.telegram_user_id,
+            username=author.username,
+            full_name=author.full_name or author.display_name,
+        )
+    )
+    if moderation_rules_message_url:
+        return PROFANITY_WARNING_WITH_RULES_TEMPLATE.format(
+            display_name=display_name,
+            rules_url=moderation_rules_message_url,
+        )
+    return PROFANITY_WARNING_TEMPLATE.format(display_name=display_name)
+
+
+def _build_profanity_missing_permission_warning(author: SpamReviewAuthor) -> str:
+    return PROFANITY_MISSING_PERMISSION_WARNING_TEMPLATE.format(
+        display_name=display_name_for_author(
+            SpamAuthorDisplay(
+                telegram_user_id=author.telegram_user_id,
+                username=author.username,
+                full_name=author.full_name or author.display_name,
+            )
+        )
+    )
+
+
 def _message_text(message: Any) -> str:
     return getattr(message, "text", None) or getattr(message, "caption", None) or ""
 
@@ -1437,6 +1792,7 @@ __all__ = [
     "SpamReviewIntegrationResult",
     "attach_message_observation_metadata",
     "process_manual_karma_adjustment_signal",
+    "process_profanity_penalty_signal",
     "process_reaction_reputation_signal",
     "process_reputation_signal",
     "reaction_update_adds_reputation_reaction",

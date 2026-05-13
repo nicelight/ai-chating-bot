@@ -16,10 +16,20 @@ from src.contracts.telegram import TelegramGroupOwner, is_public_group_username
 
 
 _PROFILE_KEY_PATTERN = re.compile(r"^telegram-group:-?[0-9]+:control$")
-_CONTROLLED_SLICES = {"conversation_assistant", "admin_control", "anti_spam"}
+_CONTROLLED_SLICES = {
+    "conversation_assistant",
+    "admin_control",
+    "anti_spam",
+    "moderation",
+}
 _ADMIN_ROLES = {"creator", "administrator"}
 
-ControlledSlice = Literal["conversation_assistant", "admin_control", "anti_spam"]
+ControlledSlice = Literal[
+    "conversation_assistant",
+    "admin_control",
+    "anti_spam",
+    "moderation",
+]
 AdminRole = Literal["creator", "administrator"]
 
 
@@ -58,6 +68,8 @@ class GroupControlProfile:
     anti_spam_public_ban_reports_enabled: bool | None = None
     anti_spam_vote_threshold_percent: int | None = None
     anti_spam_auto_ban_threshold_percent: int | None = None
+    moderation_censure_enabled: bool | None = None
+    moderation_rules_message_url: str | None = None
 
     def __post_init__(self) -> None:
         validate_identifier("id", self.id, max_length=128)
@@ -106,3 +118,13 @@ class GroupControlProfile:
                 "anti_spam_auto_ban_threshold_percent must be greater than "
                 "anti_spam_vote_threshold_percent"
             )
+        if (
+            self.moderation_rules_message_url is not None
+            and not 1 <= len(self.moderation_rules_message_url) <= 512
+        ):
+            raise ValueError("moderation_rules_message_url must be between 1 and 512 chars")
+        if (
+            self.moderation_censure_enabled is not None
+            and type(self.moderation_censure_enabled) is not bool
+        ):
+            raise ValueError("moderation_censure_enabled must be a boolean")

@@ -20,6 +20,10 @@ If `VOIDAI_SPAM_MODEL` is not configured, the runtime may fall back to `VOIDAI_M
 
 The classifier result must include a spam probability in the range `0..1`.
 
+The same model response may include profanity assessment fields. Profanity
+assessment and actions are governed by `spec/policies/moderation-policy.md` and
+must not change the spam threshold rules in this policy.
+
 ## Eligibility
 
 For users with global karma `<= 0`, every text message is sent to the cheap spam classifier.

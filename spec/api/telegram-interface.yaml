@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Telegram Bot Interaction Contract
-  version: 0.3.0
+  version: 0.4.0
   description: >
     L1 API contract for observable Telegram commands, messages, and callbacks.
     This document describes bot interactions, not an HTTP server exposed by the runtime.
@@ -12,6 +12,7 @@ x-owned-slices:
   - admin_control
   - anti_spam
   - participant_reputation
+  - moderation
 
 paths:
   /telegram/commands/public:
@@ -64,6 +65,31 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdminControlCommandResult"
+
+  /telegram/commands/owner-control:
+    post:
+      operationId: handleOwnerControlCommand
+      summary: Handle bot-owner commands for client group authorization.
+      x-telegram-interaction: command
+      x-owner-required: true
+      x-idempotent: false
+      x-error-codes:
+        - E400_INVALID_INPUT
+        - E403_ADMIN_REQUIRED
+        - E503_TELEGRAM_PROVIDER_ERROR
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OwnerControlCommand"
+      responses:
+        "200":
+          description: Command accepted and bot response produced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerControlCommandResult"
 
   /telegram/messages/conversation:
     post:
@@ -296,6 +322,7 @@ components:
         command:
           type: string
           enum:
+            - about
             - help
             - raiting
             - report
@@ -397,6 +424,8 @@ components:
             - banreport
             - banlevel
             - voteforbanlevel
+            - censure
+            - rulesurl
             - carma
         telegram_chat_id:
           type: integer
@@ -409,6 +438,9 @@ components:
             Command payload. For /banreport this must be exactly `on` or `off`.
             For /banlevel and /voteforbanlevel this must be a whole percent
             from 0 to 100, and banlevel must remain greater than voteforbanlevel.
+            For /censure this must be exactly `on` or `off`.
+            For /rulesurl this must be a Telegram message URL for the group's
+            rules message.
             For /carma this must start with a signed non-zero integer such as
             `+5` or `-5`; an optional second token may be a Telegram username
             such as `@username`. There is no product-level maximum for the
@@ -470,6 +502,48 @@ components:
         participant_reputation:
           $ref: "../schemas/participant-reputation-core.json"
           description: Present when /carma changes a participant's global karma.
+
+    OwnerControlCommand:
+      type: object
+      required:
+        - command
+        - actor
+        - target_telegram_chat_id
+      additionalProperties: false
+      properties:
+        command:
+          type: string
+          enum:
+            - addclientgroup
+        actor:
+          $ref: "#/components/schemas/TelegramUserActor"
+          description: Must be a Telegram user from the bot-owner allowlist.
+        target_telegram_chat_id:
+          type: integer
+          description: Telegram group id to allow for bot operation.
+
+    OwnerControlCommandResult:
+      type: object
+      required:
+        - outcome
+        - visible_reply
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum:
+            - accepted
+            - rejected
+        visible_reply:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        resolved_group_title:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          maxLength: 255
 
     TelegramConversationMessage:
       type: object
@@ -652,6 +726,17 @@ components:
             - classifier_failed
             - action_failed_missing_permissions
             - action_failed_provider_error
+        profanity_action_outcome:
+          type: string
+          enum:
+            - none
+            - muted_warned_and_karma_decremented
+            - karma_decremented_warning_suppressed_by_auto_ban
+            - karma_decremented_mute_failed_missing_permissions
+            - skipped_due_to_classifier_failure
+          description: >
+            Outcome of the profanity moderation branch for the same reviewed
+            message. Spam outcome remains represented by outcome.
         visible_reply:
           type: string
           minLength: 1
@@ -660,6 +745,10 @@ components:
           $ref: "../schemas/spam-review-core.json"
         vote_session:
           $ref: "../schemas/spam-vote-session-core.json"
+        moderation_action_event:
+          $ref: "../events/moderation-action-event.json"
+        participant_reputation:
+          $ref: "../schemas/participant-reputation-core.json"
 
     SpamVoteCallback:
       type: object

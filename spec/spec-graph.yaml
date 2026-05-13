@@ -34,9 +34,15 @@ nodes:
   - type: policy
     path: spec/policies/anti-spam-policy.md
   - type: policy
+    path: spec/policies/moderation-policy.md
+  - type: policy
     path: spec/policies/model-output-policy.md
   - type: policy
     path: spec/policies/conversation-rate-limit-policy.md
+  - type: policy
+    path: spec/policies/conversation-assistant-policy.md
+  - type: policy
+    path: spec/policies/client-access-policy.md
   - type: event
     path: spec/events/reputation-event.json
   - type: event
@@ -45,6 +51,8 @@ nodes:
     path: spec/events/spam-vote-event.json
   - type: event
     path: spec/events/spam-action-event.json
+  - type: event
+    path: spec/events/moderation-action-event.json
   - type: errors
     path: spec/errors/errors.yaml
 
@@ -88,6 +96,18 @@ edges:
   - from: spec/policies/anti-spam-policy.md
     to: spec/schemas/spam-vote-session-core.json
     type: constrains
+  - from: spec/policies/moderation-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/moderation-policy.md
+    to: spec/schemas/group-control-profile-core.json
+    type: constrains
+  - from: spec/policies/moderation-policy.md
+    to: spec/schemas/spam-review-core.json
+    type: constrains
+  - from: spec/policies/moderation-policy.md
+    to: spec/schemas/participant-reputation-core.json
+    type: constrains
   - from: spec/policies/model-output-policy.md
     to: spec/api/telegram-interface.yaml
     type: constrains
@@ -101,6 +121,18 @@ edges:
     to: spec/schemas/conversation-session-core.json
     type: constrains
   - from: spec/policies/conversation-rate-limit-policy.md
+    to: spec/schemas/group-control-profile-core.json
+    type: constrains
+  - from: spec/policies/conversation-assistant-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/conversation-assistant-policy.md
+    to: spec/schemas/conversation-session-core.json
+    type: constrains
+  - from: spec/policies/client-access-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/client-access-policy.md
     to: spec/schemas/group-control-profile-core.json
     type: constrains
   - from: spec/events/reputation-event.json
@@ -117,4 +149,7 @@ edges:
     type: emits
   - from: spec/events/spam-action-event.json
     to: spec/schemas/spam-vote-session-core.json
+    type: emits
+  - from: spec/events/moderation-action-event.json
+    to: spec/schemas/spam-review-core.json
     type: emits

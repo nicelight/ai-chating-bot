@@ -17,7 +17,8 @@ The v1 rating sources are:
 - a newly added Telegram thumbs-up reaction to a known message author;
 - a newly added Telegram thumbs-down reaction to a known message author;
 - an admin `/carma +N` or `/carma -N` command sent in reply to the target user's message;
-- an admin `/carma +N @username` or `/carma -N @username` command when the username can be resolved to a locally known Telegram user id.
+- an admin `/carma +N @username` or `/carma -N @username` command when the username can be resolved to a locally known Telegram user id;
+- a profanity moderation penalty defined by `spec/policies/moderation-policy.md`.
 
 ## Thank-You Dictionary
 
@@ -57,6 +58,8 @@ An admin `/carma +N` command increments the target user's global karma by `N`.
 
 An admin `/carma -N` command decrements the target user's global karma by `N`.
 
+A profanity moderation penalty decrements the target user's global karma by `1`.
+
 `/carma +N` and `/carma -N` without a username require a reply to the target user's message.
 
 `/carma +N @username` and `/carma -N @username` do not require a reply, but must resolve `@username` from local bot data to a Telegram user id. Telegram Bot API username search is not a product requirement; if the username is unknown locally, the command must be rejected with guidance to use the reply form.
@@ -80,7 +83,9 @@ actor id for idempotency and audit event actor fields.
 
 Anti-farming limits are intentionally out of scope in v1. The required guard is idempotency: the same Telegram reply message must not produce more than one karma increment, the same user's or group actor's same reaction signal to the same Telegram message must not produce more than one karma change, and the same `/carma` command message must not produce more than one manual adjustment.
 
-Spam and not-spam decisions do not change karma.
+Spam and not-spam decisions do not change karma. Profanity moderation is a
+separate moderation signal and may decrement karma even when the spam verdict is
+allowed, starts voting, or later resolves separately.
 
 ## Public Rating
 

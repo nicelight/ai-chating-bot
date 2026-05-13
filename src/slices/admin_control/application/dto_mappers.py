@@ -14,6 +14,7 @@ DEFAULT_CONTROLLED_SLICES = (
     "conversation_assistant",
     "admin_control",
     "anti_spam",
+    "moderation",
 )
 DEFAULT_ACCEPTED_ADMIN_ROLES = ("creator", "administrator")
 
@@ -75,6 +76,13 @@ def group_control_profile_from_current_settings(
                 _read(settings, "spam_auto_ban_threshold"),
             ),
             "anti_spam_auto_ban_threshold_percent",
+        ),
+        moderation_rules_message_url=_optional_rules_url(
+            _read(settings, "moderation_rules_message_url")
+        ),
+        moderation_censure_enabled=_optional_bool(
+            _read(settings, "moderation_censure_enabled", True),
+            "moderation_censure_enabled",
         ),
     )
 
@@ -146,6 +154,17 @@ def _optional_bool(value: Any, field_name: str) -> bool | None:
     if isinstance(value, int):
         return bool(value)
     raise ValueError(f"{field_name} must be a boolean")
+
+
+def _optional_rules_url(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError("moderation_rules_message_url must be a string")
+    normalized = value.strip()
+    if not 1 <= len(normalized) <= 512:
+        raise ValueError("moderation_rules_message_url must be between 1 and 512 chars")
+    return normalized
 
 
 def _threshold_percent(value: Any, field_name: str) -> int | None:

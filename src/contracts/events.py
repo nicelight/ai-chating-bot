@@ -17,6 +17,8 @@ ReputationEventType = Literal[
     "reply_thanks_processed",
     "reaction_thumbs_up_processed",
     "reaction_thumbs_down_processed",
+    "manual_karma_adjusted",
+    "profanity_penalty_applied",
 ]
 ReputationEventOutcome = Literal[
     "karma_incremented",
@@ -65,10 +67,21 @@ SpamActionEventStatus = Literal[
     "failed_missing_permissions",
     "failed_provider_error",
 ]
+ModerationActionEventAction = Literal[
+    "mute_author_24h",
+    "send_profanity_warning",
+    "send_missing_permission_warning",
+]
+ModerationActionEventStatus = Literal[
+    "succeeded",
+    "already_satisfied",
+    "failed_missing_permissions",
+    "failed_provider_error",
+]
 
 _REPUTATION_EVENT_KEY_PATTERN = re.compile(
     r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event"
-    r"(:reaction-(thumbs-up|thumbs-down):[1-9][0-9]*)?$"
+    r"(?:(?::reaction-(thumbs-up|thumbs-down):[1-9][0-9]*)|(?::manual-karma-adjustment)|(?::profanity-penalty))?$"
 )
 _SPAM_REVIEW_EVENT_KEY_PATTERN = re.compile(
     r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-review-event$"
@@ -78,6 +91,9 @@ _SPAM_REVIEW_KEY_PATTERN = re.compile(
 )
 _SPAM_ACTION_EVENT_KEY_PATTERN = re.compile(
     r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-action:[A-Za-z0-9._:-]+$"
+)
+_MODERATION_ACTION_EVENT_KEY_PATTERN = re.compile(
+    r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:moderation-action:[A-Za-z0-9._:-]+$"
 )
 _SPAM_VOTE_EVENT_KEY_PATTERN = re.compile(
     r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-vote-event:[A-Za-z0-9._:-]+$"
@@ -95,6 +111,8 @@ _REPUTATION_EVENT_TYPES = {
     "reply_thanks_processed",
     "reaction_thumbs_up_processed",
     "reaction_thumbs_down_processed",
+    "manual_karma_adjusted",
+    "profanity_penalty_applied",
 }
 _SPAM_REVIEW_EVENT_OUTCOMES = {
     "skipped",
@@ -157,6 +175,11 @@ _SPAM_ACTION_EVENT_STATUSES = {
     "already_satisfied",
     "failed_missing_permissions",
     "failed_provider_error",
+}
+_MODERATION_ACTION_EVENT_ACTIONS = {
+    "mute_author_24h",
+    "send_profanity_warning",
+    "send_missing_permission_warning",
 }
 _TELEGRAM_ERROR_CODES = {
     "E503_TELEGRAM_PROVIDER_ERROR",
@@ -249,6 +272,10 @@ class ReputationEvent:
             validate_const("karma_delta", self.karma_delta, -1)
         if self.outcome == "duplicate_event":
             validate_const("karma_delta", self.karma_delta, 0)
+        if self.event_type == "profanity_penalty_applied":
+            validate_const("normalized_text", self.normalized_text, "profanity_detected")
+            validate_const("karma_delta", self.karma_delta, -1)
+            validate_const("outcome", self.outcome, "karma_decremented")
 
 
 @dataclass(frozen=True)
@@ -447,7 +474,54 @@ class SpamActionEvent:
             raise ValueError("error_code is required")
 
 
+@dataclass(frozen=True)
+class ModerationActionEvent:
+    id: str
+    event_key: str
+    event_type: Literal["moderation_action_attempted"]
+    created_at: datetime
+    telegram_chat_id: int
+    target_message_id: int
+    target_user_id: int
+    action: ModerationActionEventAction
+    status: ModerationActionEventStatus
+    error_code: str | None = None
+    mute_until: datetime | None = None
+    rules_message_url: str | None = None
+    visible_reply: str | None = None
+
+    def __post_init__(self) -> None:
+        validate_identifier("id", self.id, max_length=160)
+        validate_pattern(
+            "event_key",
+            self.event_key,
+            _MODERATION_ACTION_EVENT_KEY_PATTERN,
+            min_length=1,
+            max_length=240,
+        )
+        validate_const("event_type", self.event_type, "moderation_action_attempted")
+        _validate_datetime("created_at", self.created_at)
+        _validate_integer("telegram_chat_id", self.telegram_chat_id)
+        _validate_integer("target_message_id", self.target_message_id, minimum=1)
+        _validate_integer("target_user_id", self.target_user_id, minimum=1)
+        validate_enum("action", self.action, _MODERATION_ACTION_EVENT_ACTIONS)
+        validate_enum("status", self.status, _SPAM_ACTION_EVENT_STATUSES)
+        if self.error_code is not None:
+            validate_enum("error_code", self.error_code, _TELEGRAM_ERROR_CODES)
+        if self.mute_until is not None:
+            _validate_datetime("mute_until", self.mute_until)
+        if self.rules_message_url is not None and not 1 <= len(self.rules_message_url) <= 512:
+            raise ValueError("rules_message_url must be between 1 and 512 chars")
+        if self.visible_reply is not None and not 1 <= len(self.visible_reply) <= 4096:
+            raise ValueError("visible_reply must be between 1 and 4096 chars")
+        if self.status in _FAILED_ACTION_STATUSES and self.error_code is None:
+            raise ValueError("error_code is required")
+
+
 __all__ = [
+    "ModerationActionEvent",
+    "ModerationActionEventAction",
+    "ModerationActionEventStatus",
     "ReputationEvent",
     "ReputationEventOutcome",
     "SpamActionEvent",

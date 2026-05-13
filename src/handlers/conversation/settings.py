@@ -57,6 +57,66 @@ async def remember_telegram_user(user: Any) -> None:
         await db.commit()
 
 
+async def add_allowed_client_group(
+    telegram_chat_id: int,
+    *,
+    title: str | None,
+    username: str | None,
+    added_by_user_id: int,
+) -> None:
+    """Allow the bot to serve one Telegram group."""
+    normalized_username = normalize_group_username(username)
+    cleaned_title = title.strip() if isinstance(title, str) and title.strip() else None
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            """
+            INSERT INTO AllowedClientGroups (
+                telegram_chat_id,
+                title,
+                username,
+                added_by_user_id,
+                added_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(telegram_chat_id) DO UPDATE SET
+                title = excluded.title,
+                username = excluded.username,
+                added_by_user_id = excluded.added_by_user_id,
+                added_at = excluded.added_at
+            """,
+            (
+                telegram_chat_id,
+                cleaned_title,
+                normalized_username,
+                added_by_user_id,
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        await db.commit()
+
+
+async def is_client_group_allowed(telegram_chat_id: int) -> bool:
+    """Return True when a Telegram group is owner-allowed for bot operation."""
+    try:
+        async with aiosqlite.connect(DATABASE_PATH) as db:
+            cursor = await db.execute(
+                """
+                SELECT 1
+                FROM AllowedClientGroups
+                WHERE telegram_chat_id = ?
+                LIMIT 1
+                """,
+                (telegram_chat_id,),
+            )
+            return await cursor.fetchone() is not None
+    except aiosqlite.OperationalError as exc:
+        if "no such table" in str(exc):
+            # Runtime initializes this table before polling; this keeps isolated
+            # unit tests and legacy pre-init helpers from touching project DB.
+            return True
+        raise
+
+
 async def resolve_telegram_user_id_by_username(raw_username: str) -> int | None:
     """Resolve a username from locally stored bot data."""
     username = normalize_known_user_username(raw_username)
@@ -443,6 +503,39 @@ async def set_spam_auto_ban_threshold(group_id: int, threshold: float) -> None:
         await db.commit()
 
 
+async def set_moderation_rules_message_url(group_id: int, rules_url: str | None) -> None:
+    """Persist an optional Telegram message URL for group rules."""
+    cleaned_url = rules_url.strip() if isinstance(rules_url, str) else None
+    if cleaned_url == "":
+        cleaned_url = None
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            """
+            INSERT INTO AiConversationSettings (group_id, moderation_rules_message_url)
+            VALUES (?, ?)
+            ON CONFLICT(group_id)
+            DO UPDATE SET moderation_rules_message_url = excluded.moderation_rules_message_url
+            """,
+            (group_id, cleaned_url),
+        )
+        await db.commit()
+
+
+async def set_moderation_censure_enabled(group_id: int, enabled: bool) -> None:
+    """Configure whether profanity moderation actions are enabled."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            """
+            INSERT INTO AiConversationSettings (group_id, moderation_censure_enabled)
+            VALUES (?, ?)
+            ON CONFLICT(group_id)
+            DO UPDATE SET moderation_censure_enabled = excluded.moderation_censure_enabled
+            """,
+            (group_id, 1 if enabled else 0),
+        )
+        await db.commit()
+
+
 async def get_configured_redirection_group(group_id: int) -> str | None:
     """Return the configured redirection group, or None when it is not configured."""
     async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -618,6 +711,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         "auto_ban_report_enabled": True,
         "spam_vote_threshold": DEFAULT_SPAM_VOTE_THRESHOLD,
         "spam_auto_ban_threshold": DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
+        "moderation_censure_enabled": True,
+        "moderation_rules_message_url": None,
     }
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -634,6 +729,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
                 acs.auto_ban_report_enabled,
                 acs.spam_vote_threshold,
                 acs.spam_auto_ban_threshold,
+                acs.moderation_censure_enabled,
+                acs.moderation_rules_message_url,
                 g.is_conversation_active
             FROM Groups AS g
             LEFT JOIN AiConversationSettings AS acs ON acs.group_id = g.id
@@ -657,6 +754,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         stored_auto_ban_report_enabled,
         stored_spam_vote_threshold,
         stored_spam_auto_ban_threshold,
+        stored_moderation_censure_enabled,
+        stored_moderation_rules_message_url,
         group_flag,
     ) = row
     is_active_value = stored_is_active if stored_is_active is not None else group_flag
@@ -688,6 +787,11 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         if stored_spam_auto_ban_threshold is not None
         else DEFAULT_SPAM_AUTO_BAN_THRESHOLD
     )
+    moderation_censure_enabled = (
+        True
+        if stored_moderation_censure_enabled is None
+        else bool(stored_moderation_censure_enabled)
+    )
 
     return {
         "is_active": is_active,
@@ -700,6 +804,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         "auto_ban_report_enabled": auto_ban_report_enabled,
         "spam_vote_threshold": spam_vote_threshold,
         "spam_auto_ban_threshold": spam_auto_ban_threshold,
+        "moderation_censure_enabled": moderation_censure_enabled,
+        "moderation_rules_message_url": stored_moderation_rules_message_url,
     }
 
 

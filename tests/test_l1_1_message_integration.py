@@ -187,7 +187,14 @@ def emoji_reaction(emoji):
     return SimpleNamespace(type="emoji", emoji=emoji)
 
 
-def classifier_result(probability):
+def classifier_result(probability, *, profanity=None):
+    if profanity is None:
+        profanity = SimpleNamespace(
+            present=False,
+            obfuscated=False,
+            severity="none",
+            confidence=0.0,
+        )
     return SimpleNamespace(
         classifier_provider="voidai",
         model="spam-model",
@@ -199,6 +206,7 @@ def classifier_result(probability):
             confidence=0.9,
             category="promo",
             short_reason="promotional pattern",
+            profanity=profanity,
         ),
     )
 
@@ -1041,6 +1049,7 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         bot = FakeBot()
         review_repo = FakeReviewRepository()
         vote_repo = FakeVoteRepository()
+        repo = FakeReputationRepository(karma=0)
         classifier = AsyncMock(
             return_value=SimpleNamespace(
                 classifier_provider="voidai",
@@ -1056,7 +1065,7 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
             message,
             bot,
             conversation_mode_active=True,
-            reputation_repository=FakeReputationRepository(karma=0),
+            reputation_repository=repo,
             review_repository=review_repo,
             vote_repository=vote_repo,
             classifier=classifier,
@@ -1066,6 +1075,174 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.review.verdict, "classifier_failed")
         self.assertEqual(bot.sent_messages, [])
         self.assertEqual(vote_repo.sessions, [])
+        self.assertNotIn(
+            "profanity_penalty_applied",
+            [event.event_type for event in repo.saved_events],
+        )
+
+    async def test_actionable_profanity_mutes_warns_and_decrements_karma_without_deleting(self):
+        message = make_message(text="obfuscated profanity")
+        repo = FakeReputationRepository(karma=0)
+        events = []
+        profanity = SimpleNamespace(
+            present=True,
+            obfuscated=True,
+            severity="strong",
+            confidence=0.91,
+        )
+
+        with (
+            patch(
+                "src.handlers.anti_spam.integration.mute_chat_member_until",
+                AsyncMock(return_value=TelegramModerationResult(status="ok")),
+            ) as mute_member,
+            patch(
+                "src.handlers.anti_spam.integration.delete_message",
+                AsyncMock(),
+            ) as delete_message,
+        ):
+            result = await review_message_for_spam(
+                message,
+                FakeBot(),
+                conversation_mode_active=True,
+                reputation_repository=repo,
+                review_repository=FakeReviewRepository(),
+                vote_repository=FakeVoteRepository(),
+                classifier=AsyncMock(return_value=classifier_result(0.1, profanity=profanity)),
+                moderation_rules_message_url="https://t.me/group/123",
+                now=NOW,
+                audit_sink=events.append,
+            )
+
+        mute_member.assert_awaited_once()
+        mute_until = mute_member.await_args.args[3]
+        self.assertEqual(mute_until, NOW + timedelta(hours=24))
+        delete_message.assert_not_awaited()
+        self.assertEqual(result.review.verdict, "allow")
+        self.assertEqual(
+            result.review.profanity_recommended_action,
+            "mute_warn_and_decrement_karma",
+        )
+        self.assertEqual(result.review.profanity_action_status, "succeeded")
+        self.assertEqual(repo.reputations[AUTHOR_ID].karma, -1)
+        self.assertEqual(repo.saved_events[0].event_type, "profanity_penalty_applied")
+        warning_texts = [
+            event["visible_reply"]
+            for event in events
+            if event.get("action") == "send_profanity_warning"
+        ]
+        self.assertEqual(len(warning_texts), 1)
+        self.assertIn("Правила группы: https://t.me/group/123", warning_texts[0])
+        self.assertNotIn(message.text, warning_texts[0])
+
+    async def test_censure_off_retains_profanity_assessment_without_action(self):
+        message = make_message(text="obfuscated profanity")
+        repo = FakeReputationRepository(karma=0)
+        events = []
+        profanity = SimpleNamespace(
+            present=True,
+            obfuscated=True,
+            severity="strong",
+            confidence=0.91,
+        )
+
+        with (
+            patch(
+                "src.handlers.anti_spam.integration.mute_chat_member_until",
+                AsyncMock(),
+            ) as mute_member,
+            patch(
+                "src.handlers.anti_spam.integration.delete_message",
+                AsyncMock(),
+            ) as delete_message,
+        ):
+            result = await review_message_for_spam(
+                message,
+                FakeBot(),
+                conversation_mode_active=True,
+                reputation_repository=repo,
+                review_repository=FakeReviewRepository(),
+                vote_repository=FakeVoteRepository(),
+                classifier=AsyncMock(return_value=classifier_result(0.1, profanity=profanity)),
+                moderation_censure_enabled=False,
+                moderation_rules_message_url="https://t.me/group/123",
+                now=NOW,
+                audit_sink=events.append,
+            )
+
+        mute_member.assert_not_awaited()
+        delete_message.assert_not_awaited()
+        self.assertEqual(result.review.verdict, "allow")
+        self.assertIsNotNone(result.review.profanity)
+        self.assertTrue(result.review.profanity.present)
+        self.assertIsNone(result.review.profanity_recommended_action)
+        self.assertIsNone(result.review.profanity_action_status)
+        self.assertEqual(repo.saved_events, [])
+        self.assertFalse(
+            any(event.get("action") == "send_profanity_warning" for event in events)
+        )
+
+    async def test_profanity_missing_mute_permission_still_decrements_karma_without_vote_or_ban(self):
+        message = make_message(text="profanity")
+        repo = FakeReputationRepository(karma=0)
+        profanity = SimpleNamespace(
+            present=True,
+            obfuscated=False,
+            severity="abusive",
+            confidence=0.99,
+        )
+
+        with (
+            patch(
+                "src.handlers.anti_spam.integration.mute_chat_member_until",
+                AsyncMock(
+                    return_value=TelegramModerationResult(
+                        status="failed_missing_permissions"
+                    )
+                ),
+            ),
+            patch(
+                "src.handlers.anti_spam.integration.permanently_ban_chat_member",
+                AsyncMock(),
+            ) as ban_member,
+        ):
+            result = await review_message_for_spam(
+                message,
+                FakeBot(),
+                conversation_mode_active=True,
+                reputation_repository=repo,
+                review_repository=FakeReviewRepository(),
+                vote_repository=FakeVoteRepository(),
+                classifier=AsyncMock(return_value=classifier_result(0.1, profanity=profanity)),
+                now=NOW,
+            )
+
+        ban_member.assert_not_awaited()
+        self.assertEqual(result.review.verdict, "allow")
+        self.assertEqual(
+            result.review.profanity_action_status,
+            "failed_missing_permissions",
+        )
+        self.assertEqual(repo.reputations[AUTHOR_ID].karma, -1)
+
+    async def test_deterministic_policy_result_does_not_produce_profanity_action(self):
+        message = make_message(text="你好世界!!!")
+        repo = FakeReputationRepository(karma=5)
+
+        result = await review_message_for_spam(
+            message,
+            FakeBot(),
+            conversation_mode_active=True,
+            reputation_repository=repo,
+            review_repository=FakeReviewRepository(),
+            vote_repository=FakeVoteRepository(),
+            classifier=AsyncMock(return_value=classifier_result(0.1)),
+            now=NOW,
+        )
+
+        self.assertIsNone(result.review.profanity)
+        self.assertIsNone(result.review.profanity_recommended_action)
+        self.assertEqual(repo.saved_events, [])
 
     async def test_auto_ban_success_warning_is_sent_after_actions(self):
         message = make_message(text="airdrop https://spam.example")

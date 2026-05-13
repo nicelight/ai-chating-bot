@@ -66,9 +66,10 @@
       "items": {
         "type": "string",
         "enum": [
-          "conversation_assistant",
-          "admin_control",
-          "anti_spam"
+            "conversation_assistant",
+            "admin_control",
+            "anti_spam",
+            "moderation"
         ]
       }
     },
@@ -130,6 +131,19 @@
       "minimum": 0,
       "maximum": 100,
       "description": "Classifier spam percent above which low-karma users are automatically banned. Must be greater than anti_spam_vote_threshold_percent when both are present."
+    },
+    "moderation_rules_message_url": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uri",
+      "maxLength": 512,
+      "description": "Optional Telegram message URL for group rules used in profanity moderation warnings. Null means no rules URL is configured."
+    },
+    "moderation_censure_enabled": {
+      "type": "boolean",
+      "description": "Whether profanity moderation actions are enabled for the group. Absence means enabled for backward compatibility."
     }
   }
 }

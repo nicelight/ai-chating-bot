@@ -4,7 +4,7 @@
 
 `ai-chating-bot` is a Telegram group assistant that helps communities keep useful discussions alive and safer. The current product capability is an AI conversation assistant: admins enable it per group, configure persona and goal, and the bot answers direct calls or speaks proactively after a quiet period.
 
-The spec-layer now also covers a first safety and reputation expansion: global participant karma from reply-based thanks signals, cheap-model spam review for low-karma users, deterministic high-risk escalation for positive-karma users, and community voting for uncertain spam decisions.
+The spec-layer now also covers a first safety and reputation expansion: global participant karma from reply-based thanks signals, cheap-model spam review for low-karma users, deterministic high-risk escalation for positive-karma users, community voting for uncertain spam decisions, and profanity moderation with a 24-hour mute plus karma penalty.
 
 ## Goals
 
@@ -23,6 +23,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - Let the community resolve uncertain spam decisions through inline voting before severe actions are applied.
 - Let participants manually report a replied-to message as suspected spam and start the same community voting workflow without counting the report as a vote.
 - Keep public anti-spam messages privacy-conscious by naming the author and probability without quoting the original message.
+- Detect direct and obfuscated profanity during cheap message review and respond with a 24-hour mute, `-1` global karma, and a polite rules reminder without deleting the original message.
 - Limit repeated participant-to-assistant calls in group chats so one participant cannot turn the group assistant into a long one-on-one dialogue.
 - Avoid premature infrastructure complexity in the MVP.
 
@@ -32,9 +33,9 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - No Redis, broker queues, distributed workflows, or separate worker fleet as a default architectural requirement.
 - No implementation-code refactor is part of this spec-layer iteration.
 - No direct-message product surface unless it is explicitly promoted into scope later.
-- No voice, image, payment, or external knowledge-base product contract in the initial L1 core.
+- No voice, visual-media analysis, payment, or external knowledge-base product contract in the initial L1 core.
 - No generic shared business engine unless at least two vertical slices need the same rule and its contract is stable.
-- Keep anti-spam settings minimal: group admins may use `/banreport on|off`, `/banlevel <percent>`, and `/voteforbanlevel <percent>`; model selection remains configuration/environment driven.
+- Keep anti-spam and moderation settings minimal: group admins may use `/banreport on|off`, `/banlevel <percent>`, `/voteforbanlevel <percent>`, `/censure on|off`, and `/rulesurl <url>`; model selection remains configuration/environment driven.
 - Reputation controls remain simple: group admins may use `/carma +N`, `/carma -N`, `/carma +N @username`, and `/carma -N @username` as explicit adjustments, with no product-level maximum for `N`.
 - No rating anti-farming limits beyond self-reaction rejection, actor-karma reaction gates, admin reaction weights, idempotency of one processed thank-you reply event, and one processed reaction signal per actor/message/reaction kind.
 
@@ -43,14 +44,17 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - Runtime remains a Python Telegram bot unless a later architecture decision supersedes this.
 - Current framework constraints are Python 3.10+, aiogram 3.x, SQLite, AsyncIO, and VoidAI-compatible chat completions.
 - Configuration commands that mutate group behaviour remain admin-gated.
+- Groups must be explicitly authorized by a bot owner before conversation, reputation, anti-spam, spam-vote, moderation, or mutating group-control behaviour may run there.
 - Group-specific settings and history continuity must survive bot restarts.
 - Participant assistant-call caps and lockouts must survive bot restarts.
 - MVP architecture should remain a layered monolith organized around vertical slices.
 - Shared infrastructure is allowed; shared business logic is an exception that requires an explicit reason.
 - Specifications in `spec/` are the source of truth for intent and contracts; implementation details must not be encoded as architecture requirements unless they define an observable contract.
-- Anti-spam and reputation are active only in groups where conversation mode is enabled through `/startconv`.
+- Anti-spam, moderation, and reputation are active only in groups where conversation mode is enabled through `/startconv`.
 - Anti-spam public notices must not quote the text of the reviewed message.
 - Spam audit records store reviewed message text for 90 days and must be treated as sensitive data.
+- Profanity moderation public notices must not quote the reviewed message text.
+- The conversation assistant is text-only and must not claim it can see or inspect Telegram images, stickers, GIFs, videos, or other visual media unless a later product contract adds visual-media analysis.
 
 ## Assumptions
 
@@ -60,9 +64,12 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - Future game mechanics will need stable participant-facing state, such as reputation, relation, score, or status, but the exact domain model is not fixed yet.
 - Admins are the primary operators for configuration, safety controls, and status inspection.
 - The assistant-call cap applies to both direct replies to the bot and messages that invoke the literal assistant name trigger.
+- Captions and surrounding chat text may be used as text context, but they are not evidence of visual-media contents.
 - Participant karma is global by `telegram_user_id`, not group-local.
 - Telegram admins and bots are excluded from anti-spam checks.
 - Permanent Telegram `banChatMember` is the intended severe action for confirmed spam.
+- Telegram admins and bots are excluded from profanity moderation actions.
+- Profanity moderation uses Telegram `restrictChatMember` for a 24-hour mute and does not delete the original message.
 
 ## Risks
 
@@ -74,6 +81,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - Global karma can still be farmed because reply thank-you events remain intentionally simple, although self-reactions, negative-karma reaction actors, and duplicate reaction signals are gated.
 - Storing audit text increases privacy and operational risk; retention and access discipline are required.
 - Auto-ban for low-karma users can create false-positive harm if model output is malformed or Telegram permissions are missing.
+- Profanity detection can create false-positive trust risk, especially for obfuscated language; a confidence threshold and audit record are required before applying a mute or karma penalty.
 - A per-user assistant-call lockout can suppress legitimate follow-up questions if the cap window is too aggressive or if day-boundary semantics are unclear to users.
 
 ## Open Questions (P0)
@@ -84,6 +92,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 | L0-Q2 | resolved | Should the first reputation expansion use Telegram reactions or only reply-based thanks? Answer: reply-based thanks plus supported Telegram reactions. | The rating event source determines Telegram update requirements and idempotency keys. |
 | L0-Q3 | resolved | Should anti-spam inspect every message or only selected users? Answer: inspect every message from non-admin, non-bot users with global karma `<= 0`; inspect positive-karma users only when deterministic high-risk signals fire. | This controls cost, latency, and false-positive exposure. |
 | L0-Q4 | resolved | Should spam voting be required for uncertain decisions and what happens on confirmed spam? Answer: uncertain decisions use inline voting; confirmed spam deletes the message and permanently bans the author. | This defines the observable safety workflow and Telegram permission requirements. |
+| L0-Q5 | resolved | What happens when profanity or obfuscated profanity is detected during spam review? Answer: mute the author for 24 hours, decrement global karma by `-1`, warn politely with the group rules link when configured, and do not delete the original message. | This defines the first concrete moderation action and its interaction with reputation and Telegram permissions. |
 
 ## L1.0 Scope Decision
 
@@ -103,6 +112,19 @@ The next specification expansion adds:
 - expanded `anti_spam` for cheap-model spam review, audit, and inline voting.
 
 These capabilities remain gated by conversation mode in the group. Model selection is configuration/environment driven. Anti-spam group commands are `/banreport on|off`, `/banlevel <percent>`, and `/voteforbanlevel <percent>`. Reputation admin commands include `/carma +N` and `/carma -N` when used in reply to the target user's message, plus `/carma +N @username` and `/carma -N @username` when the username is already known locally.
+
+## L1.4 Profanity Moderation Decision
+
+The next specification expansion adds narrow `moderation` scope for profanity:
+
+- the cheap anti-spam classifier also returns a structured profanity assessment;
+- group admins may control profanity moderation actions with `/censure on|off`, defaulting to `on`;
+- direct and obfuscated profanity are actionable when the model signal is valid and confident;
+- an eligible profanity action mutes the author for 24 hours with Telegram `restrictChatMember`;
+- the same action decrements the author's global karma by `-1`;
+- the bot sends a polite public warning and includes the configured group rules URL when present;
+- profanity moderation never deletes the original message;
+- admins and bots remain exempt from the action.
 
 ## L1.2 Conversation Rate-Limit Decision
 

@@ -140,6 +140,25 @@
       "type": "string",
       "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:spam-action:[A-Za-z0-9._:-]+$",
       "description": "Optional link to the SpamActionEvent that records a requested Telegram delete/ban/warning result."
+    },
+    "profanity_present": {
+      "type": "boolean",
+      "description": "Whether the cheap classifier detected direct or obfuscated profanity in the reviewed message."
+    },
+    "profanity_confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "moderation_action_event_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:moderation-action:[A-Za-z0-9._:-]+$",
+      "description": "Optional link to the ModerationActionEvent that records a profanity mute or warning result."
+    },
+    "profanity_reputation_event_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event:profanity-penalty$",
+      "description": "Optional link to the ReputationEvent that records the -1 karma penalty for profanity."
     }
   }
 }

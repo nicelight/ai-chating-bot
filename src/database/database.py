@@ -50,6 +50,8 @@ async def initialize_db():
                 auto_ban_report_enabled INTEGER NOT NULL DEFAULT 1,
                 spam_vote_threshold REAL DEFAULT {SPAM_VOTE_THRESHOLD},
                 spam_auto_ban_threshold REAL DEFAULT {SPAM_AUTO_BAN_THRESHOLD},
+                moderation_censure_enabled INTEGER NOT NULL DEFAULT 1,
+                moderation_rules_message_url TEXT DEFAULT NULL,
                 last_message_time TIMESTAMP,
                 FOREIGN KEY (group_id) REFERENCES Groups (id)
             );
@@ -89,6 +91,14 @@ async def initialize_db():
             await db.execute(
                 f"ALTER TABLE AiConversationSettings ADD COLUMN spam_auto_ban_threshold REAL DEFAULT {SPAM_AUTO_BAN_THRESHOLD};"
             )
+        if "moderation_censure_enabled" not in settings_columns:
+            await db.execute(
+                "ALTER TABLE AiConversationSettings ADD COLUMN moderation_censure_enabled INTEGER NOT NULL DEFAULT 1;"
+            )
+        if "moderation_rules_message_url" not in settings_columns:
+            await db.execute(
+                "ALTER TABLE AiConversationSettings ADD COLUMN moderation_rules_message_url TEXT DEFAULT NULL;"
+            )
 
         # Sync the group activity flag with conversation settings state
         await db.execute(
@@ -112,6 +122,7 @@ async def initialize_db():
                 auto_ban_report_enabled = COALESCE(auto_ban_report_enabled, 1),
                 spam_vote_threshold = COALESCE(spam_vote_threshold, ?),
                 spam_auto_ban_threshold = COALESCE(spam_auto_ban_threshold, ?),
+                moderation_censure_enabled = COALESCE(moderation_censure_enabled, 1),
                 redirection_group = CASE
                     WHEN LOWER(redirection_group) = '@deaf_gif_bot' THEN NULL
                     ELSE redirection_group
@@ -121,6 +132,7 @@ async def initialize_db():
         )
 
         await _initialize_conversation_rate_limit_tables(db)
+        await _initialize_client_access_tables(db)
         await _initialize_l1_1_tables(db)
 
         await db.commit()
@@ -201,6 +213,21 @@ async def _initialize_conversation_rate_limit_tables(db: aiosqlite.Connection) -
         """
         CREATE INDEX IF NOT EXISTS ix_assistant_call_limits_lockout
         ON AssistantCallLimits (lockout_until);
+        """
+    )
+
+
+async def _initialize_client_access_tables(db: aiosqlite.Connection) -> None:
+    """Add owner-managed client group allowlist storage."""
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS AllowedClientGroups (
+            telegram_chat_id INTEGER PRIMARY KEY,
+            title TEXT,
+            username TEXT,
+            added_by_user_id INTEGER NOT NULL,
+            added_at TEXT NOT NULL
+        );
         """
     )
 
@@ -288,14 +315,38 @@ async def _initialize_l1_1_tables(db: aiosqlite.Connection) -> None:
             confidence REAL,
             category TEXT,
             short_reason TEXT,
+            profanity_present INTEGER,
+            profanity_obfuscated INTEGER,
+            profanity_severity TEXT,
+            profanity_confidence REAL,
             verdict TEXT NOT NULL,
             recommended_action TEXT NOT NULL,
             action_status TEXT,
+            profanity_recommended_action TEXT,
+            profanity_action_status TEXT,
+            profanity_action_event_key TEXT,
+            profanity_reputation_event_key TEXT,
             classifier_failure_error_code TEXT,
             audit_retention_until TEXT NOT NULL
         );
         """
     )
+    cursor = await db.execute("PRAGMA table_info(SpamReviews);")
+    spam_review_columns = {row[1] for row in await cursor.fetchall()}
+    for column_name, column_type in (
+        ("profanity_present", "INTEGER"),
+        ("profanity_obfuscated", "INTEGER"),
+        ("profanity_severity", "TEXT"),
+        ("profanity_confidence", "REAL"),
+        ("profanity_recommended_action", "TEXT"),
+        ("profanity_action_status", "TEXT"),
+        ("profanity_action_event_key", "TEXT"),
+        ("profanity_reputation_event_key", "TEXT"),
+    ):
+        if column_name not in spam_review_columns:
+            await db.execute(
+                f"ALTER TABLE SpamReviews ADD COLUMN {column_name} {column_type};"
+            )
     await db.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS ux_spam_reviews_review_key

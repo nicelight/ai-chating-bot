@@ -89,6 +89,11 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
         await settings_module.set_inactivity_timeout(group_id, 90)
         await settings_module.set_replies_cap(group_id, 12)
         await settings_module.set_redirection_group(group_id, "SupportEscalations")
+        await settings_module.set_moderation_censure_enabled(group_id, False)
+        await settings_module.set_moderation_rules_message_url(
+            group_id,
+            "https://t.me/group/123",
+        )
 
         current_settings = await settings_module.get_conversation_settings(group_id)
         role, goal = await settings_module.get_role_and_goal(group_id)
@@ -112,6 +117,8 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "auto_ban_report_enabled": True,
                 "spam_vote_threshold": DEFAULT_SPAM_VOTE_THRESHOLD,
                 "spam_auto_ban_threshold": DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
+                "moderation_censure_enabled": False,
+                "moderation_rules_message_url": "https://t.me/group/123",
             },
         )
 
@@ -134,6 +141,8 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(profile.telegram_chat_id, CHAT_ID)
         self.assertEqual(profile.replies_cap, 12)
         self.assertEqual(profile.redirection_group, "@supportescalations")
+        self.assertIs(profile.moderation_censure_enabled, False)
+        self.assertEqual(profile.moderation_rules_message_url, "https://t.me/group/123")
         self.assertEqual(
             await settings_module.get_configured_redirection_group(group_id),
             "@supportescalations",
@@ -177,6 +186,18 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
         settings = await settings_module.get_conversation_settings(group_id)
         self.assertIs(settings["auto_ban_report_enabled"], False)
 
+    async def test_moderation_censure_enabled_round_trips_false(self):
+        await database_module.initialize_db()
+        group_id = await settings_module.get_or_create_group(CHAT_ID)
+
+        settings = await settings_module.get_conversation_settings(group_id)
+        self.assertIs(settings["moderation_censure_enabled"], True)
+
+        await settings_module.set_moderation_censure_enabled(group_id, False)
+
+        settings = await settings_module.get_conversation_settings(group_id)
+        self.assertIs(settings["moderation_censure_enabled"], False)
+
     async def test_spam_thresholds_round_trip(self):
         await database_module.initialize_db()
         group_id = await settings_module.get_or_create_group(CHAT_ID)
@@ -206,6 +227,33 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(
             await settings_module.resolve_telegram_user_id_by_username("@unknown_user")
         )
+
+    async def test_allowed_client_group_round_trips(self):
+        await database_module.initialize_db()
+
+        self.assertFalse(await settings_module.is_client_group_allowed(CHAT_ID))
+
+        await settings_module.add_allowed_client_group(
+            CHAT_ID,
+            title="Client Group",
+            username="Client_Group",
+            added_by_user_id=USER_ID,
+        )
+
+        self.assertTrue(await settings_module.is_client_group_allowed(CHAT_ID))
+        async with aiosqlite.connect(self.db_path) as db:
+            row = await (
+                await db.execute(
+                    """
+                    SELECT title, username, added_by_user_id
+                    FROM AllowedClientGroups
+                    WHERE telegram_chat_id = ?
+                    """,
+                    (CHAT_ID,),
+                )
+            ).fetchone()
+
+        self.assertEqual(row, ("Client Group", "@client_group", USER_ID))
 
     async def test_assistant_call_limit_ignores_calls_older_than_two_hours(self):
         await database_module.initialize_db()
@@ -412,6 +460,8 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "auto_ban_report_enabled",
                 "spam_vote_threshold",
                 "spam_auto_ban_threshold",
+                "moderation_censure_enabled",
+                "moderation_rules_message_url",
             }.issubset(settings_columns)
         )
 
@@ -430,6 +480,8 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "auto_ban_report_enabled": True,
                 "spam_vote_threshold": DEFAULT_SPAM_VOTE_THRESHOLD,
                 "spam_auto_ban_threshold": DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
+                "moderation_censure_enabled": True,
+                "moderation_rules_message_url": None,
             },
         )
 

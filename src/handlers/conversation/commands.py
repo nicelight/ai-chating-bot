@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.types import Message
+from src.config import BOT_OWNER_USER_IDS
 from src.handlers.anti_spam.integration import (
     process_manual_karma_adjustment_signal,
     start_manual_report_vote_session,
@@ -33,9 +36,11 @@ from .constants import (
     MIN_SPAM_THRESHOLD_PERCENT,
 )
 from .settings import (
+    add_allowed_client_group,
     get_conversation_settings,
     get_or_create_group,
     get_role_and_goal,
+    is_client_group_allowed,
     resolve_telegram_user_id_by_username,
     reset_message_counter,
     set_auto_ban_report_enabled,
@@ -43,6 +48,8 @@ from .settings import (
     set_goal,
     set_inactivity_timeout,
     set_message_period,
+    set_moderation_censure_enabled,
+    set_moderation_rules_message_url,
     set_redirection_group,
     set_replies_cap,
     set_role,
@@ -52,6 +59,13 @@ from .settings import (
 from .utils import is_user_admin, try_is_user_admin
 
 router = Router()
+
+ABOUT_TEXT = (
+    "Описание и все исходники моего кода можно заюзать отсюда "
+    "https://github.com/nicelight/ai-chating-bot по лицензии MIT."
+)
+CLIENT_GROUP_NOT_ALLOWED_MESSAGE = "Эта группа не разрешена владельцем бота."
+OWNER_ONLY_MESSAGE = "Эта команда доступна только владельцу бота."
 
 
 def _ensure_group_chat(message: Message) -> bool:
@@ -74,6 +88,38 @@ async def _ensure_admin(message: Message, bot: Bot) -> bool:
     if user_id is None:
         return False
     return await is_user_admin(bot, message.chat.id, user_id)
+
+
+async def _ensure_allowed_client_group(message: Message) -> bool:
+    if not _ensure_group_chat(message):
+        return True
+    if await is_client_group_allowed(message.chat.id):
+        return True
+    await message.answer(CLIENT_GROUP_NOT_ALLOWED_MESSAGE)
+    return False
+
+
+def _is_owner_user(message: Message) -> bool:
+    user_id = getattr(getattr(message, "from_user", None), "id", None)
+    return isinstance(user_id, int) and user_id in BOT_OWNER_USER_IDS
+
+
+def _parse_client_group_id(text: str | None) -> int | None:
+    parts = (text or "").split()
+    if len(parts) != 2:
+        return None
+    try:
+        return int(parts[1])
+    except ValueError:
+        return None
+
+
+def _chat_display_name(chat: object | None, fallback_chat_id: int) -> str:
+    for attr in ("title", "full_name", "username"):
+        value = getattr(chat, attr, None)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return str(fallback_chat_id)
 
 
 def _parse_redirection_group(raw_value: str) -> str | None:
@@ -101,6 +147,16 @@ def _parse_threshold_percent(raw_value: str) -> int | None:
     if not (MIN_SPAM_THRESHOLD_PERCENT <= value <= MAX_SPAM_THRESHOLD_PERCENT):
         return None
     return value
+
+
+def _parse_rules_message_url(raw_value: str) -> str | None:
+    normalized = raw_value.strip()
+    if not 1 <= len(normalized) <= 512:
+        return None
+    parsed = urlparse(normalized)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    return normalized
 
 
 def _parse_manual_karma_command(text: str | None) -> tuple[int, str | None] | None:
@@ -216,6 +272,8 @@ async def cmd_start_conversation(message: Message, bot: Bot) -> None:
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
         return
+    if not await _ensure_allowed_client_group(message):
+        return
 
     if not await _ensure_admin(message, bot):
         await message.answer(ADMIN_ONLY_MESSAGE)
@@ -232,6 +290,8 @@ async def cmd_stop_conversation(message: Message, bot: Bot) -> None:
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
         return
+    if not await _ensure_allowed_client_group(message):
+        return
 
     if not await _ensure_admin(message, bot):
         await message.answer(ADMIN_ONLY_MESSAGE)
@@ -247,6 +307,8 @@ async def cmd_set_role(message: Message, bot: Bot) -> None:
     """Configure the bot's persona for a group."""
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
         return
 
     if not await _ensure_admin(message, bot):
@@ -270,6 +332,8 @@ async def cmd_set_goal(message: Message, bot: Bot) -> None:
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
         return
+    if not await _ensure_allowed_client_group(message):
+        return
 
     if not await _ensure_admin(message, bot):
         await message.answer(ADMIN_ONLY_MESSAGE)
@@ -291,6 +355,8 @@ async def cmd_set_message_period(message: Message, bot: Bot) -> None:
     """Configure how often the bot may answer based on message count."""
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
         return
 
     if not await _ensure_admin(message, bot):
@@ -327,6 +393,8 @@ async def cmd_set_inactivity_timeout(message: Message, bot: Bot) -> None:
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
         return
+    if not await _ensure_allowed_client_group(message):
+        return
 
     if not await _ensure_admin(message, bot):
         await message.answer(ADMIN_ONLY_MESSAGE)
@@ -361,6 +429,8 @@ async def cmd_status_conversation(message: Message) -> None:
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
         return
+    if not await _ensure_allowed_client_group(message):
+        return
 
     group_id = await get_or_create_group(message.chat.id)
     settings = await get_conversation_settings(group_id)
@@ -371,6 +441,8 @@ async def cmd_status_conversation(message: Message) -> None:
     goal_display = goal_text.strip() if goal_text and goal_text.strip() else "not set"
     redirection_group_display = settings["redirection_group"] or "not configured"
     ban_report_display = "on" if settings["auto_ban_report_enabled"] else "off"
+    censure_display = "on" if settings.get("moderation_censure_enabled", True) else "off"
+    rules_url_display = settings.get("moderation_rules_message_url") or "not configured"
     vote_threshold_display = _threshold_percent(_settings_vote_threshold(settings))
     auto_ban_threshold_display = _threshold_percent(_settings_auto_ban_threshold(settings))
 
@@ -382,6 +454,8 @@ async def cmd_status_conversation(message: Message) -> None:
             f"Replies cap: {settings['replies_cap']} assistant calls per user.\n"
             f"Redirection group: {redirection_group_display}\n"
             f"Ban report: {ban_report_display}\n"
+            f"Censure: {censure_display}\n"
+            f"Rules URL: {rules_url_display}\n"
             f"Vote for ban level: {vote_threshold_display}%.\n"
             f"Auto-ban level: {auto_ban_threshold_display}%.\n"
             f"Current role: {role_display}\n"
@@ -420,6 +494,8 @@ async def cmd_report(message: Message, bot: Bot) -> None:
     """Start a manual spam vote for the message this command replies to."""
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
         return
 
     if not _can_initiate_report(message):
@@ -472,6 +548,8 @@ async def cmd_adjust_carma(message: Message, bot: Bot) -> None:
     """Adjust a replied user's global karma by an admin-supplied signed integer."""
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
         return
 
     if not await _ensure_admin(message, bot):
@@ -540,6 +618,8 @@ async def cmd_set_replies_cap(message: Message, bot: Bot) -> None:
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
         return
+    if not await _ensure_allowed_client_group(message):
+        return
 
     if not await _ensure_admin(message, bot):
         await message.answer(ADMIN_ONLY_MESSAGE)
@@ -576,6 +656,8 @@ async def cmd_set_redirection_group(message: Message, bot: Bot) -> None:
     """Configure public redirection group used by anti-flood direct-reply rule."""
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
         return
 
     if not await _ensure_admin(message, bot):
@@ -646,6 +728,8 @@ async def cmd_set_ban_report(message: Message, bot: Bot) -> None:
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
         return
+    if not await _ensure_allowed_client_group(message):
+        return
 
     if not await _ensure_admin(message, bot):
         await message.answer(ADMIN_ONLY_MESSAGE)
@@ -669,11 +753,75 @@ async def cmd_set_ban_report(message: Message, bot: Bot) -> None:
     await message.answer(f"Ban report {raw_value}.")
 
 
+@router.message(Command("censure"))
+async def cmd_set_censure(message: Message, bot: Bot) -> None:
+    """Configure whether profanity moderation actions are enabled."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    parts = (message.text or "").split(maxsplit=1)
+    raw_value = parts[1].strip().lower() if len(parts) > 1 else ""
+    if not raw_value:
+        settings = await get_conversation_settings(group_id)
+        current = "on" if settings.get("moderation_censure_enabled", True) else "off"
+        await message.answer(f"Current censure is {current}. Use `/censure on` or `/censure off`.")
+        return
+
+    if raw_value not in {"on", "off"}:
+        await message.answer("Use `/censure on` or `/censure off`.")
+        return
+
+    enabled = raw_value == "on"
+    await set_moderation_censure_enabled(group_id, enabled)
+    await message.answer(f"Censure {raw_value}.")
+
+
+@router.message(Command("rulesurl"))
+async def cmd_set_rules_url(message: Message, bot: Bot) -> None:
+    """Configure the public group rules message URL for moderation warnings."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    parts = (message.text or "").split(maxsplit=1)
+    raw_value = parts[1].strip() if len(parts) > 1 else ""
+    if not raw_value:
+        settings = await get_conversation_settings(group_id)
+        current = settings.get("moderation_rules_message_url") or "not configured"
+        await message.answer(f"Current rules URL: {current}. Use `/rulesurl <url>`.")
+        return
+
+    rules_url = _parse_rules_message_url(raw_value)
+    if rules_url is None:
+        await message.answer("Use a valid http or https URL. Example: `/rulesurl https://t.me/group/123`.")
+        return
+
+    await set_moderation_rules_message_url(group_id, rules_url)
+    await message.answer(f"Rules URL updated: {rules_url}.")
+
+
 @router.message(Command("banlevel"))
 async def cmd_set_ban_level(message: Message, bot: Bot) -> None:
     """Configure the spam probability percent that triggers automatic banning."""
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
         return
 
     if not await _ensure_admin(message, bot):
@@ -712,6 +860,8 @@ async def cmd_set_vote_for_ban_level(message: Message, bot: Bot) -> None:
     """Configure the spam probability percent that starts community voting."""
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
         return
 
     if not await _ensure_admin(message, bot):
@@ -754,9 +904,13 @@ async def cmd_help(message: Message) -> None:
         (
             "Команды:\n"
             "/help - показать эту справку.\n"
+            "/about - ссылка на исходники и лицензию проекта.\n"
             "/statusconv - показать текущие настройки группы.\n"
             "/raiting - показать топ-30 пользователей по карме и вашу карму.\n"
             "/report - пожаловаться на сообщение ответом на него.\n"
+            "\n"
+            "Команды владельца бота:\n"
+            "/addclientgroup <group_id> - разрешить боту работать в группе.\n"
             "\n"
             "Команды администратора:\n"
             "/carma +N, /carma -N или /carma +N @username - изменить карму пользователя.\n"
@@ -769,7 +923,44 @@ async def cmd_help(message: Message) -> None:
             "/repliescap <2..20> - лимит обращений к боту на пользователя.\n"
             "/redirgroup или /redirectgroup <цель> - задать группу для переноса долгих диалогов.\n"
             "/banreport on|off - показывать или скрывать сообщения об автоматических банах.\n"
+            "/censure on|off - включить или выключить муты и штраф кармы за мат.\n"
+            "/rulesurl <url> - задать ссылку на сообщение с правилами группы.\n"
             "/banlevel <0..100> - процент спама, выше которого пользователь банится автоматически.\n"
             "/voteforbanlevel <0..100> - процент спама, с которого запускается голосование."
         )
+    )
+
+
+@router.message(Command("about"))
+async def cmd_about(message: Message) -> None:
+    """Show source repository and license information."""
+    await message.answer(ABOUT_TEXT)
+
+
+@router.message(Command("addclientgroup"))
+async def cmd_add_client_group(message: Message, bot: Bot) -> None:
+    """Allow the bot to serve one Telegram group."""
+    if not _is_owner_user(message):
+        await message.answer(OWNER_ONLY_MESSAGE)
+        return
+
+    group_chat_id = _parse_client_group_id(message.text)
+    if group_chat_id is None:
+        await message.answer("Используйте `/addclientgroup group_id`.")
+        return
+
+    chat = None
+    try:
+        chat = await bot.get_chat(group_chat_id)
+    except Exception:
+        chat = None
+
+    await add_allowed_client_group(
+        group_chat_id,
+        title=getattr(chat, "title", None),
+        username=getattr(chat, "username", None),
+        added_by_user_id=message.from_user.id,
+    )
+    await message.answer(
+        f"хорошо теперь вы можете добавить меня в группу {_chat_display_name(chat, group_chat_id)}"
     )

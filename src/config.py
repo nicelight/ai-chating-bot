@@ -29,6 +29,11 @@ SPAM_AUTO_BAN_THRESHOLD = float(os.getenv("SPAM_AUTO_BAN_THRESHOLD", 0.8))
 SPAM_VOTE_TIMEOUT_MINUTES = int(os.getenv("SPAM_VOTE_TIMEOUT_MINUTES", 120))
 SPAM_VOTE_CHECK_INTERVAL_SECONDS = int(os.getenv("SPAM_VOTE_CHECK_INTERVAL_SECONDS", 60))
 SPAM_AUDIT_RETENTION_DAYS = int(os.getenv("SPAM_AUDIT_RETENTION_DAYS", 90))
+BOT_OWNER_USER_IDS = frozenset(
+    int(part.strip())
+    for part in os.getenv("BOT_OWNER_USER_IDS", "5281851429").split(",")
+    if part.strip()
+)
 DEBUG = os.getenv("DEBUG", "false").strip().casefold() in {
     "1",
     "true",

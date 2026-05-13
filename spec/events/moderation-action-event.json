@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/events/moderation-action-event.json",
+  "title": "ModerationActionEvent",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Audit event emitted for Telegram-visible moderation actions such as profanity warnings and 24-hour mutes.",
+  "required": [
+    "id",
+    "event_key",
+    "event_type",
+    "created_at",
+    "telegram_chat_id",
+    "target_message_id",
+    "target_user_id",
+    "action",
+    "status"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "failed_missing_permissions",
+              "failed_provider_error"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "error_code"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "event_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:moderation-action:[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "event_type": {
+      "const": "moderation_action_attempted"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "telegram_chat_id": {
+      "type": "integer"
+    },
+    "target_message_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "target_user_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "mute_author_24h",
+        "send_profanity_warning",
+        "send_missing_permission_warning"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "succeeded",
+        "already_satisfied",
+        "failed_missing_permissions",
+        "failed_provider_error"
+      ]
+    },
+    "error_code": {
+      "type": "string",
+      "enum": [
+        "E503_TELEGRAM_PROVIDER_ERROR",
+        "E503_TELEGRAM_PERMISSION_MISSING"
+      ]
+    },
+    "mute_until": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Required by policy for a successful mute_author_24h action."
+    },
+    "rules_message_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 512,
+      "description": "Rules URL included in the visible warning when configured."
+    },
+    "visible_reply": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "Telegram-visible text sent by the bot. Must not quote the reviewed message text."
+    }
+  }
+}

@@ -2,10 +2,12 @@
 
 L0 goal: Keep current Telegram group assistant behaviour explicitly specified and traceable.
 -> L1 schema: `spec/schemas/conversation-session-core.json`
+-> L1 policy: `spec/policies/conversation-assistant-policy.md`
 -> Why critical: Conversation assistant is the current product core and must stay stable while future safety slices are added.
 
 L0 goal: Prepare the specification model for admin configuration and observability.
 -> L1 schema: `spec/schemas/group-control-profile-core.json`
+-> L1 policy: `spec/policies/client-access-policy.md`
 -> Why critical: Admin control is the operator-facing authority boundary for current and future group behaviour.
 
 L0 goal: Prepare the specification model for AI anti-spam.
@@ -40,3 +42,10 @@ L0 goal: Limit repeated participant-to-assistant calls in group chats so one par
 -> L1 schema: `spec/schemas/group-control-profile-core.json`
 -> L1 policy: `spec/policies/conversation-rate-limit-policy.md`
 -> Why critical: The cap affects observable assistant responses, admin configuration, persistence, and user-facing fallback copy.
+
+L0 goal: Detect direct and obfuscated profanity during cheap message review and, when group censure is enabled, respond with a 24-hour mute, `-1` global karma, and a polite rules reminder without deleting the original message.
+-> L1 schema: `spec/schemas/spam-review-core.json`
+-> L1 schema: `spec/schemas/group-control-profile-core.json`
+-> L1 policy: `spec/policies/moderation-policy.md`
+-> L1 event: `spec/events/moderation-action-event.json`, `spec/events/reputation-event.json`
+-> Why critical: Profanity moderation changes Telegram permissions, visible warnings, karma, and audit records, so it must be explicit before runtime code applies mutes or penalties.

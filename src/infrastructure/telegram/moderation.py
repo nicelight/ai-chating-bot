@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
+
+from aiogram.types import ChatPermissions
 
 TelegramModerationStatus = Literal[
     "ok",
@@ -46,6 +49,25 @@ async def permanently_ban_chat_member(
     """Ban a Telegram chat member without an expiration timestamp."""
     try:
         await bot.ban_chat_member(chat_id=chat_id, user_id=user_id, until_date=None)
+    except Exception as exc:  # noqa: BLE001 - Telegram client types vary in tests.
+        return _map_telegram_error(exc)
+    return TelegramModerationResult(status="ok")
+
+
+async def mute_chat_member_until(
+    bot: Any,
+    chat_id: int,
+    user_id: int,
+    until_date: datetime,
+) -> TelegramModerationResult:
+    """Mute a Telegram chat member until the supplied timestamp."""
+    try:
+        await bot.restrict_chat_member(
+            chat_id=chat_id,
+            user_id=user_id,
+            permissions=ChatPermissions(can_send_messages=False),
+            until_date=until_date,
+        )
     except Exception as exc:  # noqa: BLE001 - Telegram client types vary in tests.
         return _map_telegram_error(exc)
     return TelegramModerationResult(status="ok")
@@ -104,5 +126,6 @@ __all__ = [
     "TelegramModerationResult",
     "TelegramModerationStatus",
     "delete_message",
+    "mute_chat_member_until",
     "permanently_ban_chat_member",
 ]

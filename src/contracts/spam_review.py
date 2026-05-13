@@ -52,6 +52,7 @@ _SPAM_REVIEW_ACTIONS = {
     "warn_missing_permissions",
 }
 _SPAM_REVIEW_CATEGORIES = {"normal", "promo", "scam", "flood", "offtopic", "unknown"}
+_PROFANITY_SEVERITIES = {"none", "mild", "strong", "abusive"}
 _SPAM_REVIEW_ACTION_STATUSES = {
     "not_attempted",
     "succeeded",
@@ -75,6 +76,13 @@ _SPAM_REVIEW_HIGH_RISK_SIGNALS = {
     "mostly_non_cyrillic_latin",
 }
 _LLM_PROVIDER_ERROR = "E502_LLM_PROVIDER_ERROR"
+_PROFANITY_ACTIONS = {"none", "mute_warn_and_decrement_karma"}
+_MODERATION_ACTION_EVENT_KEY_PATTERN = re.compile(
+    r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:moderation-action:[A-Za-z0-9._:-]+$"
+)
+_PROFANITY_REPUTATION_EVENT_KEY_PATTERN = re.compile(
+    r"^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event:profanity-penalty$"
+)
 
 
 @dataclass(frozen=True)
@@ -129,6 +137,22 @@ class SpamClassifierReview:
 
 
 @dataclass(frozen=True)
+class ProfanityAssessment:
+    present: bool
+    obfuscated: bool
+    severity: Literal["none", "mild", "strong", "abusive"]
+    confidence: float
+
+    def __post_init__(self) -> None:
+        if type(self.present) is not bool:
+            raise ValueError("profanity.present must be a boolean")
+        if type(self.obfuscated) is not bool:
+            raise ValueError("profanity.obfuscated must be a boolean")
+        validate_enum("profanity.severity", self.severity, _PROFANITY_SEVERITIES)
+        validate_probability("profanity.confidence", self.confidence)
+
+
+@dataclass(frozen=True)
 class SpamReviewAuthor:
     display_name: str
     telegram_user_id: int | None = None
@@ -168,6 +192,11 @@ class SpamReview:
     short_reason: str | None = None
     classifier_failure_error_code: str | None = None
     action_status: str | None = None
+    profanity: ProfanityAssessment | None = None
+    profanity_recommended_action: str | None = None
+    profanity_action_status: str | None = None
+    profanity_action_event_key: str | None = None
+    profanity_reputation_event_key: str | None = None
 
     def __post_init__(self) -> None:
         validate_identifier("id", self.id, max_length=160)
@@ -192,6 +221,34 @@ class SpamReview:
             raise ValueError("short_reason must be between 1 and 240 chars")
         if self.action_status is not None:
             validate_enum("action_status", self.action_status, _SPAM_REVIEW_ACTION_STATUSES)
+        if self.profanity_recommended_action is not None:
+            validate_enum(
+                "profanity_recommended_action",
+                self.profanity_recommended_action,
+                _PROFANITY_ACTIONS,
+            )
+        if self.profanity_action_status is not None:
+            validate_enum(
+                "profanity_action_status",
+                self.profanity_action_status,
+                _SPAM_REVIEW_ACTION_STATUSES,
+            )
+        if self.profanity_action_event_key is not None:
+            validate_pattern(
+                "profanity_action_event_key",
+                self.profanity_action_event_key,
+                _MODERATION_ACTION_EVENT_KEY_PATTERN,
+                min_length=1,
+                max_length=240,
+            )
+        if self.profanity_reputation_event_key is not None:
+            validate_pattern(
+                "profanity_reputation_event_key",
+                self.profanity_reputation_event_key,
+                _PROFANITY_REPUTATION_EVENT_KEY_PATTERN,
+                min_length=1,
+                max_length=200,
+            )
         self._validate_classifier_contract()
 
     def _validate_classifier_contract(self) -> None:
@@ -218,6 +275,8 @@ class SpamReview:
                 raise ValueError("category must be absent for classifier_failed")
             if self.short_reason is not None:
                 raise ValueError("short_reason must be absent for classifier_failed")
+            if self.profanity is not None:
+                raise ValueError("profanity must be absent for classifier_failed")
             return
         validate_probability("spam_probability", self.spam_probability)
         validate_probability("confidence", self.confidence)
@@ -228,6 +287,7 @@ class SpamReview:
 
 
 __all__ = [
+    "ProfanityAssessment",
     "SpamClassifierReview",
     "SpamReview",
     "SpamReviewAction",

@@ -1,0 +1,150 @@
+# Moderation Policy
+
+## Scope
+
+This policy defines the first narrow moderation rule for Telegram groups:
+profanity and obfuscated profanity detection during cheap message review.
+
+The profanity rule is a moderation rule, not a spam rule. It may reuse the same
+cheap classifier call as anti-spam, but runtime policy must map profanity
+signals to moderation and reputation actions separately from spam thresholds.
+
+## Activation
+
+Profanity moderation runs only in Telegram groups where conversation mode is
+active through `/startconv`.
+
+Telegram admins and bots are excluded from profanity moderation actions.
+
+Messages without a normal Telegram user author, such as anonymous admin messages
+or channel-style `sender_chat` posts, are not eligible for profanity moderation
+actions in v1.
+
+## Group Setting
+
+Group admins may enable or disable profanity moderation actions through
+`/censure on|off`.
+
+Profanity moderation actions are enabled by default. Absence of the stored
+setting means `/censure on`.
+
+When `/censure off` is active, the classifier may still retain profanity
+assessment fields for audit, but the bot must not mute the author, decrement
+karma, or publish a profanity warning for profanity alone.
+
+## Rules Message
+
+Group admins may configure a Telegram message URL for group rules through
+`/rulesurl <url>`.
+
+The configured rules URL is stored in the group control profile as
+`moderation_rules_message_url`.
+
+If no rules URL is configured, profanity moderation still applies. The public
+warning omits the rules link instead of failing the moderation action.
+
+## Model Signal
+
+When a text message is sent to the cheap anti-spam classifier, the classifier
+must also return a profanity assessment according to
+`spec/policies/model-output-policy.md`.
+
+Profanity includes direct obscene language and obfuscated forms intended to
+avoid simple keyword detection.
+
+A profanity action is eligible when all of the following are true:
+
+- group censure is enabled;
+- `profanity.present` is `true`;
+- `profanity.severity` is not `none`;
+- `profanity.confidence >= 0.85`;
+- the message author is eligible under this policy.
+
+Lower-confidence profanity signals may be retained for audit but must not mute a
+participant or change karma.
+
+Deterministic anti-spam policy results that do not call the cheap classifier do
+not produce profanity actions.
+
+## Action
+
+For an eligible profanity action, the bot must:
+
+- mute the author for 24 hours with Telegram `restrictChatMember`;
+- decrement the author's global karma by `-1`;
+- send a polite public warning;
+- keep the original message visible.
+
+The profanity action must not delete the original message.
+
+The 24-hour mute is calculated from the moderation decision time.
+
+The karma decrement is global by `telegram_user_id` and uses the same
+participant reputation store as other karma changes.
+
+## Interaction With Spam Decisions
+
+Spam decisions and profanity moderation are evaluated independently from the
+same reviewed message.
+
+If the same message also starts spam voting, the profanity mute and karma
+decrement may still be applied immediately.
+
+If the same message also triggers an automatic spam ban, the permanent ban is
+the Telegram restriction action. The profanity karma decrement may still be
+recorded, but the bot should not send a duplicate profanity warning when an
+auto-ban warning is already sent.
+
+If a later spam vote resolves as spam, the spam resolution may delete the
+original message and ban the author according to `spec/policies/anti-spam-policy.md`.
+That later spam action does not change the earlier profanity rule that the
+profanity action itself does not delete messages.
+
+## Public Messages
+
+Public profanity moderation messages name the author but must not quote the
+reviewed message text.
+
+Profanity warning when a rules URL is configured:
+
+```text
+{display_name}, я ограничил отправку сообщений на 24 часа из-за ненормативной лексики.
+
+У нас так не принято: придерживаемся спокойной и уважительной культуры общения.
+Правила группы: {rules_url}
+```
+
+Profanity warning when no rules URL is configured:
+
+```text
+{display_name}, я ограничил отправку сообщений на 24 часа из-за ненормативной лексики.
+
+У нас так не принято: придерживаемся спокойной и уважительной культуры общения.
+```
+
+Missing permission warning:
+
+```text
+{display_name}, сообщение нарушает правило уважительного общения, но я не могу выдать мут: недостаточно прав.
+```
+
+## Telegram Permission Failures
+
+If the bot lacks permission to restrict the author, it must record the failed
+mute action in audit.
+
+Missing mute permission must not cause message deletion, spam voting, or a ban.
+
+The karma decrement may still be applied when the profanity signal is valid,
+even if the Telegram mute action fails.
+
+## Audit
+
+The profanity assessment is retained with the spam review audit record for the
+same 90-day retention period.
+
+Telegram-visible moderation actions are recorded as `ModerationActionEvent`.
+
+The karma decrement is recorded as a `ReputationEvent` with
+`event_type: profanity_penalty_applied`, `karma_delta: -1`, and
+`outcome: karma_decremented`.

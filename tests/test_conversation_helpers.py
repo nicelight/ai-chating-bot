@@ -8,7 +8,7 @@ from src.handlers.conversation.messages import (
     _is_no_reply_response,
 )
 from src.handlers.conversation.settings import normalize_group_username
-from src.services.prompt_builder import NO_REPLY_MARKER
+from src.services.prompt_builder import NO_REPLY_MARKER, build_system_prompt
 from src.slices.conversation_assistant.application import history as history_helpers
 
 
@@ -62,6 +62,15 @@ class NoReplyResponseTests(unittest.TestCase):
     def test_rejects_marker_with_extra_content(self):
         self.assertFalse(_is_no_reply_response(f"{NO_REPLY_MARKER} please"))
         self.assertFalse(_is_no_reply_response("обычный ответ"))
+
+
+class PromptBuilderTests(unittest.TestCase):
+    def test_system_prompt_declares_visual_media_is_not_visible(self):
+        prompt = build_system_prompt("role")
+
+        self.assertIn("не видишь содержимое изображений", prompt)
+        self.assertIn("не можешь видеть изображение в чате", prompt)
+        self.assertIn("Не придумывай визуальные детали", prompt)
 
 
 class DropProcessedPendingTests(unittest.TestCase):

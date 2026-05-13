@@ -114,10 +114,12 @@ class GroupControlProfileValidationTests(unittest.TestCase):
         profile = make_group_control_profile(
             replies_cap=20,
             redirection_group="@Group_Name_123",
+            moderation_censure_enabled=False,
         )
 
         self.assertEqual(profile.replies_cap, 20)
         self.assertEqual(profile.redirection_group, "@Group_Name_123")
+        self.assertIs(profile.moderation_censure_enabled, False)
 
     def test_rejects_invalid_replies_cap(self):
         for replies_cap in (1, 21):
@@ -130,6 +132,12 @@ class GroupControlProfileValidationTests(unittest.TestCase):
             with self.subTest(redirection_group=redirection_group):
                 with self.assertRaises(ValueError):
                     make_group_control_profile(redirection_group=redirection_group)
+
+    def test_rejects_invalid_censure_enabled(self):
+        for value in ("on", 1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    make_group_control_profile(moderation_censure_enabled=value)
 
     def test_rejects_invalid_id(self):
         for profile_id in ("", "bad id", "a" * 129):

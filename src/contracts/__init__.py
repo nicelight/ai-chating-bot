@@ -4,6 +4,7 @@ from src.contracts.admin_control import AdminPolicy, GroupControlProfile
 from src.contracts.anti_spam import (
     ParticipantReputation,
     ParticipantReputationSource,
+    ProfanityAssessment,
     RecommendedSpamAction,
     SpamActor,
     SpamActorType,
@@ -34,6 +35,7 @@ from src.contracts.anti_spam import (
 )
 from src.contracts.conversation import Cadence, ConversationSession
 from src.contracts.events import (
+    ModerationActionEvent,
     ReputationEvent,
     SpamActionEvent,
     SpamReviewEvent,
@@ -46,8 +48,10 @@ __all__ = [
     "Cadence",
     "ConversationSession",
     "GroupControlProfile",
+    "ModerationActionEvent",
     "ParticipantReputation",
     "ParticipantReputationSource",
+    "ProfanityAssessment",
     "RecommendedSpamAction",
     "ReputationEvent",
     "SpamActionEvent",

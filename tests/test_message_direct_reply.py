@@ -131,6 +131,8 @@ def active_settings(**overrides):
         "replies_cap": 2,
         "redirection_group": "@target_group",
         "auto_ban_report_enabled": True,
+        "moderation_censure_enabled": True,
+        "moderation_rules_message_url": None,
     }
     values.update(overrides)
     return values
@@ -161,6 +163,15 @@ def blocked_cap_result(*, count=10):
 
 
 class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.allowed_group_patcher = patch.object(
+            messages,
+            "is_client_group_allowed",
+            AsyncMock(return_value=True),
+        )
+        self.is_client_group_allowed = self.allowed_group_patcher.start()
+        self.addCleanup(self.allowed_group_patcher.stop)
+
     async def test_inactive_chat_ignored(self):
         bot = FakeBot()
         state = FakeState()
@@ -356,6 +367,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         settings = active_settings(
             spam_vote_threshold=0.3,
             spam_auto_ban_threshold=0.8,
+            moderation_censure_enabled=False,
         )
 
         with (
@@ -383,6 +395,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         thresholds = spam_review.await_args.kwargs["spam_review_thresholds"]
         self.assertEqual(thresholds.vote_threshold, 0.3)
         self.assertEqual(thresholds.auto_ban_threshold, 0.8)
+        self.assertIs(spam_review.await_args.kwargs["moderation_censure_enabled"], False)
         request_llm.assert_not_awaited()
         send_chunks.assert_not_awaited()
         update_counter.assert_not_awaited()

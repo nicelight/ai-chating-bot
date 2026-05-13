@@ -80,6 +80,7 @@ class GroupControlProfileMapperTests(unittest.TestCase):
             anti_spam_public_ban_reports_enabled=False,
             spam_vote_threshold=0.3,
             spam_auto_ban_threshold=0.8,
+            moderation_censure_enabled=False,
         )
 
         profile = group_control_profile_from_current_settings(
@@ -92,7 +93,7 @@ class GroupControlProfileMapperTests(unittest.TestCase):
         self.assertEqual(profile.id, f"telegram-group:{TELEGRAM_CHAT_ID}:control")
         self.assertEqual(
             profile.controlled_slices,
-            ("conversation_assistant", "admin_control", "anti_spam"),
+            ("conversation_assistant", "admin_control", "anti_spam", "moderation"),
         )
         self.assertTrue(profile.admin_policy.configuration_requires_admin)
         self.assertEqual(
@@ -105,6 +106,7 @@ class GroupControlProfileMapperTests(unittest.TestCase):
         self.assertFalse(profile.anti_spam_public_ban_reports_enabled)
         self.assertEqual(profile.anti_spam_vote_threshold_percent, 30)
         self.assertEqual(profile.anti_spam_auto_ban_threshold_percent, 80)
+        self.assertIs(profile.moderation_censure_enabled, False)
 
     def test_maps_internal_ban_report_setting_to_public_contract_name(self):
         profile = group_control_profile_from_current_settings(
@@ -123,6 +125,7 @@ class GroupControlProfileMapperTests(unittest.TestCase):
         )
 
         self.assertTrue(profile.anti_spam_public_ban_reports_enabled)
+        self.assertTrue(profile.moderation_censure_enabled)
 
     def test_rejects_invalid_spam_threshold_order(self):
         with self.assertRaises(ValueError):

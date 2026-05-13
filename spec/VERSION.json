@@ -1,6 +1,6 @@
 {
-  "version": "0.5.0",
-  "released_at": "2026-05-09",
+  "version": "0.6.0",
+  "released_at": "2026-05-13",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
   "supersedes": [
@@ -117,6 +117,56 @@
       "scope": "api",
       "type": "update",
       "description": "Allowed admin /carma adjustments by locally known @username without requiring a reply."
+    },
+    {
+      "scope": "policies",
+      "type": "add",
+      "description": "Specified that the conversation assistant is text-only and must not claim it can see Telegram visual media."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added public /about command that links to the source repository and MIT license."
+    },
+    {
+      "scope": "policies",
+      "type": "add",
+      "description": "Added bot-owner /addclientgroup authorization and allowed client group policy."
+    },
+    {
+      "scope": "policies",
+      "type": "add",
+      "description": "Added narrow profanity moderation policy with 24-hour mute, -1 karma penalty, polite rules warning, and no profanity-driven message deletion."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added admin /rulesurl command contract for configuring the group rules message URL used in profanity warnings."
+    },
+    {
+      "scope": "schemas",
+      "type": "update",
+      "description": "Extended GroupControlProfile and SpamReview with moderation rules URL and profanity assessment/action audit fields."
+    },
+    {
+      "scope": "events",
+      "type": "add",
+      "description": "Added ModerationActionEvent and expanded ReputationEvent for profanity karma penalties."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Expanded cheap classifier output contract to include direct and obfuscated profanity assessment."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added admin /censure on|off command contract for enabling or disabling profanity moderation actions per group, defaulting to on."
+    },
+    {
+      "scope": "schemas",
+      "type": "add",
+      "description": "Added moderation_censure_enabled to GroupControlProfile with backward-compatible default-on semantics."
     }
   ],
   "semver_policy": {

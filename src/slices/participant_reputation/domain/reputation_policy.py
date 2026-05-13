@@ -134,6 +134,16 @@ def build_manual_karma_adjustment_event_key(
     )
 
 
+def build_profanity_penalty_event_key(
+    telegram_chat_id: int,
+    telegram_message_id: int,
+) -> str:
+    return (
+        f"{build_reputation_event_key(telegram_chat_id, telegram_message_id)}:"
+        "profanity-penalty"
+    )
+
+
 def is_thumbs_up_reaction_emoji(emoji: str) -> bool:
     emoji = _strip_emoji_variation_selectors(emoji)
     return _is_reaction_emoji_with_supported_skin_tone(emoji, "\U0001f44d")

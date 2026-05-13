@@ -13,7 +13,7 @@ L1.0 focuses on three vertical slices:
 
 Out of L1.0 scope:
 
-- `moderation`;
+- broad `moderation` beyond the narrow L1.4 profanity rule;
 - broad `participant_game` mechanics beyond global karma;
 - broad observability contracts beyond what is needed to inspect core decisions.
 
@@ -69,7 +69,7 @@ The L1 API surface is `Telegram commands/messages`.
 
 API artifacts under `spec/api/` describe Telegram bot interactions as public product contracts. They do not imply that the bot exposes an HTTP REST server.
 
-Public Telegram commands include `/help`, `/statusconv`, `/raiting`, and `/report`. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. `/raiting` is a read-only participant reputation command available to normal Telegram users. `/report` is a public group command used in reply to a message that should be reviewed by community spam voting. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, `/banreport`, `/banlevel`, and `/voteforbanlevel`, require a Telegram group admin actor.
+Public Telegram commands include `/help`, `/about`, `/statusconv`, `/raiting`, and `/report`. `/about` is a public informational command that links to the source repository and MIT license. Bot-owner users may use `/addclientgroup <group_id>` to authorize one Telegram group for bot operation. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. `/raiting` is a read-only participant reputation command available to normal Telegram users. `/report` is a public group command used in reply to a message that should be reviewed by community spam voting. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, `/banreport`, `/banlevel`, `/voteforbanlevel`, `/censure`, and `/rulesurl`, require a Telegram group admin actor and an allowed client group.
 
 The literal conversation assistant name trigger for L1.0 is `бригадир`.
 
@@ -78,6 +78,8 @@ L1.1 adds observable Telegram interactions for reply-based and reaction-based re
 L1.2 extends the conversation assistant Telegram message contract with a participant-level assistant-call cap. The cap counts both direct replies to the bot and literal `бригадир` name-trigger messages, uses a 2-hour sliding window, and locks the participant out of assistant responses in that group until the next UTC calendar day after the cap is exceeded.
 
 L1.3 adds `/report` as a manual anti-spam escalation command. `/report` starts the standard spam vote session for the replied-to message. The report initiator's vote is not counted automatically; the initiator may vote later through the same inline voting buttons as other eligible participants.
+
+The conversation assistant is a text-only Telegram participant. It must not claim visual access to images, stickers, GIFs, videos, or other visual media, and must ask the user to describe visual media in text when asked to judge or describe it.
 
 ## Policy Decision
 
@@ -94,9 +96,15 @@ L1.1 adds explicit policy artifacts:
 - `spec/policies/reputation-policy.md`;
 - `spec/policies/reputation-normalization-policy.md`;
 - `spec/policies/anti-spam-policy.md`;
-- `spec/policies/model-output-policy.md`.
+- `spec/policies/model-output-policy.md`;
+- `spec/policies/conversation-assistant-policy.md`;
+- `spec/policies/client-access-policy.md`.
 
-These policies define stable product rules for global karma, cheap-model anti-spam thresholds, deterministic high-risk escalation, community voting, permanent bans, and audit retention.
+These policies define stable product rules for global karma, cheap-model anti-spam thresholds, deterministic high-risk escalation, community voting, permanent bans, audit retention, conversation assistant media-visibility limits, and owner-controlled client group authorization.
+
+L1.4 adds `spec/policies/moderation-policy.md` for the narrow profanity
+moderation rule that reuses the cheap message review signal but applies
+moderation and reputation actions separately from spam decisions.
 
 ## Stabilization Decision
 
@@ -174,3 +182,18 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - During lockout, counted assistant calls from the participant are suppressed without calling the LLM.
 - If `redirection_group` is configured, the visible suppression reply may direct the participant to that group.
 - If `redirection_group` is not configured, the visible suppression reply is exactly `об этом можем поговорить завтра`.
+
+## L1.4 Product Decisions
+
+- Profanity moderation is active only in groups where `/startconv` has enabled conversation mode.
+- Telegram admins, bots, anonymous admins, and sender_chat/group-authored messages are excluded from profanity moderation actions.
+- The cheap anti-spam classifier also returns a profanity assessment for text messages it reviews.
+- Profanity includes direct obscene language and obfuscated forms intended to avoid simple keyword detection.
+- Group admins may control profanity moderation actions with `/censure on|off`; absence of the setting means `on`.
+- A profanity action requires censure enabled, `profanity.present: true`, `profanity.severity != none`, and `profanity.confidence >= 0.85`.
+- An eligible profanity action mutes the author for 24 hours with Telegram `restrictChatMember`.
+- The same profanity action decrements the author's global karma by `-1`.
+- The original message is not deleted by the profanity action.
+- The bot sends a polite public warning and includes the configured group rules URL when present.
+- Group admins may configure the rules URL with `/rulesurl <url>`.
+- Missing mute permissions are recorded as moderation action failures; they do not delete the message, start spam voting, or ban the author.

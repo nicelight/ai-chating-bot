@@ -21,6 +21,7 @@ from src.contracts._validation import (
 ParticipantReputationSource = Literal[
     "reply_thanks",
     "manual_adjustment",
+    "profanity_moderation",
     "migration",
 ]
 
@@ -28,6 +29,7 @@ _REPUTATION_KEY_PATTERN = re.compile(r"^telegram-user:[1-9][0-9]*:reputation$")
 _PARTICIPANT_REPUTATION_SOURCES = {
     "reply_thanks",
     "manual_adjustment",
+    "profanity_moderation",
     "migration",
 }
 

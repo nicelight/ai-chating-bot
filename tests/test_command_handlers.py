@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from src.handlers.conversation import commands
+from src.handlers.conversation.commands import ABOUT_TEXT
 from src.infrastructure.telegram.actors import GROUP_ANONYMOUS_BOT_USER_ID
 from src.handlers.conversation.constants import (
     ADMIN_ONLY_MESSAGE,
@@ -63,7 +64,18 @@ class FakeMessage:
         self.answers.append(text)
 
 
-class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
+class AllowedClientGroupTestCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.allowed_group_patcher = patch.object(
+            commands,
+            "is_client_group_allowed",
+            AsyncMock(return_value=True),
+        )
+        self.is_client_group_allowed = self.allowed_group_patcher.start()
+        self.addCleanup(self.allowed_group_patcher.stop)
+
+
+class PublicCommandHandlerTests(AllowedClientGroupTestCase):
     async def test_help_is_public(self):
         message = FakeMessage("/help", chat_type="private")
 
@@ -75,6 +87,8 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
             command_names,
             {
                 "/help",
+                "/about",
+                "/addclientgroup",
                 "/statusconv",
                 "/raiting",
                 "/report",
@@ -89,6 +103,8 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "/redirgroup",
                 "/redirectgroup",
                 "/banreport",
+                "/censure",
+                "/rulesurl",
                 "/banlevel",
                 "/voteforbanlevel",
             },
@@ -109,6 +125,8 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
             "/redirgroup",
             "/redirectgroup",
             "/banreport",
+            "/censure",
+            "/rulesurl",
             "/banlevel",
             "/voteforbanlevel",
             "/raiting",
@@ -116,10 +134,22 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
             "/carma",
             "/statusconv",
             "/help",
+            "/about",
+            "/addclientgroup",
         ):
             self.assertIn(command_name, message.answers[0])
+        self.assertIn(
+            "/about - ссылка на исходники и лицензию проекта.",
+            message.answers[0],
+        )
+        self.assertIn(
+            "/addclientgroup <group_id> - разрешить боту работать в группе.",
+            message.answers[0],
+        )
         self.assertIn("/redirectgroup", message.answers[0])
         self.assertIn("/banreport on|off", message.answers[0])
+        self.assertIn("/censure on|off", message.answers[0])
+        self.assertIn("/rulesurl <url>", message.answers[0])
         self.assertIn("/banlevel <0..100>", message.answers[0])
         self.assertIn("/voteforbanlevel <0..100>", message.answers[0])
         self.assertIn(
@@ -135,6 +165,92 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
             message.answers[0],
         )
 
+    async def test_about_is_public(self):
+        message = FakeMessage("/about", chat_type="private")
+
+        await commands.cmd_about(message)
+
+        self.assertEqual(message.answers, [ABOUT_TEXT])
+
+    async def test_add_client_group_allows_owner_and_reads_group_title(self):
+        message = FakeMessage(
+            "/addclientgroup -100999888777",
+            chat_type="private",
+            chat_id=USER_ID,
+            from_user_id=5281851429,
+        )
+        bot = SimpleNamespace(
+            get_chat=AsyncMock(
+                return_value=SimpleNamespace(
+                    id=-100999888777,
+                    title="Client Group",
+                    username="ClientGroup",
+                )
+            )
+        )
+
+        with patch.object(commands, "add_allowed_client_group", AsyncMock()) as add_group:
+            await commands.cmd_add_client_group(message, bot)
+
+        bot.get_chat.assert_awaited_once_with(-100999888777)
+        add_group.assert_awaited_once_with(
+            -100999888777,
+            title="Client Group",
+            username="ClientGroup",
+            added_by_user_id=5281851429,
+        )
+        self.assertEqual(
+            message.answers,
+            ["хорошо теперь вы можете добавить меня в группу Client Group"],
+        )
+
+    async def test_add_client_group_uses_id_when_chat_metadata_unavailable(self):
+        message = FakeMessage(
+            "/addclientgroup -100999888777",
+            chat_type="private",
+            chat_id=USER_ID,
+            from_user_id=5281851429,
+        )
+        bot = SimpleNamespace(get_chat=AsyncMock(side_effect=RuntimeError("not found")))
+
+        with patch.object(commands, "add_allowed_client_group", AsyncMock()) as add_group:
+            await commands.cmd_add_client_group(message, bot)
+
+        add_group.assert_awaited_once_with(
+            -100999888777,
+            title=None,
+            username=None,
+            added_by_user_id=5281851429,
+        )
+        self.assertEqual(
+            message.answers,
+            ["хорошо теперь вы можете добавить меня в группу -100999888777"],
+        )
+
+    async def test_add_client_group_rejects_non_owner_and_bad_payload(self):
+        non_owner = FakeMessage(
+            "/addclientgroup -100999888777",
+            chat_type="private",
+            chat_id=USER_ID,
+            from_user_id=123,
+        )
+        bad_payload = FakeMessage(
+            "/addclientgroup nope",
+            chat_type="private",
+            chat_id=USER_ID,
+            from_user_id=5281851429,
+        )
+        bot = SimpleNamespace(get_chat=AsyncMock())
+
+        with patch.object(commands, "add_allowed_client_group", AsyncMock()) as add_group:
+            await commands.cmd_add_client_group(non_owner, bot)
+            await commands.cmd_add_client_group(bad_payload, bot)
+
+        add_group.assert_not_called()
+        bot.get_chat.assert_not_called()
+        self.assertEqual(non_owner.answers, ["Эта команда доступна только владельцу бота."])
+        self.assertEqual(bad_payload.answers, ["Используйте `/addclientgroup group_id`."])
+
     async def test_statusconv_is_public_in_group_chats(self):
         message = FakeMessage("/statusconv")
         settings = {
@@ -144,6 +260,8 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
             "replies_cap": 3,
             "redirection_group": "@target_group",
             "auto_ban_report_enabled": False,
+            "moderation_censure_enabled": False,
+            "moderation_rules_message_url": "https://t.me/group/123",
         }
 
         with (
@@ -180,6 +298,8 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
                     "Replies cap: 3 assistant calls per user.\n"
                     "Redirection group: @target_group\n"
                     "Ban report: off\n"
+                    "Censure: off\n"
+                    "Rules URL: https://t.me/group/123\n"
                     "Vote for ban level: 20%.\n"
                     "Auto-ban level: 80%.\n"
                     "Current role: Moderator\n"
@@ -189,7 +309,7 @@ class PublicCommandHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
-class RaitingCommandTests(unittest.IsolatedAsyncioTestCase):
+class RaitingCommandTests(AllowedClientGroupTestCase):
     async def test_raiting_shows_top_users_and_own_karma(self):
         message = FakeMessage("/raiting", from_user_id=200, full_name="Current User")
         async def get_chat_member(_chat_id, user_id):
@@ -404,7 +524,7 @@ class RaitingCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("1. Пользователь 101 — 9", message.answers[0])
 
 
-class ReportCommandTests(unittest.IsolatedAsyncioTestCase):
+class ReportCommandTests(AllowedClientGroupTestCase):
     def make_reply(self, *, is_bot=False, sender_chat=None, author_id=42):
         return SimpleNamespace(
             message_id=55,
@@ -589,7 +709,7 @@ class ReportCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.answers, ["На это сообщение нельзя пожаловаться."])
 
 
-class CarmaCommandTests(unittest.IsolatedAsyncioTestCase):
+class CarmaCommandTests(AllowedClientGroupTestCase):
     def make_reply(self, *, is_bot=False, sender_chat=None, author_id=42):
         return SimpleNamespace(
             message_id=55,
@@ -759,7 +879,22 @@ class CarmaCommandTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(message.answers, [expected_answer])
 
 
-class AdminCommandPermissionTests(unittest.IsolatedAsyncioTestCase):
+class AdminCommandPermissionTests(AllowedClientGroupTestCase):
+    async def test_mutating_group_command_rejects_non_allowed_client_group(self):
+        message = FakeMessage("/startconv")
+        bot = object()
+        self.is_client_group_allowed.return_value = False
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock()) as is_user_admin,
+            patch.object(commands, "get_or_create_group", AsyncMock()) as get_group,
+        ):
+            await commands.cmd_start_conversation(message, bot)
+
+        is_user_admin.assert_not_called()
+        get_group.assert_not_called()
+        self.assertEqual(message.answers, ["Эта группа не разрешена владельцем бота."])
+
     async def test_mutation_command_rejects_non_admin(self):
         message = FakeMessage("/periodmsg 5")
         bot = object()
@@ -783,7 +918,7 @@ class AdminCommandPermissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.answers, [ADMIN_ONLY_MESSAGE])
 
 
-class NumericMutationCommandTests(unittest.IsolatedAsyncioTestCase):
+class NumericMutationCommandTests(AllowedClientGroupTestCase):
     async def test_periodmsg_accepts_valid_value(self):
         message = FakeMessage(f"/periodmsg {MIN_MESSAGE_PERIOD}")
 
@@ -1018,7 +1153,7 @@ class RedirectionGroupAdapterTests(unittest.TestCase):
         self.assertIsNone(commands._parse_redirection_group("https://example.com/MyGroup123"))
 
 
-class BanReportCommandTests(unittest.IsolatedAsyncioTestCase):
+class BanReportCommandTests(AllowedClientGroupTestCase):
     async def test_banreport_accepts_on(self):
         message = FakeMessage("/banreport on")
 
@@ -1162,7 +1297,215 @@ class BanReportCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.answers, ["Use `/banreport on` or `/banreport off`."])
 
 
-class SpamThresholdCommandTests(unittest.IsolatedAsyncioTestCase):
+class CensureCommandTests(AllowedClientGroupTestCase):
+    async def test_censure_accepts_on_and_off(self):
+        on_message = FakeMessage("/censure on")
+        off_message = FakeMessage("/censure off")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "get_or_create_group",
+                AsyncMock(return_value=GROUP_ID),
+            ) as get_group,
+            patch.object(
+                commands,
+                "set_moderation_censure_enabled",
+                AsyncMock(),
+            ) as set_enabled,
+        ):
+            await commands.cmd_set_censure(on_message, object())
+            await commands.cmd_set_censure(off_message, object())
+
+        self.assertEqual(get_group.await_count, 2)
+        set_enabled.assert_any_await(GROUP_ID, True)
+        set_enabled.assert_any_await(GROUP_ID, False)
+        self.assertEqual(on_message.answers, ["Censure on."])
+        self.assertEqual(off_message.answers, ["Censure off."])
+
+    async def test_censure_without_value_reports_current_status(self):
+        message = FakeMessage("/censure")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "get_or_create_group",
+                AsyncMock(return_value=GROUP_ID),
+            ) as get_group,
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"moderation_censure_enabled": False}),
+            ) as get_settings,
+            patch.object(
+                commands,
+                "set_moderation_censure_enabled",
+                AsyncMock(),
+            ) as set_enabled,
+        ):
+            await commands.cmd_set_censure(message, object())
+
+        get_group.assert_awaited_once_with(GROUP_CHAT_ID)
+        get_settings.assert_awaited_once_with(GROUP_ID)
+        set_enabled.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["Current censure is off. Use `/censure on` or `/censure off`."],
+        )
+
+    async def test_censure_rejects_private_non_admin_and_invalid_value(self):
+        private = FakeMessage("/censure off", chat_type="private")
+        non_admin = FakeMessage("/censure off")
+        invalid = FakeMessage("/censure maybe")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock()) as is_user_admin,
+            patch.object(commands, "get_or_create_group", AsyncMock()) as get_group,
+            patch.object(
+                commands,
+                "set_moderation_censure_enabled",
+                AsyncMock(),
+            ) as set_enabled,
+        ):
+            await commands.cmd_set_censure(private, object())
+
+        is_user_admin.assert_not_called()
+        get_group.assert_not_called()
+        set_enabled.assert_not_called()
+        self.assertEqual(private.answers, ["This command is only available in group chats."])
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=False)),
+            patch.object(commands, "get_or_create_group", AsyncMock()) as get_group,
+            patch.object(
+                commands,
+                "set_moderation_censure_enabled",
+                AsyncMock(),
+            ) as set_enabled,
+        ):
+            await commands.cmd_set_censure(non_admin, object())
+
+        get_group.assert_not_called()
+        set_enabled.assert_not_called()
+        self.assertEqual(non_admin.answers, [ADMIN_ONLY_MESSAGE])
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "set_moderation_censure_enabled",
+                AsyncMock(),
+            ) as set_enabled,
+        ):
+            await commands.cmd_set_censure(invalid, object())
+
+        set_enabled.assert_not_called()
+        self.assertEqual(invalid.answers, ["Use `/censure on` or `/censure off`."])
+
+
+class RulesUrlCommandTests(AllowedClientGroupTestCase):
+    async def test_rulesurl_accepts_valid_url(self):
+        message = FakeMessage("/rulesurl https://t.me/group/123")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "get_or_create_group",
+                AsyncMock(return_value=GROUP_ID),
+            ) as get_group,
+            patch.object(
+                commands,
+                "set_moderation_rules_message_url",
+                AsyncMock(),
+            ) as set_rules_url,
+        ):
+            await commands.cmd_set_rules_url(message, object())
+
+        get_group.assert_awaited_once_with(GROUP_CHAT_ID)
+        set_rules_url.assert_awaited_once_with(GROUP_ID, "https://t.me/group/123")
+        self.assertEqual(message.answers, ["Rules URL updated: https://t.me/group/123."])
+
+    async def test_rulesurl_without_value_reports_current_url(self):
+        message = FakeMessage("/rulesurl")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "get_or_create_group",
+                AsyncMock(return_value=GROUP_ID),
+            ) as get_group,
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(
+                    return_value={
+                        "moderation_rules_message_url": "https://t.me/group/123"
+                    }
+                ),
+            ) as get_settings,
+            patch.object(
+                commands,
+                "set_moderation_rules_message_url",
+                AsyncMock(),
+            ) as set_rules_url,
+        ):
+            await commands.cmd_set_rules_url(message, object())
+
+        get_group.assert_awaited_once_with(GROUP_CHAT_ID)
+        get_settings.assert_awaited_once_with(GROUP_ID)
+        set_rules_url.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["Current rules URL: https://t.me/group/123. Use `/rulesurl <url>`."],
+        )
+
+    async def test_rulesurl_rejects_non_admin_and_invalid_url(self):
+        non_admin = FakeMessage("/rulesurl https://t.me/group/123")
+        invalid = FakeMessage("/rulesurl ftp://example.com/rules")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=False)),
+            patch.object(commands, "get_or_create_group", AsyncMock()) as get_group,
+            patch.object(
+                commands,
+                "set_moderation_rules_message_url",
+                AsyncMock(),
+            ) as set_rules_url,
+        ):
+            await commands.cmd_set_rules_url(non_admin, object())
+
+        get_group.assert_not_called()
+        set_rules_url.assert_not_called()
+        self.assertEqual(non_admin.answers, [ADMIN_ONLY_MESSAGE])
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "get_or_create_group",
+                AsyncMock(return_value=GROUP_ID),
+            ),
+            patch.object(
+                commands,
+                "set_moderation_rules_message_url",
+                AsyncMock(),
+            ) as set_rules_url,
+        ):
+            await commands.cmd_set_rules_url(invalid, object())
+
+        set_rules_url.assert_not_called()
+        self.assertEqual(
+            invalid.answers,
+            ["Use a valid http or https URL. Example: `/rulesurl https://t.me/group/123`."],
+        )
+
+
+class SpamThresholdCommandTests(AllowedClientGroupTestCase):
     async def test_banlevel_accepts_value_above_vote_level(self):
         message = FakeMessage("/banlevel 80")
 

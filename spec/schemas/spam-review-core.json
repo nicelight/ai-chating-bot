@@ -296,6 +296,39 @@
       "minLength": 1,
       "maxLength": 240
     },
+    "profanity": {
+      "type": "object",
+      "description": "Profanity assessment returned by the cheap classifier when a model call is made. It is optional for backward compatibility and absent for deterministic policy results.",
+      "required": [
+        "present",
+        "obfuscated",
+        "severity",
+        "confidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "present": {
+          "type": "boolean"
+        },
+        "obfuscated": {
+          "type": "boolean"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "none",
+            "mild",
+            "strong",
+            "abusive"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
     "verdict": {
       "type": "string",
       "enum": [
@@ -323,6 +356,33 @@
         "failed_missing_permissions",
         "failed_provider_error"
       ]
+    },
+    "profanity_recommended_action": {
+      "type": "string",
+      "enum": [
+        "none",
+        "mute_warn_and_decrement_karma"
+      ],
+      "description": "Moderation action recommended by the profanity policy. This is separate from the spam recommended_action."
+    },
+    "profanity_action_status": {
+      "type": "string",
+      "enum": [
+        "not_attempted",
+        "succeeded",
+        "failed_missing_permissions",
+        "failed_provider_error"
+      ]
+    },
+    "profanity_action_event_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:moderation-action:[A-Za-z0-9._:-]+$",
+      "description": "Optional link to the ModerationActionEvent that records the mute or warning result."
+    },
+    "profanity_reputation_event_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event:profanity-penalty$",
+      "description": "Optional link to the ReputationEvent that records the -1 karma penalty for profanity."
     },
     "classifier_failure_error_code": {
       "type": "string",

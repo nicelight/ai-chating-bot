@@ -129,6 +129,44 @@ def spam_action_event(
     return event
 
 
+def moderation_action_event(
+    *,
+    message: MessageLike,
+    created_at: datetime,
+    action: str,
+    status: str,
+    target_user_id: int,
+    error_code: str | None = None,
+    mute_until: datetime | None = None,
+    rules_message_url: str | None = None,
+    visible_reply: str | None = None,
+) -> AuditEvent:
+    chat_id = getattr(message.chat, "id")
+    event: AuditEvent = {
+        "id": f"moderation-action:{chat_id}:{message.message_id}:{action}",
+        "event_key": (
+            f"telegram-group:{chat_id}:message:{message.message_id}:"
+            f"moderation-action:{action}"
+        ),
+        "event_type": "moderation_action_attempted",
+        "created_at": created_at.isoformat(),
+        "telegram_chat_id": chat_id,
+        "target_message_id": message.message_id,
+        "target_user_id": target_user_id,
+        "action": action,
+        "status": status,
+    }
+    if error_code is not None:
+        event["error_code"] = error_code
+    if mute_until is not None:
+        event["mute_until"] = mute_until.isoformat()
+    if rules_message_url is not None:
+        event["rules_message_url"] = rules_message_url
+    if visible_reply is not None:
+        event["visible_reply"] = visible_reply
+    return event
+
+
 def action_event_from_moderation(
     *,
     message: MessageLike,
@@ -188,6 +226,7 @@ __all__ = [
     "action_event_from_moderation",
     "emit",
     "moderation_status",
+    "moderation_action_event",
     "review_outcome",
     "spam_action_event",
     "spam_review_event",

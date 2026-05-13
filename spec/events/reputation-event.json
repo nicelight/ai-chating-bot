@@ -4,7 +4,7 @@
   "title": "ReputationEvent",
   "type": "object",
   "x-compatibility": "backward",
-  "description": "Audit event emitted when a reply-based, supported reaction, or manual admin adjustment reputation signal is processed.",
+  "description": "Audit event emitted when a reply-based, supported reaction, manual admin adjustment, or profanity moderation reputation signal is processed.",
   "x-idempotent": true,
   "required": [
     "id",
@@ -79,6 +79,31 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "profanity_penalty_applied"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "normalized_text": {
+            "const": "profanity_detected"
+          },
+          "karma_delta": {
+            "const": -1
+          },
+          "outcome": {
+            "const": "karma_decremented"
+          }
+        }
+      }
     }
   ],
   "properties": {
@@ -90,10 +115,10 @@
     },
     "event_key": {
       "type": "string",
-      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event(?:(?::reaction-(thumbs-up|thumbs-down):[1-9][0-9]*)|(?::manual-karma-adjustment))?$",
+      "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event(?:(?::reaction-(thumbs-up|thumbs-down):[1-9][0-9]*)|(?::manual-karma-adjustment)|(?::profanity-penalty))?$",
       "minLength": 1,
       "maxLength": 200,
-      "description": "Idempotency key for one Telegram reply message, one user's or group actor's supported reaction signal to one Telegram message, or one admin manual karma adjustment command."
+      "description": "Idempotency key for one Telegram reply message, one user's or group actor's supported reaction signal to one Telegram message, one admin manual karma adjustment command, or one profanity moderation penalty."
     },
     "event_type": {
       "type": "string",
@@ -101,7 +126,8 @@
         "reply_thanks_processed",
         "reaction_thumbs_up_processed",
         "reaction_thumbs_down_processed",
-        "manual_karma_adjusted"
+        "manual_karma_adjusted",
+        "profanity_penalty_applied"
       ]
     },
     "created_at": {
@@ -114,7 +140,7 @@
     "source_message_id": {
       "type": "integer",
       "minimum": 1,
-      "description": "Telegram message id of the thank-you reply, the reacted-to message for a reaction signal, or the /carma command message for a manual adjustment."
+      "description": "Telegram message id of the thank-you reply, the reacted-to message for a reaction signal, the /carma command message for a manual adjustment, or the moderated message for a profanity penalty."
     },
     "replied_message_id": {
       "type": "integer",
@@ -124,12 +150,12 @@
     "actor_user_id": {
       "type": "integer",
       "minimum": 1,
-      "description": "Telegram user id of the user who sent the thank-you reply or reaction, or Telegram's GroupAnonymousBot service actor id for reactions made on behalf of the group."
+      "description": "Telegram user id of the user who sent the thank-you reply or reaction, Telegram's GroupAnonymousBot service actor id for reactions made on behalf of the group, the admin who sent /carma, or the target user for an automatic profanity penalty."
     },
     "target_user_id": {
       "type": "integer",
       "minimum": 1,
-      "description": "Telegram user id of the replied-to or reacted-to message author."
+      "description": "Telegram user id of the replied-to, reacted-to, manually adjusted, or profanity-penalized message author."
     },
     "normalized_text": {
       "type": "string",

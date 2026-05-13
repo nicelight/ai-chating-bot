@@ -6,6 +6,7 @@ import aiosqlite
 
 from src.config import DATABASE_PATH
 from src.contracts import (
+    ProfanityAssessment,
     SpamClassifierReview,
     SpamReview,
     SpamReviewAuthor,
@@ -53,15 +54,23 @@ class SpamReviewRepository:
                     confidence,
                     category,
                     short_reason,
+                    profanity_present,
+                    profanity_obfuscated,
+                    profanity_severity,
+                    profanity_confidence,
                     verdict,
                     recommended_action,
                     action_status,
+                    profanity_recommended_action,
+                    profanity_action_status,
+                    profanity_action_event_key,
+                    profanity_reputation_event_key,
                     classifier_failure_error_code,
                     audit_retention_until
                 )
                 VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
                 ON CONFLICT(review_key) DO UPDATE SET
                     target_voting_message_id = excluded.target_voting_message_id,
@@ -87,9 +96,19 @@ class SpamReviewRepository:
                     confidence = excluded.confidence,
                     category = excluded.category,
                     short_reason = excluded.short_reason,
+                    profanity_present = excluded.profanity_present,
+                    profanity_obfuscated = excluded.profanity_obfuscated,
+                    profanity_severity = excluded.profanity_severity,
+                    profanity_confidence = excluded.profanity_confidence,
                     verdict = excluded.verdict,
                     recommended_action = excluded.recommended_action,
                     action_status = excluded.action_status,
+                    profanity_recommended_action =
+                        excluded.profanity_recommended_action,
+                    profanity_action_status = excluded.profanity_action_status,
+                    profanity_action_event_key = excluded.profanity_action_event_key,
+                    profanity_reputation_event_key =
+                        excluded.profanity_reputation_event_key,
                     classifier_failure_error_code =
                         excluded.classifier_failure_error_code,
                     audit_retention_until = excluded.audit_retention_until
@@ -136,9 +155,17 @@ class SpamReviewRepository:
                     confidence,
                     category,
                     short_reason,
+                    profanity_present,
+                    profanity_obfuscated,
+                    profanity_severity,
+                    profanity_confidence,
                     verdict,
                     recommended_action,
                     action_status,
+                    profanity_recommended_action,
+                    profanity_action_status,
+                    profanity_action_event_key,
+                    profanity_reputation_event_key,
                     classifier_failure_error_code,
                     audit_retention_until
                 FROM SpamReviews
@@ -215,9 +242,17 @@ def _review_values(review: SpamReview) -> tuple[object, ...]:
         review.confidence,
         review.category,
         review.short_reason,
+        _to_db_bool(review.profanity.present) if review.profanity else None,
+        _to_db_bool(review.profanity.obfuscated) if review.profanity else None,
+        review.profanity.severity if review.profanity else None,
+        review.profanity.confidence if review.profanity else None,
         review.verdict,
         review.recommended_action,
         review.action_status,
+        review.profanity_recommended_action,
+        review.profanity_action_status,
+        review.profanity_action_event_key,
+        review.profanity_reputation_event_key,
         review.classifier_failure_error_code,
         _format_datetime(review.audit_retention_until),
     )
@@ -230,6 +265,15 @@ def _review_from_row(row: tuple[object, ...]) -> SpamReview:
             provider=str(row[22]),
             model=str(row[23]),
             fallback_to_primary_model=_optional_bool(row[24]),
+        )
+
+    profanity = None
+    if row[29] is not None and row[30] is not None and row[31] is not None and row[32] is not None:
+        profanity = ProfanityAssessment(
+            present=bool(row[29]),
+            obfuscated=bool(row[30]),
+            severity=str(row[31]),
+            confidence=float(row[32]),
         )
 
     return SpamReview(
@@ -268,11 +312,16 @@ def _review_from_row(row: tuple[object, ...]) -> SpamReview:
         confidence=float(row[26]) if row[26] is not None else None,
         category=str(row[27]) if row[27] is not None else None,
         short_reason=str(row[28]) if row[28] is not None else None,
-        verdict=str(row[29]),
-        recommended_action=str(row[30]),
-        action_status=str(row[31]) if row[31] is not None else None,
-        classifier_failure_error_code=str(row[32]) if row[32] is not None else None,
-        audit_retention_until=_parse_datetime(row[33]),
+        profanity=profanity,
+        verdict=str(row[33]),
+        recommended_action=str(row[34]),
+        action_status=str(row[35]) if row[35] is not None else None,
+        profanity_recommended_action=str(row[36]) if row[36] is not None else None,
+        profanity_action_status=str(row[37]) if row[37] is not None else None,
+        profanity_action_event_key=str(row[38]) if row[38] is not None else None,
+        profanity_reputation_event_key=str(row[39]) if row[39] is not None else None,
+        classifier_failure_error_code=str(row[40]) if row[40] is not None else None,
+        audit_retention_until=_parse_datetime(row[41]),
     )
 
 

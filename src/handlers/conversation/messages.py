@@ -66,6 +66,7 @@ from .settings import (
     get_conversation_settings,
     get_or_create_group,
     get_role_and_goal,
+    is_client_group_allowed,
     is_global_redirection_group_chat,
     record_assistant_call,
     remember_telegram_user,
@@ -502,6 +503,12 @@ async def conversation_processing_task(
 async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> None:
     """Handle direct replies to the bot with an immediate model response."""
     try:
+        if not await is_client_group_allowed(message.chat.id):
+            logger.info(
+                "Ignoring direct reply in non-allowed client group chat_id=%s",
+                message.chat.id,
+            )
+            return
         if (
             not message.reply_to_message
             or not message.reply_to_message.from_user
@@ -547,6 +554,8 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             recent_messages=recent_messages,
             is_admin=is_admin,
             auto_ban_report_enabled=settings["auto_ban_report_enabled"],
+            moderation_censure_enabled=settings.get("moderation_censure_enabled", True),
+            moderation_rules_message_url=settings.get("moderation_rules_message_url"),
             spam_review_thresholds=_spam_review_thresholds_from_settings(settings),
             now=observed_at,
         )
@@ -671,6 +680,13 @@ async def handle_group_message_reaction(
 ) -> None:
     """Update reputation when a user newly adds a supported reaction to a known message."""
     try:
+        if not await is_client_group_allowed(reaction_update.chat.id):
+            logger.info(
+                "Ignoring reaction in non-allowed client group chat_id=%s msg_id=%s",
+                reaction_update.chat.id,
+                reaction_update.message_id,
+            )
+            return
         if not reaction_update_adds_reputation_reaction(reaction_update):
             logger.debug(
                 "Reputation reaction ignored: no newly-added supported reaction chat_id=%s msg_id=%s old=%s new=%s",
@@ -786,6 +802,12 @@ async def handle_group_message_reaction(
 async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -> None:
     """Collect group messages and trigger AI responses when conditions are met."""
     try:
+        if not await is_client_group_allowed(message.chat.id):
+            logger.info(
+                "Ignoring group message in non-allowed client group chat_id=%s",
+                message.chat.id,
+            )
+            return
         group_id = await get_or_create_group(message.chat.id)
         settings = await get_conversation_settings(group_id)
         is_active = settings["is_active"]
@@ -873,6 +895,8 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
             recent_messages=recent_messages,
             is_admin=is_admin,
             auto_ban_report_enabled=settings["auto_ban_report_enabled"],
+            moderation_censure_enabled=settings.get("moderation_censure_enabled", True),
+            moderation_rules_message_url=settings.get("moderation_rules_message_url"),
             spam_review_thresholds=_spam_review_thresholds_from_settings(settings),
             now=observed_at,
         )
