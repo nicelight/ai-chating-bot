@@ -50,6 +50,13 @@ def make_direct_reply_message(
     author_id=AUTHOR_ID,
     chat_id=CHAT_ID,
     chat_username="source_group",
+    is_bot=False,
+    photo=None,
+    video=None,
+    animation=None,
+    sticker=None,
+    video_note=None,
+    document=None,
 ):
     return SimpleNamespace(
         message_id=message_id,
@@ -60,11 +67,17 @@ def make_direct_reply_message(
             title="Source group",
             username=chat_username,
         ),
-        from_user=SimpleNamespace(id=author_id, full_name="Test User"),
+        from_user=SimpleNamespace(id=author_id, full_name="Test User", is_bot=is_bot),
         sender_chat=None,
         reply_to_message=SimpleNamespace(
             from_user=SimpleNamespace(id=BOT_ID, full_name="Test Bot"),
         ),
+        photo=photo,
+        video=video,
+        animation=animation,
+        sticker=sticker,
+        video_note=video_note,
+        document=document,
     )
 
 
@@ -75,6 +88,13 @@ def make_group_text_message(
     author_id=AUTHOR_ID,
     chat_id=CHAT_ID,
     chat_username="source_group",
+    is_bot=False,
+    photo=None,
+    video=None,
+    animation=None,
+    sticker=None,
+    video_note=None,
+    document=None,
 ):
     message = make_direct_reply_message(
         text=text,
@@ -82,6 +102,13 @@ def make_group_text_message(
         author_id=author_id,
         chat_id=chat_id,
         chat_username=chat_username,
+        is_bot=is_bot,
+        photo=photo,
+        video=video,
+        animation=animation,
+        sticker=sticker,
+        video_note=video_note,
+        document=document,
     )
     message.reply_to_message = None
     return message
@@ -195,6 +222,65 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         update_counter.assert_not_awaited()
         self.assertEqual(state.storage.get_chat_data(bot, CHAT_ID), {})
 
+    async def test_bot_authored_direct_reply_is_ignored(self):
+        bot = FakeBot()
+        state = FakeState()
+        message = make_direct_reply_message(is_bot=True)
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings()),
+            ),
+            patch.object(messages, "process_reputation_signal", AsyncMock()) as reputation_signal,
+            patch.object(messages, "review_message_for_spam", AsyncMock()) as spam_review,
+            patch.object(messages, "record_assistant_call", AsyncMock()) as record_call,
+            patch.object(messages, "_request_llm_response", AsyncMock()) as request_llm,
+            patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
+            patch.object(messages, "update_message_counter_and_time", AsyncMock()) as update_counter,
+        ):
+            await messages.handle_reply_to_bot(message, state, bot)
+
+        reputation_signal.assert_not_awaited()
+        spam_review.assert_not_awaited()
+        record_call.assert_not_awaited()
+        request_llm.assert_not_awaited()
+        send_chunks.assert_not_awaited()
+        update_counter.assert_not_awaited()
+
+    async def test_attached_visual_media_direct_reply_gets_deterministic_refusal(self):
+        bot = FakeBot()
+        state = FakeState()
+        message = make_direct_reply_message(text="", photo=[object()])
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings()),
+            ),
+            patch.object(messages, "process_reputation_signal", AsyncMock()) as reputation_signal,
+            patch.object(messages, "review_message_for_spam", AsyncMock()) as spam_review,
+            patch.object(messages, "record_assistant_call", AsyncMock()) as record_call,
+            patch.object(messages, "_request_llm_response", AsyncMock()) as request_llm,
+            patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
+        ):
+            await messages.handle_reply_to_bot(message, state, bot)
+
+        reputation_signal.assert_not_awaited()
+        spam_review.assert_not_awaited()
+        record_call.assert_not_awaited()
+        request_llm.assert_not_awaited()
+        send_chunks.assert_awaited_once_with(
+            bot,
+            CHAT_ID,
+            messages.VISUAL_MEDIA_NOT_VISIBLE_REPLY,
+            reply_to_message_id=55,
+        )
+
     async def test_direct_reply_calls_llm_once(self):
         bot = FakeBot()
         state = FakeState()
@@ -207,7 +293,6 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "get_conversation_settings",
                 AsyncMock(return_value=active_settings()),
             ),
-            patch.object(messages, "is_global_redirection_group_chat", AsyncMock(return_value=False)),
             patch.object(
                 messages,
                 "record_assistant_call",
@@ -247,7 +332,6 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "get_conversation_settings",
                 AsyncMock(return_value=active_settings()),
             ),
-            patch.object(messages, "is_global_redirection_group_chat", AsyncMock(return_value=False)),
             patch.object(
                 messages,
                 "record_assistant_call",
@@ -292,7 +376,6 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "get_conversation_settings",
                 AsyncMock(return_value=active_settings(replies_cap=2)),
             ),
-            patch.object(messages, "is_global_redirection_group_chat", AsyncMock(return_value=False)),
             patch.object(
                 messages,
                 "record_assistant_call",
@@ -332,7 +415,6 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "get_conversation_settings",
                 AsyncMock(return_value=active_settings(replies_cap=10, redirection_group=None)),
             ),
-            patch.object(messages, "is_global_redirection_group_chat", AsyncMock(return_value=False)),
             patch.object(
                 messages,
                 "record_assistant_call",
@@ -420,7 +502,6 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "review_message_for_spam",
                 AsyncMock(return_value=spam_result()),
             ),
-            patch.object(messages, "is_global_redirection_group_chat", AsyncMock(return_value=False)),
             patch.object(
                 messages,
                 "record_assistant_call",
@@ -463,7 +544,6 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "review_message_for_spam",
                 AsyncMock(return_value=spam_result()),
             ),
-            patch.object(messages, "is_global_redirection_group_chat", AsyncMock(return_value=False)),
             patch.object(
                 messages,
                 "record_assistant_call",
@@ -480,6 +560,67 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         record_call.assert_awaited_once()
         request_llm.assert_awaited_once()
+
+    async def test_bot_authored_name_trigger_is_ignored(self):
+        bot = FakeBot()
+        state = FakeState()
+        message = make_group_text_message(message_id=92, is_bot=True)
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings()),
+            ),
+            patch.object(messages, "remember_telegram_user", AsyncMock()),
+            patch.object(messages, "process_reputation_signal", AsyncMock()) as reputation_signal,
+            patch.object(messages, "review_message_for_spam", AsyncMock()) as spam_review,
+            patch.object(messages, "record_assistant_call", AsyncMock()) as record_call,
+            patch.object(messages, "_request_llm_response", AsyncMock()) as request_llm,
+            patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
+            patch.object(messages, "update_message_counter_and_time", AsyncMock()) as update_counter,
+        ):
+            await messages.handle_group_messages(message, state, bot)
+
+        reputation_signal.assert_not_awaited()
+        spam_review.assert_not_awaited()
+        record_call.assert_not_awaited()
+        request_llm.assert_not_awaited()
+        send_chunks.assert_not_awaited()
+        update_counter.assert_not_awaited()
+
+    async def test_attached_visual_media_group_message_gets_deterministic_refusal(self):
+        bot = FakeBot()
+        state = FakeState()
+        message = make_group_text_message(message_id=93, photo=[object()])
+
+        with (
+            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                messages,
+                "get_conversation_settings",
+                AsyncMock(return_value=active_settings()),
+            ),
+            patch.object(messages, "remember_telegram_user", AsyncMock()),
+            patch.object(messages, "process_reputation_signal", AsyncMock()) as reputation_signal,
+            patch.object(messages, "review_message_for_spam", AsyncMock()) as spam_review,
+            patch.object(messages, "record_assistant_call", AsyncMock()) as record_call,
+            patch.object(messages, "_request_llm_response", AsyncMock()) as request_llm,
+            patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
+        ):
+            await messages.handle_group_messages(message, state, bot)
+
+        reputation_signal.assert_not_awaited()
+        spam_review.assert_not_awaited()
+        record_call.assert_not_awaited()
+        request_llm.assert_not_awaited()
+        send_chunks.assert_awaited_once_with(
+            bot,
+            CHAT_ID,
+            messages.VISUAL_MEDIA_NOT_VISIBLE_REPLY,
+            reply_to_message_id=93,
+        )
 
     async def test_group_reply_thumbs_up_confirms_reputation_and_stops_flow(self):
         bot = FakeBot()
@@ -546,7 +687,6 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "review_message_for_spam",
                 AsyncMock(return_value=spam_result()),
             ) as spam_review,
-            patch.object(messages, "is_global_redirection_group_chat", AsyncMock(return_value=False)),
             patch.object(
                 messages,
                 "record_assistant_call",

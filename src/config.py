@@ -31,7 +31,7 @@ SPAM_VOTE_CHECK_INTERVAL_SECONDS = int(os.getenv("SPAM_VOTE_CHECK_INTERVAL_SECON
 SPAM_AUDIT_RETENTION_DAYS = int(os.getenv("SPAM_AUDIT_RETENTION_DAYS", 90))
 BOT_OWNER_USER_IDS = frozenset(
     int(part.strip())
-    for part in os.getenv("BOT_OWNER_USER_IDS", "5281851429").split(",")
+    for part in os.getenv("BOT_OWNER_USER_IDS", "5281851429,242849534").split(",")
     if part.strip()
 )
 DEBUG = os.getenv("DEBUG", "false").strip().casefold() in {

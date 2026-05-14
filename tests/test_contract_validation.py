@@ -166,6 +166,13 @@ class GroupControlProfileValidationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     make_group_control_profile(controlled_slices=controlled_slices)
 
+    def test_accepts_participant_reputation_controlled_slice(self):
+        profile = make_group_control_profile(
+            controlled_slices=("participant_reputation",)
+        )
+
+        self.assertEqual(profile.controlled_slices, ("participant_reputation",))
+
     def test_rejects_invalid_admin_policy(self):
         invalid_overrides = (
             {"configuration_requires_admin": False},

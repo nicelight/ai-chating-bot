@@ -1437,6 +1437,8 @@ async def _apply_profanity_flow(
         audit_sink=audit_sink,
     )
     reputation_event_key = penalty.event.event_key if penalty.event is not None else None
+    if penalty.event is not None:
+        events.append(penalty.event.to_payload())
 
     recommended_action = "mute_warn_and_decrement_karma"
     mute_event_key = None

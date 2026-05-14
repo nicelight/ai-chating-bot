@@ -1126,6 +1126,10 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.review.profanity_action_status, "succeeded")
         self.assertEqual(repo.reputations[AUTHOR_ID].karma, -1)
         self.assertEqual(repo.saved_events[0].event_type, "profanity_penalty_applied")
+        result_event_types = [event.get("event_type") for event in result.events]
+        self.assertEqual(result_event_types.count("profanity_penalty_applied"), 1)
+        audit_event_types = [event.get("event_type") for event in events]
+        self.assertEqual(audit_event_types.count("profanity_penalty_applied"), 1)
         warning_texts = [
             event["visible_reply"]
             for event in events

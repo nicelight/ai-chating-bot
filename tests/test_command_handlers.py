@@ -227,6 +227,29 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
             ["хорошо теперь вы можете добавить меня в группу -100999888777"],
         )
 
+    async def test_add_client_group_allows_second_owner(self):
+        message = FakeMessage(
+            "/addclientgroup -100999888777",
+            chat_type="private",
+            chat_id=USER_ID,
+            from_user_id=242849534,
+        )
+        bot = SimpleNamespace(get_chat=AsyncMock(side_effect=RuntimeError("not found")))
+
+        with patch.object(commands, "add_allowed_client_group", AsyncMock()) as add_group:
+            await commands.cmd_add_client_group(message, bot)
+
+        add_group.assert_awaited_once_with(
+            -100999888777,
+            title=None,
+            username=None,
+            added_by_user_id=242849534,
+        )
+        self.assertEqual(
+            message.answers,
+            ["хорошо теперь вы можете добавить меня в группу -100999888777"],
+        )
+
     async def test_add_client_group_rejects_non_owner_and_bad_payload(self):
         non_owner = FakeMessage(
             "/addclientgroup -100999888777",
@@ -406,6 +429,18 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
             message.answers,
             ["Не могу определить пользователя для рейтинга."],
         )
+
+    async def test_raiting_rejects_non_allowed_client_group(self):
+        message = FakeMessage("/raiting")
+        bot = SimpleNamespace(get_chat_member=AsyncMock())
+        self.is_client_group_allowed.return_value = False
+
+        with patch.object(commands, "ParticipantReputationRepository") as repository:
+            await commands.cmd_raiting(message, bot)
+
+        repository.assert_not_called()
+        bot.get_chat_member.assert_not_called()
+        self.assertEqual(message.answers, ["Эта группа не разрешена владельцем бота."])
 
     async def test_report_starts_manual_spam_vote_for_replied_normal_user_message(self):
         replied = SimpleNamespace(

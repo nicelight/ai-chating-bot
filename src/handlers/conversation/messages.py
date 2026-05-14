@@ -67,7 +67,6 @@ from .settings import (
     get_or_create_group,
     get_role_and_goal,
     is_client_group_allowed,
-    is_global_redirection_group_chat,
     record_assistant_call,
     remember_telegram_user,
     reset_message_counter,
@@ -87,6 +86,10 @@ REDIRECT_REPLY_MESSAGE_TEMPLATE = (
     "где я буду Вашим покорным слугой сколь душе заблагорассудится :)"
 )
 CAP_NO_REDIRECT_REPLY_MESSAGE = "об этом можем поговорить завтра"
+VISUAL_MEDIA_NOT_VISIBLE_REPLY = (
+    "Я не могу видеть изображения, видео, стикеры или GIF в Telegram-чате. "
+    "Опишите, что на медиа, текстом — тогда помогу."
+)
 
 
 def _spam_review_thresholds_from_settings(settings: dict[str, Any]) -> SpamReviewThresholds:
@@ -134,6 +137,35 @@ def _is_brigadier_trigger(text: str | None) -> bool:
 def _is_no_reply_response(text: str) -> bool:
     """Return True when the model explicitly chose not to speak."""
     return is_no_reply_response(text)
+
+
+def _is_ordinary_bot_message(message: Message) -> bool:
+    user = getattr(message, "from_user", None)
+    return bool(
+        user is not None
+        and getattr(user, "is_bot", False)
+        and getattr(message, "sender_chat", None) is None
+    )
+
+
+def _has_attached_visual_media(message: Message) -> bool:
+    for attr in ("photo", "video", "animation", "sticker", "video_note"):
+        if getattr(message, attr, None):
+            return True
+    document = getattr(message, "document", None)
+    mime_type = getattr(document, "mime_type", None)
+    return isinstance(mime_type, str) and (
+        mime_type.startswith("image/") or mime_type.startswith("video/")
+    )
+
+
+async def _reply_attached_visual_media_not_visible(bot: Bot, message: Message) -> None:
+    await send_text_in_chunks(
+        bot,
+        message.chat.id,
+        VISUAL_MEDIA_NOT_VISIBLE_REPLY,
+        reply_to_message_id=message.message_id,
+    )
 
 
 def _drop_processed_pending(
@@ -218,11 +250,10 @@ async def _allow_or_reply_to_assistant_call_cap(
     replies_cap: int,
     call_type: str,
     redirection_group: str | None,
-    is_redirection_group_chat: bool,
     observed_at: datetime,
 ) -> bool:
     """Record a counted assistant call and send a cap reply when blocked."""
-    if author_id is None or is_redirection_group_chat:
+    if author_id is None:
         return True
 
     limit_result = await record_assistant_call(
@@ -262,7 +293,6 @@ async def _handle_brigadier_trigger(
 ) -> None:
     """Send an immediate model response using the current group history."""
     try:
-        is_global_redirection_chat = await is_global_redirection_group_chat(message.chat.username)
         if not await _allow_or_reply_to_assistant_call_cap(
             bot=bot,
             message=message,
@@ -271,7 +301,6 @@ async def _handle_brigadier_trigger(
             replies_cap=settings["replies_cap"],
             call_type="name_trigger",
             redirection_group=settings["redirection_group"],
-            is_redirection_group_chat=is_global_redirection_chat,
             observed_at=observed_at,
         ):
             return
@@ -523,6 +552,18 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
         if not settings["is_active"]:
             return
 
+        if _is_ordinary_bot_message(message):
+            logger.info(
+                "Ignoring bot-authored direct reply chat_id=%s msg_id=%s",
+                message.chat.id,
+                message.message_id,
+            )
+            return
+
+        if _has_attached_visual_media(message):
+            await _reply_attached_visual_media_not_visible(bot, message)
+            return
+
         data = await _get_chat_data(state, bot, message.chat.id)
         history = data.get("history") or []
 
@@ -567,7 +608,6 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             )
             return
 
-        is_global_redirection_chat = await is_global_redirection_group_chat(message.chat.username)
         if not await _allow_or_reply_to_assistant_call_cap(
             bot=bot,
             message=message,
@@ -576,7 +616,6 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             replies_cap=settings["replies_cap"],
             call_type="direct_reply_to_bot",
             redirection_group=settings["redirection_group"],
-            is_redirection_group_chat=is_global_redirection_chat,
             observed_at=observed_at,
         ):
             return
@@ -835,6 +874,18 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
             and message.reply_to_message.from_user.id == bot.id
         ):
             logger.info("Direct reply detected; handled in dedicated handler chat_id=%s", message.chat.id)
+            return
+
+        if _is_ordinary_bot_message(message):
+            logger.info(
+                "Ignoring bot-authored group message chat_id=%s msg_id=%s",
+                message.chat.id,
+                message.message_id,
+            )
+            return
+
+        if _has_attached_visual_media(message):
+            await _reply_attached_visual_media_not_visible(bot, message)
             return
 
         observed_at = datetime.now(timezone.utc)

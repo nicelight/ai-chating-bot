@@ -20,6 +20,7 @@ _CONTROLLED_SLICES = {
     "conversation_assistant",
     "admin_control",
     "anti_spam",
+    "participant_reputation",
     "moderation",
 }
 _ADMIN_ROLES = {"creator", "administrator"}
@@ -28,6 +29,7 @@ ControlledSlice = Literal[
     "conversation_assistant",
     "admin_control",
     "anti_spam",
+    "participant_reputation",
     "moderation",
 ]
 AdminRole = Literal["creator", "administrator"]

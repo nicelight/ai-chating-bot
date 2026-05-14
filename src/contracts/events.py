@@ -10,6 +10,7 @@ from src.contracts._validation import (
     validate_enum,
     validate_identifier,
     validate_pattern,
+    validate_unique,
 )
 
 
@@ -130,6 +131,22 @@ _SPAM_REVIEW_EVENT_ERROR_CODES = {
     "E502_LLM_PROVIDER_ERROR",
     "E503_TELEGRAM_PROVIDER_ERROR",
     "E503_TELEGRAM_PERMISSION_MISSING",
+}
+_SPAM_REVIEW_KARMA_GATES = {
+    "karma_non_positive",
+    "positive_karma_high_risk",
+    "positive_karma_skipped",
+    "admin_exempt",
+    "bot_exempt",
+    "non_user_author_exempt",
+    "conversation_inactive",
+}
+_SPAM_REVIEW_HIGH_RISK_SIGNALS = {
+    "contains_url",
+    "contains_telegram_invite",
+    "repeated_same_text_by_author_within_10_min",
+    "contains_scam_keyword",
+    "mostly_non_cyrillic_latin",
 }
 _SPAM_VOTE_EVENT_TYPES = {
     "spam_vote_started",
@@ -293,6 +310,8 @@ class SpamReviewEvent:
     author_sender_chat_id: int | None = None
     message_text_retained: bool | None = None
     eligibility_checked: bool | None = None
+    eligibility_karma_gate: str | None = None
+    high_risk_signals: tuple[str, ...] | None = None
     spam_probability: float | int | None = None
     model: str | None = None
     error_code: str | None = None
@@ -324,6 +343,20 @@ class SpamReviewEvent:
             raise ValueError("author_display_name must be between 1 and 255 chars")
         _validate_boolean("message_text_retained", self.message_text_retained)
         _validate_boolean("eligibility_checked", self.eligibility_checked)
+        if self.eligibility_karma_gate is not None:
+            validate_enum(
+                "eligibility_karma_gate",
+                self.eligibility_karma_gate,
+                _SPAM_REVIEW_KARMA_GATES,
+            )
+        if self.high_risk_signals is not None:
+            validate_unique("high_risk_signals", self.high_risk_signals)
+            for signal in self.high_risk_signals:
+                validate_enum(
+                    "high_risk_signals",
+                    signal,
+                    _SPAM_REVIEW_HIGH_RISK_SIGNALS,
+                )
         _validate_probability("spam_probability", self.spam_probability)
         if self.model is not None and not 1 <= len(self.model) <= 128:
             raise ValueError("model must be between 1 and 128 chars")

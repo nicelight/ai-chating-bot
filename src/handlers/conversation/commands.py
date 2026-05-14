@@ -470,6 +470,8 @@ async def cmd_raiting(message: Message, bot: Bot) -> None:
     if message.from_user is None:
         await message.answer("Не могу определить пользователя для рейтинга.")
         return
+    if not await _ensure_allowed_client_group(message):
+        return
 
     repository = ParticipantReputationRepository()
     top_reputations = await repository.list_top_participant_reputations(limit=30)

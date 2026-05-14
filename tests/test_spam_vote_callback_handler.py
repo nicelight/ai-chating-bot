@@ -83,6 +83,15 @@ class MemorySessionStore:
         return session
 
 
+class MemoryReviewRepository:
+    def __init__(self, review=None):
+        self.review = review
+
+    async def get_review(self, review_key):
+        del review_key
+        return self.review
+
+
 class FakeCallbackQuery:
     def __init__(
         self,
@@ -370,6 +379,12 @@ class SpamVoteCallbackHandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_spam_resolution_missing_permission_sends_visible_warning(self):
         repo = MemoryVoteRepository(make_session())
+        review_repo = MemoryReviewRepository(
+            SimpleNamespace(
+                spam_probability=0.73,
+                author=SimpleNamespace(username="author", full_name="Author"),
+            )
+        )
         bot = FakeBot(
             delete_errors={
                 MESSAGE_ID: FakeTelegramError("not enough rights to delete"),
@@ -382,12 +397,14 @@ class SpamVoteCallbackHandlerTests(unittest.IsolatedAsyncioTestCase):
                 FakeCallbackQuery(user_id=user_id),
                 bot,
                 repository=repo,
+                review_repository=review_repo,
                 now=NOW,
             )
 
         self.assertEqual(repo.session.resolution_action_status, "failed_missing_permissions")
         self.assertEqual(len(bot.sent_messages), 1)
         self.assertIn("недостаточно прав", bot.sent_messages[0][0][1])
+        self.assertIn("73%", bot.sent_messages[0][0][1])
         self.assertTrue(
             any(
                 event["action"] == "send_missing_permission_warning"

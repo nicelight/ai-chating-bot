@@ -12,7 +12,8 @@ commands are allowed to run in a Telegram group.
 
 Only Telegram users in the bot-owner allowlist may use `/addclientgroup`.
 
-The initial owner allowlist contains Telegram user id `5281851429`.
+The initial owner allowlist contains Telegram user ids `5281851429` and
+`242849534`.
 
 Group admin status is not enough to authorize a new client group. A Telegram
 group admin may configure the bot only after a bot owner has allowed that group.

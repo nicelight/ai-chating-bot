@@ -34,6 +34,7 @@ from src.slices.anti_spam.application.spam_resolution_actions import (
     missing_permission_warning,
     moderation_error_code as _error_code,
     moderation_status as _moderation_status,
+    review_key_for_session as _review_key,
 )
 from src.slices.anti_spam.application.spam_vote_sessions import (
     CastSpamVoteCommand,
@@ -111,6 +112,7 @@ async def process_spam_vote_callback(
     bot: Any,
     *,
     repository: Any | None = None,
+    review_repository: Any | None = None,
     now: datetime | None = None,
     audit_sink: AuditSink | None = None,
 ) -> tuple[AuditEvent, ...]:
@@ -120,10 +122,15 @@ async def process_spam_vote_callback(
         from src.slices.anti_spam.infrastructure.spam_vote_repository import (
             SpamVoteSessionRepository,
         )
+        from src.slices.anti_spam.infrastructure.spam_review_repository import (
+            SpamReviewRepository,
+        )
 
         repo = SpamVoteSessionRepository()
+        review_repo = review_repository or SpamReviewRepository()
     else:
         repo = repository
+        review_repo = review_repository
     try:
         payload = parse_spam_vote_callback_data(str(callback_query.data))
     except ValueError:
@@ -218,6 +225,7 @@ async def process_spam_vote_callback(
             bot=bot,
             session=claimed_session,
             created_at=created_at,
+            review_repository=review_repo or (repo if hasattr(repo, "get_review") else None),
         )
         saved_session = await repo.save_session(resolved_session)
         events.extend(action_events)
@@ -388,6 +396,7 @@ async def _apply_resolution_actions(
     bot: Any,
     session,
     created_at: datetime,
+    review_repository: Any | None = None,
 ):
     events: list[AuditEvent] = []
     status = "succeeded"
@@ -488,7 +497,10 @@ async def _apply_resolution_actions(
     )
 
     if status == "failed_missing_permissions":
-        warning = _missing_permission_warning(session)
+        warning = await _missing_permission_warning(
+            session,
+            review_repository=review_repository,
+        )
         warning_result = await _send_public_message(
             bot,
             chat_id=session.target_message.telegram_chat_id,
@@ -515,11 +527,55 @@ async def _apply_resolution_actions(
     )
 
 
-def _missing_permission_warning(session: Any) -> str:
+async def _missing_permission_warning(
+    session: Any,
+    *,
+    review_repository: Any | None = None,
+) -> str:
+    review = await _load_review_for_warning(session, review_repository)
+    spam_probability = getattr(review, "spam_probability", None)
+    if spam_probability is None:
+        spam_probability = 0.0
+    author = getattr(review, "author", None)
     return missing_permission_warning(
-        display_name=session.author.display_name or session.author.telegram_user_id,
-        probability=0,
+        display_name=_display_name_for_warning(
+            telegram_user_id=session.author.telegram_user_id,
+            username=getattr(author, "username", None),
+            full_name=getattr(author, "full_name", None)
+            or session.author.display_name,
+        ),
+        probability=round(spam_probability * 100),
     )
+
+
+async def _load_review_for_warning(
+    session: Any,
+    review_repository: Any | None,
+) -> Any | None:
+    repo = review_repository
+    if repo is None:
+        return None
+    if not hasattr(repo, "get_review"):
+        return None
+    try:
+        return await repo.get_review(_review_key(session))
+    except Exception:  # noqa: BLE001 - fallback warning should still be sent.
+        logger.warning("Failed to load spam review for permission warning", exc_info=True)
+        return None
+
+
+def _display_name_for_warning(
+    *,
+    telegram_user_id: int | None,
+    username: str | None,
+    full_name: str | None,
+) -> str:
+    if username:
+        username = username.strip()
+        return username if username.startswith("@") else f"@{username}"
+    if full_name:
+        return full_name.strip()
+    return str(telegram_user_id)
 
 
 async def _send_public_message(

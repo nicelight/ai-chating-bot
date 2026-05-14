@@ -108,6 +108,34 @@
     "eligibility_checked": {
       "type": "boolean"
     },
+    "eligibility_karma_gate": {
+      "type": "string",
+      "enum": [
+        "karma_non_positive",
+        "positive_karma_high_risk",
+        "positive_karma_skipped",
+        "admin_exempt",
+        "bot_exempt",
+        "non_user_author_exempt",
+        "conversation_inactive"
+      ],
+      "description": "Diagnostic eligibility gate value used when deciding whether to run spam review."
+    },
+    "high_risk_signals": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "contains_url",
+          "contains_telegram_invite",
+          "repeated_same_text_by_author_within_10_min",
+          "contains_scam_keyword",
+          "mostly_non_cyrillic_latin"
+        ]
+      },
+      "description": "Diagnostic high-risk signals detected during spam review eligibility."
+    },
     "spam_probability": {
       "type": "number",
       "minimum": 0,

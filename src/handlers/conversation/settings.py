@@ -111,9 +111,7 @@ async def is_client_group_allowed(telegram_chat_id: int) -> bool:
             return await cursor.fetchone() is not None
     except aiosqlite.OperationalError as exc:
         if "no such table" in str(exc):
-            # Runtime initializes this table before polling; this keeps isolated
-            # unit tests and legacy pre-init helpers from touching project DB.
-            return True
+            return False
         raise
 
 

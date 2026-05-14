@@ -46,6 +46,8 @@ def make_spam_review_event(**overrides):
         "author_display_name": "Spam Author",
         "message_text_retained": True,
         "eligibility_checked": True,
+        "eligibility_karma_gate": "karma_non_positive",
+        "high_risk_signals": ("contains_url",),
         "spam_probability": 0.72,
         "model": "gpt-5.5",
         "outcome": "vote_started",
@@ -191,6 +193,21 @@ class SpamReviewEventValidationTests(unittest.TestCase):
         self.assertEqual(skipped.outcome, "skipped")
         self.assertEqual(failed.error_code, "E502_LLM_PROVIDER_ERROR")
 
+    def test_preserves_review_eligibility_diagnostics(self):
+        event = make_spam_review_event(
+            eligibility_karma_gate="positive_karma_high_risk",
+            high_risk_signals=(
+                "contains_scam_keyword",
+                "mostly_non_cyrillic_latin",
+            ),
+        )
+
+        self.assertEqual(event.eligibility_karma_gate, "positive_karma_high_risk")
+        self.assertEqual(
+            event.high_risk_signals,
+            ("contains_scam_keyword", "mostly_non_cyrillic_latin"),
+        )
+
     def test_requires_classifier_fields_for_reviewed_outcomes(self):
         for outcome in ("allowed", "vote_started", "auto_action_requested"):
             with self.subTest(outcome=outcome, field="spam_probability"):
@@ -211,6 +228,9 @@ class SpamReviewEventValidationTests(unittest.TestCase):
             {"author_display_name": "a" * 256},
             {"message_text_retained": "yes"},
             {"eligibility_checked": 1},
+            {"eligibility_karma_gate": "unknown"},
+            {"high_risk_signals": ("contains_url", "contains_url")},
+            {"high_risk_signals": ("unknown",)},
             {"spam_probability": -0.1},
             {"spam_probability": 1.1},
             {"model": ""},

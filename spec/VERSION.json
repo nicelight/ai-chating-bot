@@ -135,6 +135,11 @@
     },
     {
       "scope": "policies",
+      "type": "update",
+      "description": "Added Telegram user id 242849534 to the initial bot-owner allowlist."
+    },
+    {
+      "scope": "policies",
       "type": "add",
       "description": "Added narrow profanity moderation policy with 24-hour mute, -1 karma penalty, polite rules warning, and no profanity-driven message deletion."
     },
@@ -167,6 +172,21 @@
       "scope": "schemas",
       "type": "add",
       "description": "Added moderation_censure_enabled to GroupControlProfile with backward-compatible default-on semantics."
+    },
+    {
+      "scope": "api",
+      "type": "update",
+      "description": "Clarified allowed-client-group gating for non-public group operations and owner-only error reporting."
+    },
+    {
+      "scope": "schemas",
+      "type": "update",
+      "description": "Added participant_reputation to GroupControlProfile controlled slices."
+    },
+    {
+      "scope": "events",
+      "type": "update",
+      "description": "Added SpamReviewEvent eligibility karma gate and high-risk signal diagnostics."
     }
   ],
   "semver_policy": {

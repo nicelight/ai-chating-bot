@@ -69,6 +69,7 @@
             "conversation_assistant",
             "admin_control",
             "anti_spam",
+            "participant_reputation",
             "moderation"
         ]
       }

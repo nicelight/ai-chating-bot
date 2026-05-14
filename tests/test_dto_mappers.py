@@ -93,7 +93,13 @@ class GroupControlProfileMapperTests(unittest.TestCase):
         self.assertEqual(profile.id, f"telegram-group:{TELEGRAM_CHAT_ID}:control")
         self.assertEqual(
             profile.controlled_slices,
-            ("conversation_assistant", "admin_control", "anti_spam", "moderation"),
+            (
+                "conversation_assistant",
+                "admin_control",
+                "anti_spam",
+                "participant_reputation",
+                "moderation",
+            ),
         )
         self.assertTrue(profile.admin_policy.configuration_requires_admin)
         self.assertEqual(

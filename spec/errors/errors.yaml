@@ -9,6 +9,14 @@ errors:
     http: 403
     meaning: "The actor is not allowed to mutate group configuration."
 
+  E403_OWNER_REQUIRED:
+    http: 403
+    meaning: "The actor is not in the bot-owner allowlist for owner-only commands."
+
+  E403_CLIENT_GROUP_NOT_ALLOWED:
+    http: 403
+    meaning: "The Telegram group is not in the bot-owner managed allowed client group list."
+
   E403_VOTE_FORBIDDEN:
     http: 403
     meaning: "The actor is not allowed to vote in this spam vote session."

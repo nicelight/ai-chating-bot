@@ -255,6 +255,9 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(row, ("Client Group", "@client_group", USER_ID))
 
+    async def test_allowed_client_group_check_fails_closed_without_table(self):
+        self.assertFalse(await settings_module.is_client_group_allowed(CHAT_ID))
+
     async def test_assistant_call_limit_ignores_calls_older_than_two_hours(self):
         await database_module.initialize_db()
         group_id = await settings_module.get_or_create_group(CHAT_ID)
