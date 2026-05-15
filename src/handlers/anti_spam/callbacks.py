@@ -41,6 +41,7 @@ from src.slices.anti_spam.application.spam_vote_sessions import (
     SpamVoteSessionResult,
     cast_spam_vote,
 )
+from src.utils.logging_helpers import log_audit_event
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -654,7 +655,7 @@ def _emit(audit_sink: AuditSink | None, event: AuditEvent) -> None:
     if audit_sink is not None:
         audit_sink(event)
     else:
-        logger.info("L1.1 audit event %s", event)
+        log_audit_event(logger, event)
 
 
 __all__ = ["handle_spam_vote_callback", "process_spam_vote_callback", "router"]

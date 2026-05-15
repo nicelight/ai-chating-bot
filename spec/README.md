@@ -34,6 +34,8 @@ Read these first:
 | `spec/policies/model-output-policy.md` | Required strict JSON output contract for the cheap anti-spam classifier. |
 | `spec/policies/conversation-assistant-policy.md` | Stable conversation assistant rules, including text-only media visibility. |
 | `spec/policies/client-access-policy.md` | Stable owner allowlist and client group authorization rules. |
+| `spec/policies/observability-policy.md` | Stable terminal logging rules for normal and debug runtime operation. |
+| `spec/policies/runtime-resilience-policy.md` | Stable runtime retry rules for transient Telegram connectivity failures. |
 
 ## L1 Events
 

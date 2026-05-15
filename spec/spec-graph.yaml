@@ -43,6 +43,10 @@ nodes:
     path: spec/policies/conversation-assistant-policy.md
   - type: policy
     path: spec/policies/client-access-policy.md
+  - type: policy
+    path: spec/policies/observability-policy.md
+  - type: policy
+    path: spec/policies/runtime-resilience-policy.md
   - type: event
     path: spec/events/reputation-event.json
   - type: event
@@ -134,6 +138,30 @@ edges:
     type: constrains
   - from: spec/policies/client-access-policy.md
     to: spec/schemas/group-control-profile-core.json
+    type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/schemas/conversation-session-core.json
+    type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/schemas/group-control-profile-core.json
+    type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/schemas/participant-reputation-core.json
+    type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/schemas/spam-review-core.json
+    type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/schemas/spam-vote-session-core.json
+    type: constrains
+  - from: spec/policies/runtime-resilience-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/runtime-resilience-policy.md
+    to: spec/schemas/conversation-session-core.json
     type: constrains
   - from: spec/events/reputation-event.json
     to: spec/schemas/participant-reputation-core.json

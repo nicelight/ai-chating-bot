@@ -396,7 +396,12 @@ async def _handle_brigadier_trigger(
             pending_history=finalization.pending_history,
         )
         await reset_message_counter(group_id)
-        logger.info("Handled brigadier trigger chat_id=%s", message.chat.id)
+        logger.info(
+            'Handled brigadier trigger group="%s" from="%s" to="assistant" chat_id=%s',
+            _get_group_name(message),
+            _get_author_name(message),
+            message.chat.id,
+        )
     except Exception:
         logger.exception("Failed to handle brigadier trigger chat_id=%s", message.chat.id)
         notify_console("Error while handling brigadier trigger; check logs.", prefix=CONSOLE_PREFIX)
@@ -706,6 +711,12 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             history=finalization.history,
         )
         await reset_message_counter(group_id)
+        logger.info(
+            'Handled direct reply group="%s" from="%s" to="assistant" chat_id=%s',
+            _get_group_name(message),
+            author_name,
+            message.chat.id,
+        )
     except Exception:
         logger.exception("Failed to handle direct reply chat_id=%s", message.chat.id)
         notify_console("Error while handling direct reply; check logs.", prefix=CONSOLE_PREFIX)
@@ -855,7 +866,9 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
         author_id = _get_author_id(message)
         await remember_telegram_user(getattr(message, "from_user", None))
         logger.info(
-            "Group message received chat_id=%s user_id=%s msg_id=%s is_active=%s msg_count=%s period=%s",
+            'Group message received group="%s" from="%s" chat_id=%s user_id=%s msg_id=%s is_active=%s msg_count=%s period=%s',
+            _get_group_name(message),
+            _get_author_name(message),
             message.chat.id,
             author_id,
             message.message_id,
