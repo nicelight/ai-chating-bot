@@ -51,24 +51,87 @@ class OperatorConsoleFormatter(logging.Formatter):
     def __init__(self, *, use_color: bool) -> None:
         super().__init__()
         self.use_color = use_color
+        self._groups_by_chat_id: dict[int, str] = {}
+        self._spam_reasons_by_message: dict[tuple[int, int], str] = {}
 
     def format(self, record: logging.LogRecord) -> str:
         message = self._operator_message(record)
         if record.exc_info:
-            message = f"{message}; check logs for traceback"
+            message = f"{message}; traceback в файле логов"
+        timestamp = self.formatTime(record, "%H:%M:%S")
         level = self._styled(record.levelname.ljust(7), _LEVEL_COLORS.get(record.levelname))
         category = self._category(record, message)
         category = self._styled(category.ljust(7), _CATEGORY_COLORS.get(category))
-        return f"{level} {category} {message}"
+        return f"{timestamp} {level} {category} {message}"
 
     def _operator_message(self, record: logging.LogRecord) -> str:
         event = getattr(record, "audit_event", None)
         if isinstance(event, dict):
-            return summarize_audit_event(event)
+            self._remember_event_context(event)
+            return summarize_audit_event(
+                event,
+                group_name=self._group_for_event(event),
+                short_reason=self._spam_reason_for_event(event),
+            )
         message = record.getMessage()
+        self._remember_message_context(message)
         if "L1.1 audit event" in message:
-            return "Audit event recorded"
+            return "Аудит записан"
         return sanitize_console_message(_summarize_known_message(message))
+
+    def _remember_message_context(self, message: str) -> None:
+        group = _quoted_field(message, "group")
+        chat_id = _message_int_field(message, "chat_id")
+        if group and chat_id is not None:
+            self._groups_by_chat_id[chat_id] = group
+
+    def _remember_event_context(self, event: dict[str, object]) -> None:
+        group = _clean_display(event.get("group_title")) or _clean_display(
+            event.get("group_name")
+        )
+        chat_id = _int_value(event.get("telegram_chat_id"))
+        if group and chat_id is not None:
+            self._groups_by_chat_id[chat_id] = group
+
+        key = _event_message_key(event)
+        if key is None:
+            return
+        event_type = str(event.get("event_type", ""))
+        if event_type == "spam_review_completed":
+            reason = _review_reason(event)
+        elif event_type in {"spam_vote_resolved", "spam_vote_expired"}:
+            reason = _resolution_reason(event.get("resolution_reason")) or _label(
+                event.get("outcome")
+            )
+        else:
+            reason = None
+        if reason:
+            self._spam_reasons_by_message[key] = reason
+
+    def _group_for_event(self, event: dict[str, object]) -> str | None:
+        explicit = _clean_display(event.get("group_title")) or _clean_display(
+            event.get("group_name")
+        )
+        if explicit:
+            return explicit
+        chat_id = _int_value(event.get("telegram_chat_id"))
+        if chat_id is None:
+            return None
+        return self._groups_by_chat_id.get(chat_id)
+
+    def _spam_reason_for_event(self, event: dict[str, object]) -> str | None:
+        explicit = _clean_display(event.get("short_reason")) or _clean_display(
+            event.get("operator_reason")
+        )
+        if explicit:
+            return explicit
+        reason = _resolution_reason(event.get("resolution_reason"))
+        if reason:
+            return reason
+        key = _event_message_key(event)
+        if key is None:
+            return None
+        return self._spam_reasons_by_message.get(key)
 
     def _category(self, record: logging.LogRecord, message: str) -> str:
         event = getattr(record, "audit_event", None)
@@ -88,15 +151,23 @@ class OperatorConsoleFormatter(logging.Formatter):
             return "VOTE"
         if "anti_spam" in name or "anti-spam" in text or "spam" in text:
             return "SPAM"
-        if "moderation" in name or "moderation" in text:
+        if "антиспам" in text or "спам" in text:
+            return "SPAM"
+        if "moderation" in name or "moderation" in text or "модерац" in text:
             return "MOD"
-        if "reputation" in name or "reputation" in text:
+        if "reputation" in name or "reputation" in text or "репутац" in text:
             return "REPUTE"
-        if "conversation" in name or "group message" in text or "assistant" in text:
+        if (
+            "conversation" in name
+            or "group message" in text
+            or "assistant" in text
+            or "ассистент" in text
+            or "сообщение в группе" in text
+        ):
             return "CHAT"
-        if "history" in name or "history" in text:
+        if "history" in name or "history" in text or "истори" in text:
             return "HISTORY"
-        if "main" in name or "bot" in text or "bootstrap" in text:
+        if "main" in name or "bot" in text or "бот" in text or "bootstrap" in text:
             return "BOT"
         return "LOG"
 
@@ -135,17 +206,22 @@ def log_audit_event(
     logger.log(level, "L1.1 audit event %s", event, extra={"audit_event": event})
 
 
-def summarize_audit_event(event: dict[str, object]) -> str:
+def summarize_audit_event(
+    event: dict[str, object],
+    *,
+    group_name: str | None = None,
+    short_reason: str | None = None,
+) -> str:
     """Return a compact, non-sensitive operator summary for an audit event."""
     event_type = str(event.get("event_type", "audit_event"))
     if event_type == "spam_review_completed":
-        parts = [f"Spam review: {_label(event.get('outcome'))}"]
+        parts = [f"Спам-проверка{_group_suffix(group_name)}: {_label(event.get('outcome'))}"]
         author = _clean_display(event.get("author_display_name"))
         if author:
-            parts.append(f"for {author}")
+            parts.append(f"для {author}")
         probability = _probability(event.get("spam_probability"))
         if probability is not None:
-            parts.append(f"({probability}% spam)")
+            parts.append(f"({probability}% спам)")
         if event.get("error_code"):
             parts.append(f"- {_failure_reason(event.get('error_code'))}")
         return " ".join(parts)
@@ -157,30 +233,27 @@ def summarize_audit_event(event: dict[str, object]) -> str:
         "spam_vote_resolved",
         "spam_vote_expired",
     }:
-        verb = {
-            "spam_vote_started": "started",
-            "spam_vote_recorded": "recorded",
-            "spam_vote_rejected": "rejected",
-            "spam_vote_resolved": "resolved",
-            "spam_vote_expired": "expired",
-        }.get(event_type, "updated")
         counts = _vote_counts(event)
-        detail = _label(event.get("outcome"))
-        return f"Spam vote {verb}: {detail}{counts}"
+        prefix = f"Голосование по спаму{_group_suffix(group_name)}"
+        if event_type == "spam_vote_recorded":
+            return f"{prefix}: {counts or _label(event.get('outcome'))}"
+        if event_type == "spam_vote_started":
+            suffix = f" ({counts})" if counts else ""
+            return f"{prefix}: начато{suffix}"
+        if event_type == "spam_vote_rejected":
+            suffix = f" ({counts})" if counts else ""
+            return f"{prefix}: голос отклонен - {_label(event.get('outcome'))}{suffix}"
+        if event_type == "spam_vote_resolved":
+            suffix = f" ({counts})" if counts else ""
+            reason = short_reason or _label(event.get("outcome"))
+            return f"{prefix}: решено - {reason}{suffix}"
+        if event_type == "spam_vote_expired":
+            suffix = f" ({counts})" if counts else ""
+            return f"{prefix}: истекло время{suffix}"
+        return f"{prefix}: обновлено"
 
     if event_type in {"spam_action_attempted", "moderation_action_attempted"}:
-        action = _label(event.get("action"))
-        status = _label(event.get("status"))
-        reason = _failure_reason(event.get("error_code"))
-        prefix = "Moderation action"
-        if event_type == "spam_action_attempted":
-            prefix = "Spam moderation action"
-        message = f"{prefix}: {action} {status}"
-        if reason != "provider error":
-            message = f"{message} - {reason}"
-        elif str(event.get("status", "")).startswith("failed_"):
-            message = f"{message} - {reason}"
-        return message
+        return _spam_action_summary(event, group_name=group_name, short_reason=short_reason)
 
     if event_type in {
         "reply_thanks_processed",
@@ -194,10 +267,10 @@ def summarize_audit_event(event: dict[str, object]) -> str:
         delta = ""
         if isinstance(karma_delta, int):
             sign = "+" if karma_delta > 0 else ""
-            delta = f" ({sign}{karma_delta} karma)"
-        return f"Reputation change: {outcome}{delta}"
+            delta = f" ({sign}{karma_delta} карма)"
+        return f"Репутация: {outcome}{delta}"
 
-    return f"Audit event recorded: {_label(event_type)}"
+    return f"Аудит записан: {_label(event_type)}"
 
 
 def sanitize_console_message(message: str) -> str:
@@ -208,94 +281,195 @@ def sanitize_console_message(message: str) -> str:
     sanitized = _SPACES_RE.sub(" ", sanitized)
     sanitized = re.sub(r"\s+([,;:])", r"\1", sanitized)
     sanitized = sanitized.strip(" ,")
-    return sanitized or "Runtime event recorded"
+    return sanitized or "Событие выполнения записано"
 
 
 def _summarize_known_message(message: str) -> str:
     if message.startswith("Starting bot runtime"):
-        return "Bot starting"
+        return "Бот запускается"
     if message.startswith("Update id=") and " is handled" in message:
-        return "Telegram update handled"
+        return "Обновление Telegram обработано"
     if message.startswith("Update id=") and " is not handled" in message:
-        return "Telegram update skipped"
+        return "Обновление Telegram пропущено"
     if message.startswith("Telegram runtime connection failed"):
         retry_delay = _retry_delay(message)
-        suffix = f"; retrying in {retry_delay}s" if retry_delay else "; retrying"
-        return f"Telegram connection unavailable{suffix}"
+        suffix = f"; повтор через {retry_delay}с" if retry_delay else "; повтор"
+        return f"Telegram недоступен{suffix}"
     if message.startswith("Telegram runtime stopped after connectivity was restored"):
-        return "Telegram runtime stopped after reconnect"
+        return "Telegram восстановлен; опрос остановлен"
     if message.startswith("Fatal error during bot runtime"):
-        return "Fatal runtime error"
+        return "Критическая ошибка бота"
     if message.startswith("Bot stopped by user"):
-        return "Bot stopped by user"
+        return "Бот остановлен пользователем"
     if message.startswith("Dumping history for chats"):
-        return "Saving chat history snapshots"
+        return "Сохраняю снимки истории чатов"
     if message.startswith("Group message received"):
-        parts = ["Group message observed"]
+        parts = ["Сообщение в группе"]
         author = _quoted_field(message, "from")
         group = _quoted_field(message, "group")
         if author:
-            parts.append(f"from {author}")
+            parts.append(f"от {author}")
         if group:
-            parts.append(f"in {group}")
+            parts.append(f"в {group}")
         counter = _message_counter(message)
         if counter:
             parts.append(counter)
         return " ".join(parts)
     if message.startswith("Appended message to history"):
-        return "Group message added to conversation history"
+        return "Сообщение добавлено в историю диалога"
     if message.startswith("Still in pause window"):
-        return "Assistant response waiting for more group activity"
+        return "Ответ ассистента ждет паузу в группе"
     if message.startswith("Start inactivity timer"):
-        return "Assistant response timer started"
+        return "Таймер ответа ассистента запущен"
     if message.startswith("Sent AI response"):
-        return "Assistant response sent"
+        return "Ответ ассистента отправлен"
     if message.startswith("Handled direct reply"):
-        return _assistant_flow_summary(message, "Assistant handled direct reply")
+        return _assistant_flow_summary(message, "Ассистент обработал прямой ответ")
     if message.startswith("LLM chose no reply"):
-        return "Assistant response suppressed by model"
+        return "Ассистент не ответил по решению модели"
     if message.startswith("New activity detected"):
-        return "Assistant response suppressed by newer activity"
+        return "Ответ ассистента отменен: есть новые сообщения"
     if message.startswith("No pending history"):
-        return "Assistant response suppressed: no pending history"
+        return "Ответ ассистента отменен: нет истории"
     if message.startswith("LLM returned no response"):
-        return "Assistant request returned no response"
+        return "VoidAI не вернул ответ ассистенту"
     if message.startswith("Assistant call blocked"):
-        return "Assistant request suppressed by call limit"
+        return "Запрос ассистента пропущен: лимит вызовов"
     if message.startswith("Anti-spam stopped"):
-        return "Anti-spam stopped message flow"
+        return "Антиспам остановил обработку сообщения"
     if message.startswith("Anti-spam background job tick failed"):
-        return "Anti-spam background job failed"
+        return "Фоновая задача антиспама завершилась с ошибкой"
     if message.startswith("Anti-spam background jobs stopped"):
-        return "Anti-spam background jobs stopped"
+        return "Фоновые задачи антиспама остановлены"
     if message.startswith("Processed reputation reaction"):
-        return "Reputation change recorded"
+        return "Репутация: реакция обработана"
     if message.startswith("Reputation signal handled"):
-        return "Reputation change recorded"
+        return "Репутация: сигнал обработан"
     if message.startswith("Sending prompt to VoidAI API"):
         group = _quoted_field(message, "group")
-        suffix = f" for {group}" if group else ""
-        return f"\t\t\tSending PROMPT to VoidAI{suffix}"
+        suffix = f" для {group}" if group else ""
+        return f"\t\t\tSending PROMPT в VoidAI{suffix}"
     if message.startswith("Handled brigadier trigger"):
-        return _assistant_flow_summary(message, "Assistant handled brigadier trigger")
+        return _assistant_flow_summary(message, "Ассистент обработал вызов бригадира")
     if message.startswith("Error from VoidAI API"):
-        return "VoidAI API returned an error"
+        return "VoidAI вернул ошибку"
     if message.startswith("An exception occurred while contacting VoidAI API"):
-        return "VoidAI API request failed"
+        return "Запрос к VoidAI завершился с ошибкой"
     if message.startswith("VOIDAI_SPAM_MODEL is not configured"):
-        return "Spam classifier model not configured; using primary model"
+        return "Модель спам-классификатора не задана; используется основная"
     if message.startswith("Spam classifier provider failed"):
-        return "Spam classifier provider failed"
+        return "Провайдер спам-классификатора упал"
     if message.startswith("Spam classifier failed"):
-        return "Spam classifier failed"
+        return "Спам-классификатор завершился с ошибкой"
     if message.startswith("Failed to write final prompt log"):
-        return "Failed to write final prompt log"
+        return "Не удалось записать финальный промпт"
+    if message.startswith("Failed to configure file logging"):
+        return "Не удалось настроить файловый лог"
+    if message.startswith("Failed to write boot banner"):
+        return "Не удалось записать отметку запуска в файл логов"
     return message
+
+
+_RU_LABELS = {
+    "allowed": "разрешено",
+    "allow": "разрешено",
+    "already_satisfied": "уже выполнено",
+    "auto_action_requested": "авто-модерация",
+    "ban_author": "бан автора",
+    "classifier_failed": "классификатор ошибся",
+    "delete_reviewed_message": "удаление проверяемого сообщения",
+    "delete_voting_message": "удаление сообщения голосования",
+    "duplicate_event": "дубль",
+    "expired": "истекло время",
+    "failed_missing_permissions": "нет прав",
+    "failed_provider_error": "ошибка Telegram",
+    "karma_decremented": "карма уменьшена",
+    "karma_incremented": "карма увеличена",
+    "not_spam": "не спам",
+    "privileged_vote": "голос администратора",
+    "provider_error": "ошибка провайдера",
+    "rejected_author_vote": "автор не может голосовать",
+    "rejected_closed_session": "голосование закрыто",
+    "resolved_not_spam": "не спам",
+    "resolved_spam": "спам",
+    "send_apology": "отправка извинения",
+    "send_missing_permission_warning": "предупреждение о правах",
+    "send_warning": "предупреждение",
+    "spam": "спам",
+    "succeeded": "успешно",
+    "timeout": "таймаут",
+    "vote_accepted": "голос принят",
+    "vote_already_started": "уже начато",
+    "vote_changed": "голос изменен",
+    "vote_started": "голосование начато",
+    "vote_threshold": "порог голосов",
+}
 
 
 def _label(value: object) -> str:
     text = "unknown" if value is None else str(value)
-    return text.replace("_", " ").strip() or "unknown"
+    normalized = text.strip()
+    if not normalized:
+        return "неизвестно"
+    return _RU_LABELS.get(normalized, normalized.replace("_", " "))
+
+
+def _spam_action_summary(
+    event: dict[str, object],
+    *,
+    group_name: str | None,
+    short_reason: str | None,
+) -> str:
+    action = str(event.get("action", ""))
+    status = str(event.get("status", ""))
+    group = _group_suffix(group_name)
+    failure = _failure_reason(event.get("error_code"))
+
+    if action == "delete_voting_message":
+        if status.startswith("failed_"):
+            return f"Спам: не удалось удалить сообщение голосования{group} - {failure}"
+        if status == "already_satisfied":
+            return f"Спам: сообщение голосования уже удалено{group}"
+        return f"Спам: удалено сообщение голосования{group}"
+
+    if action == "delete_reviewed_message":
+        if status.startswith("failed_"):
+            return f"Спам: не удалось удалить проверяемое сообщение{group} - {failure}"
+        if status == "already_satisfied":
+            return f"Спам: проверяемое сообщение уже удалено{group}"
+        return f"Спам: удалено проверяемое сообщение{group}"
+
+    if action == "ban_author":
+        if status.startswith("failed_"):
+            return f"Спамер не забанен{group}: {failure}"
+        reason = short_reason or "спам"
+        return f"Спамер забанен{group} по причине: {reason}"
+
+    if action == "send_warning":
+        if status.startswith("failed_"):
+            return f"Спам: не удалось отправить предупреждение{group} - {failure}"
+        if status == "already_satisfied":
+            return f"Спам: предупреждение уже отправлено{group}"
+        return f"Спам: предупреждение отправлено{group}"
+
+    if action == "send_apology":
+        if status.startswith("failed_"):
+            return f"Спам: не удалось отправить извинение{group} - {failure}"
+        return f"Спам: извинение отправлено{group}"
+
+    if action == "send_missing_permission_warning":
+        if status.startswith("failed_"):
+            return f"Спам: не удалось сообщить о нехватке прав{group} - {failure}"
+        return f"Спам: отправлено предупреждение о нехватке прав{group}"
+
+    if status.startswith("failed_"):
+        return f"Модерация: {_label(action)}{group} - {failure}"
+    return f"Модерация: {_label(action)}{group}"
+
+
+def _group_suffix(group_name: str | None) -> str:
+    group = _clean_display(group_name)
+    return f" в {group}" if group else " в группе"
 
 
 def _quoted_field(message: str, field: str) -> str | None:
@@ -314,7 +488,7 @@ def _message_counter(message: str) -> str:
     if count_match and period_match:
         parts.append(f"({count_match.group(1)}/{period_match.group(1)})")
     if active_match:
-        parts.append("active" if active_match.group(1) == "True" else "inactive")
+        parts.append("активно" if active_match.group(1) == "True" else "неактивно")
     return " ".join(parts)
 
 
@@ -324,12 +498,16 @@ def _assistant_flow_summary(message: str, fallback: str) -> str:
     target = _quoted_field(message, "to")
     group = _quoted_field(message, "group")
     if author:
-        parts.append(f"from {author}")
+        parts.append(f"от {author}")
     if target:
-        parts.append(f"to {target}")
+        parts.append(f"для {_assistant_target_label(target)}")
     if group:
-        parts.append(f"in {group}")
+        parts.append(f"в {group}")
     return " ".join(parts)
+
+
+def _assistant_target_label(target: str) -> str:
+    return "бота" if target == "assistant" else target
 
 
 def _retry_delay(message: str) -> str | None:
@@ -358,19 +536,68 @@ def _vote_counts(event: dict[str, object]) -> str:
     spam_count = event.get("spam_count")
     not_spam_count = event.get("not_spam_count")
     if isinstance(spam_count, int) and isinstance(not_spam_count, int):
-        return f" ({spam_count} spam, {not_spam_count} not spam)"
+        return f"{spam_count} спам, {not_spam_count} не спам"
     return ""
 
 
 def _failure_reason(value: object) -> str:
     text = str(value or "").casefold()
     if "permission" in text:
-        return "missing permissions"
+        return "нет прав"
     if "provider" in text:
-        return "provider error"
+        return "ошибка Telegram"
     if text:
         return _label(value)
-    return "provider error"
+    return "ошибка Telegram"
+
+
+def _message_int_field(message: str, field: str) -> int | None:
+    match = re.search(rf"\b{re.escape(field)}=(-?[0-9]+)", message)
+    if not match:
+        return None
+    return _int_value(match.group(1))
+
+
+def _int_value(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _event_message_key(event: dict[str, object]) -> tuple[int, int] | None:
+    chat_id = _int_value(event.get("telegram_chat_id"))
+    message_id = _int_value(event.get("telegram_message_id"))
+    if message_id is None:
+        message_id = _int_value(event.get("target_message_id"))
+    if chat_id is None or message_id is None:
+        return None
+    return (chat_id, message_id)
+
+
+def _review_reason(event: dict[str, object]) -> str | None:
+    reason = _clean_display(event.get("short_reason"))
+    if reason:
+        return reason
+    probability = _probability(event.get("spam_probability"))
+    if probability is not None:
+        return f"вероятность спама {probability}%"
+    signals = event.get("high_risk_signals")
+    if isinstance(signals, (list, tuple)) and signals:
+        return f"риск: {_label(signals[0])}"
+    return None
+
+
+def _resolution_reason(value: object) -> str | None:
+    if value is None:
+        return None
+    return _label(value)
 
 
 def notify_console(message: str, prefix: str = "Bot") -> None:

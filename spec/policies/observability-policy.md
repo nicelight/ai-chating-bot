@@ -23,6 +23,8 @@ detailed Telegram ids, model/provider ids, and other correlation identifiers.
 When debug mode is not active, terminal output must be compact and
 human-readable for an operator watching the bot process.
 
+Every normal-mode terminal log line must start with a human-readable timestamp.
+
 If the terminal supports ANSI color, normal output should use restrained color
 to distinguish levels and major action categories. Lack of ANSI support must
 not make the output unreadable.
@@ -37,6 +39,11 @@ Normal terminal output may include non-sensitive summaries, group names,
 participant display names, action names, verdict labels, probabilities, counts,
 and high-level failure reasons when they help the operator understand what the
 bot is doing.
+
+Normal terminal summaries should be written in Russian for the human-readable
+message text. Anti-spam vote and moderation summaries should prefer concise
+phrasing that names the affected group when known and avoids filler words such
+as generic "action succeeded" text.
 
 ## Major Actions
 
