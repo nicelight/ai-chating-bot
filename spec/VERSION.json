@@ -201,7 +201,7 @@
     {
       "scope": "policies",
       "type": "add",
-      "description": "Added daily electronics quiz policy with 10-minute voting, global knowledge crumbs, and every 10 crumbs granting +1 karma."
+      "description": "Added daily quiz policy with 10-minute voting, global knowledge crumbs, and every 10 crumbs granting +1 karma."
     },
     {
       "scope": "api",
@@ -227,6 +227,16 @@
       "scope": "policies",
       "type": "update",
       "description": "Specified quiz on/off toggle, manual quiz launch, and group thematic hints for question generation."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Updated daily quiz generation to use a topic-neutral system prompt, 5 answer options, optional thematic content, and winner display on close."
+    },
+    {
+      "scope": "api",
+      "type": "update",
+      "description": "Expanded daily quiz callback choice_index to support 5 answer options."
     }
   ],
   "semver_policy": {

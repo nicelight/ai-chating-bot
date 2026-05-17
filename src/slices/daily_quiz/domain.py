@@ -1,4 +1,4 @@
-"""Domain contracts for daily electronics quizzes."""
+"""Domain contracts for daily quizzes."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ class DailyQuizQuestion:
     knowledge_text: str
 
     def __post_init__(self) -> None:
-        if not 2 <= len(self.options) <= 4:
-            raise ValueError("quiz question must have 2..4 options")
+        if not 4 <= len(self.options) <= 5:
+            raise ValueError("quiz question must have 4 or 5 options")
         if not 0 <= self.correct_option_index < len(self.options):
             raise ValueError("correct_option_index must point to an option")
         if not self.question.strip():

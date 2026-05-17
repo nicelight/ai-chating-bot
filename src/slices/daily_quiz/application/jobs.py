@@ -1,4 +1,4 @@
-"""Background jobs for daily electronics quizzes."""
+"""Background jobs for daily quizzes."""
 
 from __future__ import annotations
 
@@ -189,11 +189,16 @@ async def _close_quiz(
     now: datetime,
 ) -> None:
     result = await repo.close_session_and_award(session.session_key, closed_at=now)
+    winner_names = await _resolve_quiz_winner_names(
+        bot,
+        telegram_chat_id=session.telegram_chat_id,
+        user_ids=result.awarded_user_ids,
+    )
     try:
         await bot.edit_message_text(
             chat_id=session.telegram_chat_id,
             message_id=session.quiz_message_id,
-            text=_format_closed_quiz_message(session, len(result.awarded_user_ids)),
+            text=_format_closed_quiz_message(session, winner_names),
             reply_markup=None,
         )
     except Exception:
@@ -206,7 +211,7 @@ async def _close_quiz(
 
 def _format_quiz_message(question: DailyQuizQuestion) -> str:
     lines = [
-        "Ежедневная викторина по электронике",
+        "Ежедневная викторина",
         "",
         question.question,
         "",
@@ -220,9 +225,10 @@ def _format_quiz_message(question: DailyQuizQuestion) -> str:
 
 def _format_closed_quiz_message(
     session: DailyQuizSession,
-    awarded_count: int,
+    winner_names: tuple[str, ...],
 ) -> str:
     correct_letter = chr(ord("A") + session.question.correct_option_index)
+    winners_text = ", ".join(winner_names) if winner_names else "никто"
     return "\n".join(
         [
             "Викторина завершена",
@@ -234,9 +240,48 @@ def _format_closed_quiz_message(
             "",
             f"Крупица знаний: {session.question.knowledge_text}",
             "",
-            f"Крупицу знаний получили: {awarded_count}.",
+            f"Крупицу знаний получили: {winners_text}.",
         ]
     )
+
+
+async def _resolve_quiz_winner_names(
+    bot: Any,
+    *,
+    telegram_chat_id: int,
+    user_ids: tuple[int, ...],
+) -> tuple[str, ...]:
+    names: list[str] = []
+    for user_id in user_ids:
+        names.append(await _resolve_quiz_winner_name(bot, telegram_chat_id, user_id))
+    return tuple(names)
+
+
+async def _resolve_quiz_winner_name(
+    bot: Any,
+    telegram_chat_id: int,
+    user_id: int,
+) -> str:
+    try:
+        member = await bot.get_chat_member(telegram_chat_id, user_id)
+    except Exception:
+        logger.exception(
+            "Failed to resolve daily quiz winner name chat_id=%s user_id=%s",
+            telegram_chat_id,
+            user_id,
+        )
+        return f"user {user_id}"
+    user = getattr(member, "user", None)
+    username = str(getattr(user, "username", "") or "").strip()
+    if username:
+        return username if username.startswith("@") else f"@{username}"
+    full_name = str(getattr(user, "full_name", "") or "").strip()
+    if full_name:
+        return full_name
+    first_name = str(getattr(user, "first_name", "") or "").strip()
+    last_name = str(getattr(user, "last_name", "") or "").strip()
+    name = " ".join(part for part in (first_name, last_name) if part)
+    return name or f"user {user_id}"
 
 
 def _as_utc(value: datetime) -> datetime:

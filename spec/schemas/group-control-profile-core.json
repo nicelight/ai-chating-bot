@@ -149,7 +149,7 @@
     },
     "daily_quiz_enabled": {
       "type": "boolean",
-      "description": "Whether the scheduled daily electronics quiz is enabled for the group. Absence means enabled for backward compatibility."
+      "description": "Whether the scheduled daily quiz is enabled for the group. Absence means enabled for backward compatibility."
     },
     "daily_quiz_thematic": {
       "type": [
@@ -158,7 +158,7 @@
       ],
       "minLength": 1,
       "maxLength": 512,
-      "description": "Optional admin-configured thematic hint used for daily quiz question generation. Null means the default electronics scope is used."
+      "description": "Optional admin-configured thematic hint used for daily quiz question generation. Null means the question may be about any subject."
     }
   }
 }

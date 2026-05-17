@@ -11,7 +11,7 @@ _SESSION_KEY_RE = re.compile(
     r"^telegram-group:(?P<chat_id>-?[0-9]+):quiz-message:(?P<message_id>[1-9][0-9]*):daily-quiz$"
 )
 _CALLBACK_DATA_RE = re.compile(
-    r"^quiz:(?P<chat_id>-?[0-9]+):(?P<message_id>[1-9][0-9]*):(?P<choice>[0-3])$"
+    r"^quiz:(?P<chat_id>-?[0-9]+):(?P<message_id>[1-9][0-9]*):(?P<choice>[0-4])$"
 )
 
 
@@ -33,8 +33,8 @@ def quiz_session_key(telegram_chat_id: int, quiz_message_id: int) -> str:
 
 
 def create_quiz_keyboard(session_key: str, option_count: int) -> InlineKeyboardMarkup:
-    if not 2 <= option_count <= 4:
-        raise ValueError("option_count must be between 2 and 4")
+    if option_count != 5:
+        raise ValueError("option_count must be exactly 5")
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -49,8 +49,8 @@ def create_quiz_keyboard(session_key: str, option_count: int) -> InlineKeyboardM
 
 
 def make_quiz_callback_data(session_key: str, choice_index: int) -> str:
-    if not 0 <= choice_index <= 3:
-        raise ValueError("choice_index must be between 0 and 3")
+    if not 0 <= choice_index <= 4:
+        raise ValueError("choice_index must be between 0 and 4")
     chat_id, message_id = _parse_session_key(session_key)
     return f"quiz:{chat_id}:{message_id}:{choice_index}"
 

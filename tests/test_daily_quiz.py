@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -13,11 +14,16 @@ os.environ.setdefault("VOIDAI_API_KEY", "test-voidai-key")
 
 import src.config as config_module
 import src.database.database as database_module
+import src.slices.daily_quiz.application.question_generator as question_generator_module
 import src.slices.daily_quiz.infrastructure.quiz_repository as quiz_repo_module
 from src.database.database import initialize_db
 from src.handlers.daily_quiz.callbacks import process_daily_quiz_callback
+from src.infrastructure.voidai_api import VoidAIProviderError
 from src.infrastructure.telegram.quiz import make_quiz_callback_data, quiz_session_key
 from src.slices.daily_quiz.application.jobs import run_daily_quiz_once, send_daily_quiz_now
+from src.slices.daily_quiz.application.question_generator import (
+    generate_daily_quiz_question,
+)
 from src.slices.daily_quiz.domain import DailyQuizQuestion
 from src.slices.daily_quiz.infrastructure.quiz_repository import DailyQuizRepository
 
@@ -32,6 +38,7 @@ class FakeBot:
         self.edited_reply_markup = []
         self.edited_texts = []
         self.next_message_id = 700
+        self.members = {}
 
     async def send_message(self, chat_id, text, **kwargs):
         self.sent_messages.append((chat_id, text, kwargs))
@@ -43,6 +50,13 @@ class FakeBot:
 
     async def edit_message_text(self, **kwargs):
         self.edited_texts.append(kwargs)
+
+    async def get_chat_member(self, chat_id, user_id):
+        user = self.members.get(
+            user_id,
+            SimpleNamespace(id=user_id, username=None, full_name=f"User {user_id}"),
+        )
+        return SimpleNamespace(user=user)
 
 
 class FakeCallback:
@@ -67,6 +81,7 @@ def quiz_question():
             "Из-за снижения теплового шума резисторов",
             "Из-за насыщения выходного каскада",
             "Из-за роста емкости питания",
+            "Из-за уменьшения паразитной индуктивности дорожек",
         ),
         correct_option_index=0,
         knowledge_text="Для высокоомных входов токи утечки по плате могут стать частью схемы.",
@@ -159,7 +174,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(len(bot.sent_messages), 1)
-        self.assertIn("Ежедневная викторина по электронике", bot.sent_messages[0][1])
+        self.assertIn("Ежедневная викторина", bot.sent_messages[0][1])
         self.assertEqual(len(bot.edited_reply_markup), 1)
         session = await self.repo.get_session(quiz_session_key(CHAT_ID, 701))
         self.assertIsNotNone(session)
@@ -248,6 +263,110 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.crumbs_by_user_id[42], 10)
         crumbs = await self.repo.get_knowledge_crumbs({42})
         self.assertEqual(crumbs[42], 10)
+
+    async def test_run_once_closes_quiz_with_winner_names(self):
+        session = await self.create_session(closes_at=NOW)
+        await self.repo.record_vote(
+            session_key=session.session_key,
+            voter_telegram_user_id=42,
+            choice_index=0,
+            voted_at=NOW,
+        )
+        await self.repo.record_vote(
+            session_key=session.session_key,
+            voter_telegram_user_id=43,
+            choice_index=1,
+            voted_at=NOW,
+        )
+        bot = FakeBot()
+        bot.members[42] = SimpleNamespace(
+            id=42,
+            username="winner",
+            full_name="Winner Name",
+        )
+
+        await run_daily_quiz_once(bot, repository=self.repo, now=NOW)
+
+        self.assertEqual(len(bot.edited_texts), 1)
+        self.assertIn("Крупицу знаний получили: @winner.", bot.edited_texts[0]["text"])
+
+    async def test_question_generator_uses_neutral_prompt_and_five_options(self):
+        payload = {
+            "question": "Какой вывод следует из условия?",
+            "options": ["A", "B", "C", "D", "E"],
+            "correct_option_index": 4,
+            "knowledge_text": "Короткое объяснение.",
+        }
+
+        with patch.object(
+            question_generator_module,
+            "get_chat_completion",
+            AsyncMock(return_value=json.dumps(payload)),
+        ) as completion:
+            question = await generate_daily_quiz_question()
+
+        kwargs = completion.await_args.kwargs
+        self.assertNotIn("электрон", kwargs["system_prompt"].lower())
+        self.assertIn("5 вариантами ответа", kwargs["content"])
+        self.assertIn("любую тему", kwargs["content"])
+        self.assertEqual(len(question.options), 5)
+        self.assertEqual(question.correct_option_index, 4)
+
+    async def test_question_generator_adds_thematic_to_content_only(self):
+        payload = {
+            "question": "Какой режим работы корректен?",
+            "options": ["A", "B", "C", "D", "E"],
+            "correct_option_index": 0,
+            "knowledge_text": "Короткое объяснение.",
+        }
+
+        with patch.object(
+            question_generator_module,
+            "get_chat_completion",
+            AsyncMock(return_value=json.dumps(payload)),
+        ) as completion:
+            await generate_daily_quiz_question(thematic="Arduino таймеры")
+
+        kwargs = completion.await_args.kwargs
+        self.assertNotIn("Arduino таймеры", kwargs["system_prompt"])
+        self.assertIn("Тематика сегодняшнего вопроса: Arduino таймеры", kwargs["content"])
+
+    async def test_question_generator_rejects_legacy_four_option_payload(self):
+        payload = {
+            "question": "Какой режим работы корректен?",
+            "options": ["A", "B", "C", "D"],
+            "correct_option_index": 0,
+            "knowledge_text": "Короткое объяснение.",
+        }
+
+        with patch.object(
+            question_generator_module,
+            "get_chat_completion",
+            AsyncMock(return_value=json.dumps(payload)),
+        ):
+            with self.assertRaises(VoidAIProviderError):
+                await generate_daily_quiz_question()
+
+    async def test_repository_can_load_legacy_four_option_session(self):
+        legacy_question = DailyQuizQuestion(
+            question="Старый вопрос",
+            options=("A", "B", "C", "D"),
+            correct_option_index=1,
+            knowledge_text="Старое объяснение.",
+        )
+
+        session = await self.repo.create_session(
+            session_key=quiz_session_key(CHAT_ID, 702),
+            telegram_chat_id=CHAT_ID,
+            quiz_message_id=702,
+            question=legacy_question,
+            created_at=NOW,
+            closes_at=NOW,
+        )
+
+        loaded = await self.repo.get_session(session.session_key)
+        self.assertIsNotNone(loaded)
+        self.assertEqual(len(loaded.question.options), 4)
 
 
 if __name__ == "__main__":

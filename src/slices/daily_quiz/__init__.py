@@ -1,1 +1,1 @@
-"""Daily electronics quiz slice."""
+"""Daily quiz slice."""

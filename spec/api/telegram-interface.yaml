@@ -877,7 +877,7 @@ components:
         choice_index:
           type: integer
           minimum: 0
-          maximum: 3
+          maximum: 4
 
     DailyQuizCallbackResult:
       type: object

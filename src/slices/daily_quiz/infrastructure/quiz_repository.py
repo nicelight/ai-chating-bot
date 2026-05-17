@@ -1,4 +1,4 @@
-"""SQLite repository for daily electronics quizzes."""
+"""SQLite repository for daily quizzes."""
 
 from __future__ import annotations
 

@@ -3,7 +3,7 @@
 ## Scope
 
 The daily quiz is a lightweight community-learning feature for Telegram groups.
-It asks one non-trivial electronics question per active allowed group per day.
+It asks one non-trivial question per active allowed group per day.
 
 ## Activation
 
@@ -30,12 +30,18 @@ The quiz question is generated through the configured strong quiz model
 Group admins may set a thematic hint with `/victorinathematic <text>`. If the
 command has no text, the bot replies with the current thematic hint. The hint is
 stored per group and is included in scheduled and manual quiz generation. An
-empty hint means the default electronics scope is used.
+empty hint means the question may be about any subject.
 
-The model must return one electronics question, 2-4 answer options, exactly one
-correct answer index, and a short "knowledge crumb" explanation. Questions
-should test practical understanding rather than rare trivia and should not be
-easy to answer by searching the exact wording.
+The system prompt must only instruct the model to create one non-trivial
+question that is hard to answer quickly through a search engine. The question
+subject belongs to the user prompt/content, not to the system prompt.
+
+The model must return one question, exactly 5 answer options, exactly one
+correct answer index, and a short "knowledge crumb" explanation. If a thematic
+hint is set, the question should follow that hint. If no hint is set, the
+question may be about any subject. Questions should test understanding rather
+than rare trivia and should not be easy to answer by searching the exact
+wording.
 
 If the provider fails or returns an invalid payload, that day's quiz may be
 skipped for the group rather than publishing an unsafe or malformed question.
@@ -47,8 +53,9 @@ minutes to vote. A participant may update their answer while the quiz is active;
 the last stored answer is used when the quiz closes.
 
 After the 10-minute window, the bot closes the quiz, removes the active voting
-keyboard, publishes the correct answer and the knowledge crumb text, and awards
-participants who selected the correct option.
+keyboard, publishes the correct answer, the knowledge crumb text, and the
+usernames or display names of participants who selected the correct option.
+Those participants receive the award.
 
 ## Knowledge Crumbs And Rating
 

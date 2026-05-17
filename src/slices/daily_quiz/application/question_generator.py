@@ -1,4 +1,4 @@
-"""LLM-backed electronics quiz question generation."""
+"""LLM-backed quiz question generation."""
 
 from __future__ import annotations
 
@@ -11,24 +11,23 @@ from src.slices.daily_quiz.domain import DailyQuizQuestion
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """Ты составляешь ежедневную викторину для Telegram-чата инженеров.
-Нужен один непростой вопрос по электронике: схемотехника, аналоговая техника,
-измерения, компоненты, питание, ЭМС, микроконтроллерная периферия.
+SYSTEM_PROMPT = """Ты составляешь ежедневную викторину для Telegram-чата.
+Нужен один непростой вопрос.
 Вопрос должен быть таким, чтобы его было сложно просто нагуглить дословно.
 Не делай вопрос на знание редкого факта; проверяй понимание и практическое мышление.
 Верни строго JSON без markdown.
 """
 
-USER_PROMPT = """Сформируй один вопрос с 4 вариантами ответа.
+USER_PROMPT = """Сформируй один вопрос с 5 вариантами ответа.
 Формат:
 {
   "question": "текст вопроса",
-  "options": ["A", "B", "C", "D"],
+  "options": ["A", "B", "C", "D", "E"],
   "correct_option_index": 0,
   "knowledge_text": "краткая крупица знаний после ответа"
 }
 Ограничения: question до 700 символов, каждый option до 160 символов,
-knowledge_text до 500 символов. correct_option_index от 0 до 3.
+knowledge_text до 500 символов. correct_option_index от 0 до 4.
 """
 
 
@@ -40,6 +39,8 @@ async def generate_daily_quiz_question(
     content = USER_PROMPT
     if thematic:
         content += f"\nТематика сегодняшнего вопроса: {thematic.strip()}\n"
+    else:
+        content += "\nТематика не задана: вопрос может быть на любую тему.\n"
     raw_text = await get_chat_completion(
         system_prompt=SYSTEM_PROMPT,
         content=content,
@@ -54,6 +55,8 @@ async def generate_daily_quiz_question(
             correct_option_index=int(payload["correct_option_index"]),
             knowledge_text=_bounded_text(payload["knowledge_text"], 500),
         )
+        if len(question.options) != 5:
+            raise ValueError("daily quiz question must have exactly 5 options")
     except Exception as exc:
         logger.exception("Daily quiz provider returned invalid payload")
         raise VoidAIProviderError("Daily quiz provider returned invalid payload") from exc

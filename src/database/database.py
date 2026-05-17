@@ -424,7 +424,7 @@ async def _initialize_l1_1_tables(db: aiosqlite.Connection) -> None:
 
 
 async def _initialize_daily_quiz_tables(db: aiosqlite.Connection) -> None:
-    """Add daily electronics quiz storage."""
+    """Add daily quiz storage."""
     await db.execute(
         """
         CREATE TABLE IF NOT EXISTS DailyQuizSchedules (
