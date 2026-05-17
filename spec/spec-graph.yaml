@@ -36,6 +36,8 @@ nodes:
   - type: policy
     path: spec/policies/moderation-policy.md
   - type: policy
+    path: spec/policies/daily-quiz-policy.md
+  - type: policy
     path: spec/policies/model-output-policy.md
   - type: policy
     path: spec/policies/conversation-rate-limit-policy.md
@@ -110,6 +112,12 @@ edges:
     to: spec/schemas/spam-review-core.json
     type: constrains
   - from: spec/policies/moderation-policy.md
+    to: spec/schemas/participant-reputation-core.json
+    type: constrains
+  - from: spec/policies/daily-quiz-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/daily-quiz-policy.md
     to: spec/schemas/participant-reputation-core.json
     type: constrains
   - from: spec/policies/model-output-policy.md

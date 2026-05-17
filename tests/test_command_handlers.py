@@ -383,25 +383,32 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
                 )
             ),
         )
+        quiz_repo = SimpleNamespace(
+            get_knowledge_crumbs=AsyncMock(return_value={101: 7, 200: 2})
+        )
         bot = SimpleNamespace(
             get_chat_member=AsyncMock(side_effect=get_chat_member)
         )
 
-        with patch.object(commands, "ParticipantReputationRepository", return_value=repo):
+        with (
+            patch.object(commands, "ParticipantReputationRepository", return_value=repo),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
             await commands.cmd_raiting(message, bot)
 
         repo.list_top_participant_reputations.assert_awaited_once_with(limit=30)
         repo.get_participant_reputation.assert_awaited_once_with(200)
+        quiz_repo.get_knowledge_crumbs.assert_awaited_once_with({101, 200})
         self.assertEqual(bot.get_chat_member.await_count, 2)
         self.assertEqual(
             message.answers,
             [
                 (
                     "Топ кармы:\n"
-                    "1. Alice Smith (@alice) — 9\n"
-                    "2. Current User — 4\n"
+                    "1. Alice Smith (@alice) — 9 кармы, 7 крупиц знаний\n"
+                    "2. Current User — 4 кармы, 2 крупиц знаний\n"
                     "\n"
-                    "Ваша карма: 4."
+                    "Ваша карма: 4. Крупицы знаний: 2."
                 )
             ],
         )
@@ -419,7 +426,7 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
 
         self.assertEqual(
             message.answers,
-            ["Топ кармы:\nПока пусто.\n\nВаша карма: 0."],
+            ["Топ кармы:\nПока пусто.\n\nВаша карма: 0. Крупицы знаний: 0."],
         )
 
     async def test_raiting_requires_normal_user(self):

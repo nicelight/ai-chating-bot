@@ -31,6 +31,7 @@ Read these first:
 | `spec/policies/reputation-normalization-policy.md` | Stable normalization and dictionary matching rules for reply thank-you text. |
 | `spec/policies/anti-spam-policy.md` | Stable rules for spam thresholds, voting, actions, and audit retention. |
 | `spec/policies/moderation-policy.md` | Stable rules for profanity moderation, 24-hour mute, rules link warnings, and karma penalty. |
+| `spec/policies/daily-quiz-policy.md` | Stable rules for the daily electronics quiz, knowledge crumbs, and quiz-based karma. |
 | `spec/policies/model-output-policy.md` | Required strict JSON output contract for the cheap anti-spam classifier. |
 | `spec/policies/conversation-assistant-policy.md` | Stable conversation assistant rules, including text-only media visibility. |
 | `spec/policies/client-access-policy.md` | Stable owner allowlist and client group authorization rules. |

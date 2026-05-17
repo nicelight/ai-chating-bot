@@ -19,6 +19,7 @@ The v1 rating sources are:
 - an admin `/carma +N` or `/carma -N` command sent in reply to the target user's message;
 - an admin `/carma +N @username` or `/carma -N @username` command when the username can be resolved to a locally known Telegram user id;
 - an admin `/mute` reply command whose duration is longer than 1 day;
+- a correct daily quiz vote that reaches a 10-crumb boundary;
 - a profanity moderation penalty defined by `spec/policies/moderation-policy.md`.
 
 ## Thank-You Dictionary
@@ -66,6 +67,10 @@ when the mute duration is longer than 1 day. The decrement equals the number of
 muted days, calculated as the ceiling of the total duration in days. `/mute`
 without arguments is treated as `/mute 1d` and does not change karma.
 
+Daily quiz knowledge crumbs are global by `telegram_user_id`. Each correct quiz
+vote grants 1 crumb. Every 10th crumb increments global karma by `+1`; crumbs
+remain stored as a total counter.
+
 `/carma +N` and `/carma -N` without a username require a reply to the target user's message.
 
 `/carma +N @username` and `/carma -N @username` do not require a reply, but must resolve `@username` from local bot data to a Telegram user id. Telegram Bot API username search is not a product requirement; if the username is unknown locally, the command must be rejected with guidance to use the reply form.
@@ -96,5 +101,6 @@ allowed, starts voting, or later resolves separately.
 ## Public Rating
 
 The public `/raiting` command shows the 30 participants with the highest global karma and the caller's own current karma.
+For each displayed participant, `/raiting` also shows global knowledge crumbs.
 
 The command is read-only and does not require admin rights.

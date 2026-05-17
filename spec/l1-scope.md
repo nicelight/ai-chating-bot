@@ -10,6 +10,7 @@ L1.0 focuses on three vertical slices:
 | `admin_control` | Admins configure group behaviour and inspect status. | Operator control surface for current and future slices. |
 | `anti_spam` | Detect spam-like behaviour using deterministic and AI-based signals. | First safety slice; expanded in L1.1 with cheap-model review and community voting. |
 | `participant_reputation` | Track global participant karma from reply-based thanks and supported Telegram reaction signals. | L1.1 narrow reputation slice used by anti-spam gating. |
+| `daily_quiz` | Ask one daily electronics quiz and award knowledge crumbs. | Current expansion; learning/reputation sidecar. |
 
 Out of L1.0 scope:
 
@@ -138,6 +139,9 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - Admins may use `/carma +N` and `/carma -N` in reply to a Telegram user-authored message to manually adjust that user's global karma by the signed integer value. Admins may also use `/carma +N @username` and `/carma -N @username` without a reply when the username resolves from local bot data to a known Telegram user id. There is no product-level maximum for `N`.
 - Global karma is keyed by `telegram_user_id`.
 - `/raiting` displays the top 30 global karma participants and the caller's own karma.
+- `/raiting` also displays each listed participant's global knowledge crumbs next to karma, and displays the caller's own knowledge crumbs.
+- The daily electronics quiz runs once per UTC day per allowed group with conversation mode active. Its send time is randomly planned and stored for the day. Voting lasts 10 minutes.
+- Correct quiz voters receive 1 global knowledge crumb. Every 10th knowledge crumb grants `+1` global karma without consuming the crumb total.
 - Admins may use `/mute` as a reply to a normal user-authored message. `/mute` without an argument means a 1-day mute with no karma change. `/mute Nh` mutes for `N` hours and `/mute Nd` mutes for `N` days, where `N` is a positive integer. Mutes longer than 1 day decrement the target user's global karma by the number of muted days, calculated as the ceiling of the total duration in days.
 - Anti-farming is intentionally out of scope except self-reaction rejection, actor-karma reaction gates, admin reaction weights, idempotency for one processed reply event, one processed reaction signal per actor/message/reaction kind, and one processed `/carma` command message.
 - Anti-spam is active only in groups where `/startconv` has enabled conversation mode.

@@ -67,11 +67,18 @@
       "type": "integer",
       "description": "Global karma score changed by supported reputation signals. Positive karma reduces routine anti-spam checks."
     },
+    "knowledge_crumbs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Global total of daily quiz knowledge crumbs. Every 10 crumbs grant +1 karma while the total remains visible."
+    },
     "source": {
       "type": "string",
       "enum": [
         "reply_thanks",
         "manual_adjustment",
+        "profanity_moderation",
+        "quiz_knowledge",
         "migration"
       ]
     },

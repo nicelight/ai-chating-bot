@@ -62,6 +62,7 @@ from src.slices.anti_spam.application.spam_vote_lifecycle import (
     ModerationActionResult,
     run_anti_spam_background_jobs,
 )
+from src.slices.daily_quiz.application.jobs import run_daily_quiz_background_jobs
 from src.utils.file_utils import trim_file_lines
 from src.utils.logging_helpers import (
     VERBOSE_LOG_FORMAT,
@@ -133,6 +134,7 @@ async def run_telegram_runtime_once() -> None:
     bot: Optional[Bot] = None
     storage: Optional[MemoryStorage] = None
     anti_spam_background_task: Optional[asyncio.Task[None]] = None
+    daily_quiz_background_task: Optional[asyncio.Task[None]] = None
     try:
         # Bot and dispatcher setup
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties())
@@ -153,11 +155,21 @@ async def run_telegram_runtime_once() -> None:
             ),
             name="anti-spam-background-jobs",
         )
+        daily_quiz_background_task = asyncio.create_task(
+            run_daily_quiz_background_jobs(bot),
+            name="daily-quiz-background-jobs",
+        )
 
         # Start polling
         await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot)
     finally:
+        if daily_quiz_background_task is not None:
+            daily_quiz_background_task.cancel()
+            try:
+                await daily_quiz_background_task
+            except asyncio.CancelledError:
+                pass
         if anti_spam_background_task is not None:
             anti_spam_background_task.cancel()
             try:

@@ -22,6 +22,7 @@ ParticipantReputationSource = Literal[
     "reply_thanks",
     "manual_adjustment",
     "profanity_moderation",
+    "quiz_knowledge",
     "migration",
 ]
 
@@ -30,6 +31,7 @@ _PARTICIPANT_REPUTATION_SOURCES = {
     "reply_thanks",
     "manual_adjustment",
     "profanity_moderation",
+    "quiz_knowledge",
     "migration",
 }
 

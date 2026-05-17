@@ -1,5 +1,5 @@
 {
-  "version": "0.7.0",
+  "version": "0.8.0",
   "released_at": "2026-05-17",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
@@ -197,6 +197,21 @@
       "scope": "policies",
       "type": "add",
       "description": "Specified manual admin mute rules, target eligibility, Telegram restriction behaviour, and duration-based karma penalties for mutes longer than 1 day."
+    },
+    {
+      "scope": "policies",
+      "type": "add",
+      "description": "Added daily electronics quiz policy with 10-minute voting, global knowledge crumbs, and every 10 crumbs granting +1 karma."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added daily quiz inline callback contract and /raiting knowledge crumb display."
+    },
+    {
+      "scope": "schemas",
+      "type": "update",
+      "description": "Extended ParticipantReputation with optional knowledge_crumbs and quiz_knowledge source."
     }
   ],
   "semver_policy": {

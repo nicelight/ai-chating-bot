@@ -24,6 +24,7 @@ from src.slices.admin_control.application.admin_policy import (
 from src.slices.participant_reputation.infrastructure.reputation_repository import (
     ParticipantReputationRepository,
 )
+from src.slices.daily_quiz.infrastructure.quiz_repository import DailyQuizRepository
 
 from .constants import (
     ADMIN_ONLY_MESSAGE,
@@ -298,19 +299,26 @@ def _format_raiting_response(
     own_reputation: object | None,
     *,
     resolved_names: dict[int, str] | None = None,
+    knowledge_crumbs: dict[int, int] | None = None,
+    caller_user_id: int | None = None,
 ) -> str:
     lines = ["Топ кармы:"]
     if top_reputations:
         for index, reputation in enumerate(top_reputations, start=1):
+            telegram_user_id = getattr(reputation, "telegram_user_id")
+            crumbs = (knowledge_crumbs or {}).get(telegram_user_id, 0)
             lines.append(
-                f"{index}. {_reputation_display_name(reputation, resolved_names)} — {getattr(reputation, 'karma')}"
+                f"{index}. {_reputation_display_name(reputation, resolved_names)} — "
+                f"{getattr(reputation, 'karma')} кармы, {crumbs} крупиц знаний"
             )
     else:
         lines.append("Пока пусто.")
 
     own_karma = getattr(own_reputation, "karma", 0) if own_reputation is not None else 0
+    own_user_id = getattr(own_reputation, "telegram_user_id", None) or caller_user_id
+    own_crumbs = (knowledge_crumbs or {}).get(own_user_id, 0)
     lines.append("")
-    lines.append(f"Ваша карма: {own_karma}.")
+    lines.append(f"Ваша карма: {own_karma}. Крупицы знаний: {own_crumbs}.")
     return "\n".join(lines)
 
 
@@ -522,10 +530,12 @@ async def cmd_raiting(message: Message, bot: Bot) -> None:
         return
 
     repository = ParticipantReputationRepository()
+    quiz_repository = DailyQuizRepository()
     top_reputations = await repository.list_top_participant_reputations(limit=30)
     own_reputation = await repository.get_participant_reputation(message.from_user.id)
     user_ids = {reputation.telegram_user_id for reputation in top_reputations}
     user_ids.add(message.from_user.id)
+    knowledge_crumbs = await quiz_repository.get_knowledge_crumbs(user_ids)
     resolved_names = await _resolve_raiting_display_names(bot, message.chat.id, user_ids)
     caller_name = _telegram_user_display_name(message.from_user)
     if caller_name:
@@ -535,6 +545,8 @@ async def cmd_raiting(message: Message, bot: Bot) -> None:
             top_reputations,
             own_reputation,
             resolved_names=resolved_names,
+            knowledge_crumbs=knowledge_crumbs,
+            caller_user_id=message.from_user.id,
         )
     )
 

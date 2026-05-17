@@ -1,0 +1,428 @@
+"""SQLite repository for daily electronics quizzes."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+import aiosqlite
+
+from src.config import DATABASE_PATH
+from src.slices.daily_quiz.domain import (
+    DailyQuizQuestion,
+    DailyQuizSchedule,
+    DailyQuizSession,
+    KnowledgeAwardResult,
+)
+
+
+class DailyQuizRepository:
+    def __init__(self, database_path: str | None = None) -> None:
+        self.database_path = database_path or DATABASE_PATH
+
+    async def list_active_quiz_chat_ids(self) -> list[int]:
+        async with aiosqlite.connect(self.database_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT g.telegram_chat_id
+                FROM Groups g
+                JOIN AiConversationSettings s ON s.group_id = g.id
+                JOIN AllowedClientGroups a ON a.telegram_chat_id = g.telegram_chat_id
+                WHERE s.is_active = 1
+                ORDER BY g.telegram_chat_id
+                """
+            )
+            rows = await cursor.fetchall()
+        return [int(row[0]) for row in rows]
+
+    async def ensure_schedule(
+        self,
+        *,
+        telegram_chat_id: int,
+        quiz_date: str,
+        scheduled_at: datetime,
+        created_at: datetime,
+    ) -> DailyQuizSchedule:
+        async with aiosqlite.connect(self.database_path) as db:
+            await db.execute(
+                """
+                INSERT OR IGNORE INTO DailyQuizSchedules (
+                    telegram_chat_id,
+                    quiz_date,
+                    scheduled_at,
+                    status,
+                    created_at
+                )
+                VALUES (?, ?, ?, 'planned', ?)
+                """,
+                (
+                    telegram_chat_id,
+                    quiz_date,
+                    _format_datetime(scheduled_at),
+                    _format_datetime(created_at),
+                ),
+            )
+            await db.commit()
+        schedule = await self.get_schedule(telegram_chat_id, quiz_date)
+        if schedule is None:
+            raise RuntimeError("daily quiz schedule was not saved")
+        return schedule
+
+    async def get_schedule(
+        self,
+        telegram_chat_id: int,
+        quiz_date: str,
+    ) -> DailyQuizSchedule | None:
+        async with aiosqlite.connect(self.database_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT id, telegram_chat_id, quiz_date, scheduled_at, status,
+                       quiz_message_id, created_at
+                FROM DailyQuizSchedules
+                WHERE telegram_chat_id = ? AND quiz_date = ?
+                """,
+                (telegram_chat_id, quiz_date),
+            )
+            row = await cursor.fetchone()
+        return _schedule_from_row(row) if row else None
+
+    async def list_due_schedules(self, now: datetime) -> list[DailyQuizSchedule]:
+        async with aiosqlite.connect(self.database_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT id, telegram_chat_id, quiz_date, scheduled_at, status,
+                       quiz_message_id, created_at
+                FROM DailyQuizSchedules
+                WHERE status = 'planned' AND scheduled_at <= ?
+                ORDER BY scheduled_at, telegram_chat_id
+                """,
+                (_format_datetime(now),),
+            )
+            rows = await cursor.fetchall()
+        return [_schedule_from_row(row) for row in rows]
+
+    async def mark_schedule_sent(
+        self,
+        schedule_id: int,
+        *,
+        quiz_message_id: int,
+    ) -> None:
+        async with aiosqlite.connect(self.database_path) as db:
+            await db.execute(
+                """
+                UPDATE DailyQuizSchedules
+                SET status = 'sent', quiz_message_id = ?
+                WHERE id = ?
+                """,
+                (quiz_message_id, schedule_id),
+            )
+            await db.commit()
+
+    async def mark_schedule_skipped(self, schedule_id: int) -> None:
+        async with aiosqlite.connect(self.database_path) as db:
+            await db.execute(
+                "UPDATE DailyQuizSchedules SET status = 'skipped' WHERE id = ?",
+                (schedule_id,),
+            )
+            await db.commit()
+
+    async def create_session(
+        self,
+        *,
+        session_key: str,
+        telegram_chat_id: int,
+        quiz_message_id: int,
+        question: DailyQuizQuestion,
+        created_at: datetime,
+        closes_at: datetime,
+    ) -> DailyQuizSession:
+        async with aiosqlite.connect(self.database_path) as db:
+            await db.execute(
+                """
+                INSERT OR REPLACE INTO DailyQuizSessions (
+                    session_key,
+                    telegram_chat_id,
+                    quiz_message_id,
+                    created_at,
+                    closes_at,
+                    status,
+                    question,
+                    options_json,
+                    correct_option_index,
+                    knowledge_text
+                )
+                VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
+                """,
+                (
+                    session_key,
+                    telegram_chat_id,
+                    quiz_message_id,
+                    _format_datetime(created_at),
+                    _format_datetime(closes_at),
+                    question.question,
+                    json.dumps(list(question.options), ensure_ascii=False),
+                    question.correct_option_index,
+                    question.knowledge_text,
+                ),
+            )
+            await db.commit()
+        session = await self.get_session(session_key)
+        if session is None:
+            raise RuntimeError("daily quiz session was not saved")
+        return session
+
+    async def get_session(self, session_key: str) -> DailyQuizSession | None:
+        async with aiosqlite.connect(self.database_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT session_key, telegram_chat_id, quiz_message_id, created_at,
+                       closes_at, closed_at, status, question, options_json,
+                       correct_option_index, knowledge_text
+                FROM DailyQuizSessions
+                WHERE session_key = ?
+                """,
+                (session_key,),
+            )
+            row = await cursor.fetchone()
+        return _session_from_row(row) if row else None
+
+    async def list_expired_sessions(self, now: datetime) -> list[DailyQuizSession]:
+        async with aiosqlite.connect(self.database_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT session_key, telegram_chat_id, quiz_message_id, created_at,
+                       closes_at, closed_at, status, question, options_json,
+                       correct_option_index, knowledge_text
+                FROM DailyQuizSessions
+                WHERE status = 'active' AND closes_at <= ?
+                ORDER BY closes_at
+                """,
+                (_format_datetime(now),),
+            )
+            rows = await cursor.fetchall()
+        return [_session_from_row(row) for row in rows]
+
+    async def record_vote(
+        self,
+        *,
+        session_key: str,
+        voter_telegram_user_id: int,
+        choice_index: int,
+        voted_at: datetime,
+    ) -> str:
+        async with aiosqlite.connect(self.database_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT choice_index
+                FROM DailyQuizVotes
+                WHERE session_key = ? AND voter_telegram_user_id = ?
+                """,
+                (session_key, voter_telegram_user_id),
+            )
+            previous = await cursor.fetchone()
+            await db.execute(
+                """
+                INSERT INTO DailyQuizVotes (
+                    session_key,
+                    voter_telegram_user_id,
+                    choice_index,
+                    voted_at
+                )
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(session_key, voter_telegram_user_id) DO UPDATE SET
+                    choice_index = excluded.choice_index,
+                    voted_at = excluded.voted_at
+                """,
+                (
+                    session_key,
+                    voter_telegram_user_id,
+                    choice_index,
+                    _format_datetime(voted_at),
+                ),
+            )
+            await db.commit()
+        if previous is None:
+            return "accepted"
+        return "changed" if int(previous[0]) != choice_index else "accepted"
+
+    async def close_session_and_award(
+        self,
+        session_key: str,
+        *,
+        closed_at: datetime,
+    ) -> KnowledgeAwardResult:
+        async with aiosqlite.connect(self.database_path) as db:
+            try:
+                await db.execute("BEGIN IMMEDIATE")
+                cursor = await db.execute(
+                    """
+                    SELECT correct_option_index, status
+                    FROM DailyQuizSessions
+                    WHERE session_key = ?
+                    """,
+                    (session_key,),
+                )
+                session_row = await cursor.fetchone()
+                if session_row is None or str(session_row[1]) != "active":
+                    await db.rollback()
+                    return KnowledgeAwardResult((), (), {})
+
+                correct_option_index = int(session_row[0])
+                cursor = await db.execute(
+                    """
+                    SELECT voter_telegram_user_id
+                    FROM DailyQuizVotes
+                    WHERE session_key = ? AND choice_index = ?
+                    ORDER BY voter_telegram_user_id
+                    """,
+                    (session_key, correct_option_index),
+                )
+                correct_user_ids = [int(row[0]) for row in await cursor.fetchall()]
+                crumbs_by_user_id: dict[int, int] = {}
+                karma_bonus_user_ids: list[int] = []
+                now_text = _format_datetime(closed_at)
+
+                for user_id in correct_user_ids:
+                    await db.execute(
+                        """
+                        INSERT INTO KnowledgeCrumbs (
+                            telegram_user_id,
+                            crumbs,
+                            updated_at
+                        )
+                        VALUES (?, 1, ?)
+                        ON CONFLICT(telegram_user_id) DO UPDATE SET
+                            crumbs = KnowledgeCrumbs.crumbs + 1,
+                            updated_at = excluded.updated_at
+                        """,
+                        (user_id, now_text),
+                    )
+                    cursor = await db.execute(
+                        """
+                        SELECT crumbs
+                        FROM KnowledgeCrumbs
+                        WHERE telegram_user_id = ?
+                        """,
+                        (user_id,),
+                    )
+                    crumbs = int((await cursor.fetchone())[0])
+                    crumbs_by_user_id[user_id] = crumbs
+                    if crumbs % 10 == 0:
+                        karma_bonus_user_ids.append(user_id)
+                        await db.execute(
+                            """
+                            INSERT INTO ParticipantReputations (
+                                id,
+                                reputation_key,
+                                created_at,
+                                updated_at,
+                                actor_type,
+                                actor_telegram_user_id,
+                                actor_display_name,
+                                telegram_user_id,
+                                karma,
+                                source,
+                                last_event_id
+                            )
+                            VALUES (?, ?, ?, ?, 'telegram_user', ?, NULL, ?, 1, 'quiz_knowledge', ?)
+                            ON CONFLICT(telegram_user_id, reputation_key) DO UPDATE SET
+                                updated_at = excluded.updated_at,
+                                karma = ParticipantReputations.karma + 1,
+                                source = excluded.source,
+                                last_event_id = excluded.last_event_id
+                            """,
+                            (
+                                f"reputation:{user_id}",
+                                f"telegram-user:{user_id}:reputation",
+                                now_text,
+                                now_text,
+                                user_id,
+                                user_id,
+                                f"daily-quiz:{session_key}:crumb:{crumbs}",
+                            ),
+                        )
+
+                await db.execute(
+                    """
+                    UPDATE DailyQuizSessions
+                    SET status = 'closed', closed_at = ?
+                    WHERE session_key = ?
+                    """,
+                    (now_text, session_key),
+                )
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+        return KnowledgeAwardResult(
+            awarded_user_ids=tuple(correct_user_ids),
+            karma_bonus_user_ids=tuple(karma_bonus_user_ids),
+            crumbs_by_user_id=crumbs_by_user_id,
+        )
+
+    async def get_knowledge_crumbs(self, user_ids: set[int]) -> dict[int, int]:
+        if not user_ids:
+            return {}
+        placeholders = ",".join("?" for _ in user_ids)
+        try:
+            async with aiosqlite.connect(self.database_path) as db:
+                cursor = await db.execute(
+                    f"""
+                    SELECT telegram_user_id, crumbs
+                    FROM KnowledgeCrumbs
+                    WHERE telegram_user_id IN ({placeholders})
+                    """,
+                    tuple(sorted(user_ids)),
+                )
+                rows = await cursor.fetchall()
+        except aiosqlite.OperationalError as exc:
+            if "no such table" in str(exc):
+                return {}
+            raise
+        return {int(row[0]): int(row[1]) for row in rows}
+
+
+def _schedule_from_row(row: tuple[object, ...]) -> DailyQuizSchedule:
+    return DailyQuizSchedule(
+        id=int(row[0]),
+        telegram_chat_id=int(row[1]),
+        quiz_date=str(row[2]),
+        scheduled_at=_parse_datetime(row[3]),
+        status=str(row[4]),
+        quiz_message_id=int(row[5]) if row[5] is not None else None,
+        created_at=_parse_datetime(row[6]),
+    )
+
+
+def _session_from_row(row: tuple[object, ...]) -> DailyQuizSession:
+    return DailyQuizSession(
+        session_key=str(row[0]),
+        telegram_chat_id=int(row[1]),
+        quiz_message_id=int(row[2]),
+        created_at=_parse_datetime(row[3]),
+        closes_at=_parse_datetime(row[4]),
+        closed_at=_parse_datetime(row[5]) if row[5] is not None else None,
+        status=str(row[6]),
+        question=DailyQuizQuestion(
+            question=str(row[7]),
+            options=tuple(json.loads(str(row[8]))),
+            correct_option_index=int(row[9]),
+            knowledge_text=str(row[10]),
+        ),
+    )
+
+
+def _format_datetime(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def _parse_datetime(value: object) -> datetime:
+    parsed = datetime.fromisoformat(str(value))
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+__all__ = ["DailyQuizRepository"]
