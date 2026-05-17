@@ -25,6 +25,7 @@ from src.slices.participant_reputation.infrastructure.reputation_repository impo
     ParticipantReputationRepository,
 )
 from src.slices.daily_quiz.infrastructure.quiz_repository import DailyQuizRepository
+from src.slices.daily_quiz.application.jobs import send_daily_quiz_now
 
 from .constants import (
     ADMIN_ONLY_MESSAGE,
@@ -161,6 +162,20 @@ def _parse_rules_message_url(raw_value: str) -> str | None:
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return None
     return normalized
+
+
+def _parse_on_off_argument(text: str | None) -> str | None:
+    parts = (text or "").split()
+    if len(parts) == 1:
+        return "toggle"
+    if len(parts) != 2 or parts[1].lower() not in {"on", "off"}:
+        return None
+    return parts[1].lower()
+
+
+def _command_payload(text: str | None) -> str:
+    parts = (text or "").split(maxsplit=1)
+    return parts[1].strip() if len(parts) > 1 else ""
 
 
 def _parse_manual_karma_command(text: str | None) -> tuple[int, str | None] | None:
@@ -498,6 +513,11 @@ async def cmd_status_conversation(message: Message) -> None:
     redirection_group_display = settings["redirection_group"] or "not configured"
     ban_report_display = "on" if settings["auto_ban_report_enabled"] else "off"
     censure_display = "on" if settings.get("moderation_censure_enabled", True) else "off"
+    quiz_enabled, quiz_thematic = await DailyQuizRepository().get_group_quiz_settings(
+        message.chat.id
+    )
+    quiz_display = "on" if quiz_enabled else "off"
+    quiz_thematic_display = quiz_thematic or "not configured"
     rules_url_display = settings.get("moderation_rules_message_url") or "not configured"
     vote_threshold_display = _threshold_percent(_settings_vote_threshold(settings))
     auto_ban_threshold_display = _threshold_percent(_settings_auto_ban_threshold(settings))
@@ -511,6 +531,8 @@ async def cmd_status_conversation(message: Message) -> None:
             f"Redirection group: {redirection_group_display}\n"
             f"Ban report: {ban_report_display}\n"
             f"Censure: {censure_display}\n"
+            f"Victorina: {quiz_display}\n"
+            f"Victorina thematic: {quiz_thematic_display}\n"
             f"Rules URL: {rules_url_display}\n"
             f"Vote for ban level: {vote_threshold_display}%.\n"
             f"Auto-ban level: {auto_ban_threshold_display}%.\n"
@@ -764,6 +786,84 @@ async def cmd_mute(message: Message, bot: Bot) -> None:
         f"пользователь сможет писать в чат через {penalty_days} {day_word}. "
         f"Теперь его рейтинг {current_karma}"
     )
+
+
+@router.message(Command("victorina"))
+async def cmd_set_victorina(message: Message, bot: Bot) -> None:
+    """Enable, disable, or toggle scheduled daily quizzes for a group."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    mode = _parse_on_off_argument(message.text)
+    if mode is None:
+        await message.answer("Используйте `/victorina`, `/victorina on` или `/victorina off`.")
+        return
+
+    repository = DailyQuizRepository()
+    current_enabled, _thematic = await repository.get_group_quiz_settings(message.chat.id)
+    enabled = not current_enabled if mode == "toggle" else mode == "on"
+    group_id = await get_or_create_group(message.chat.id)
+    await repository.set_group_quiz_enabled(group_id=group_id, enabled=enabled)
+    await message.answer(f"Викторина {'включена' if enabled else 'выключена'}.")
+
+
+@router.message(Command("ask"))
+async def cmd_ask_quiz(message: Message, bot: Bot) -> None:
+    """Start one daily-quiz-style poll immediately."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    try:
+        await send_daily_quiz_now(bot, telegram_chat_id=message.chat.id)
+    except Exception:
+        await message.answer("Не удалось запустить викторину.")
+        return
+
+
+@router.message(Command("victorinathematic"))
+async def cmd_set_victorina_thematic(message: Message, bot: Bot) -> None:
+    """Show or update the thematic hint used for quiz question generation."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    repository = DailyQuizRepository()
+    thematic = _command_payload(message.text)
+    if not thematic:
+        _enabled, current_thematic = await repository.get_group_quiz_settings(
+            message.chat.id
+        )
+        await message.answer(
+            f"Текущая тематика викторины: {current_thematic or 'не задана'}."
+        )
+        return
+    if len(thematic) > 512:
+        await message.answer("Тематика викторины должна быть не длиннее 512 символов.")
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    await repository.set_group_quiz_thematic(group_id=group_id, thematic=thematic)
+    await message.answer(f"Тематика викторины обновлена: {thematic}")
 
 
 @router.message(Command("repliescap"))
@@ -1069,6 +1169,9 @@ async def cmd_help(message: Message) -> None:
             "Команды администратора:\n"
             "/carma +N, /carma -N или /carma +N @username - изменить карму пользователя.\n"
             "/mute, /mute 3h или /mute 2d - временно запретить писать пользователю ответом на его сообщение.\n"
+            "/ask - сразу запустить один вопрос викторины.\n"
+            "/victorina, /victorina on или /victorina off - переключить ежедневную викторину.\n"
+            "/victorinathematic [текст] - задать или посмотреть тематику вопросов викторины.\n"
             "/startconv - включить разговорный режим.\n"
             "/stopconv - выключить разговорный режим.\n"
             "/role <текст> - задать роль и стиль бота.\n"

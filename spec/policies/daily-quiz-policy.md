@@ -10,6 +10,13 @@ It asks one non-trivial electronics question per active allowed group per day.
 The quiz runs only in groups that are allowed by the bot owner and have
 conversation mode enabled through `/startconv`.
 
+Group admins may enable or disable the scheduled daily quiz with
+`/victorina on|off`. `/victorina` without an argument toggles the current state.
+Absence of the setting means scheduled quizzes are enabled.
+
+Group admins may start one quiz immediately with `/ask`. Manual `/ask` starts a
+quiz even when scheduled quizzes are disabled.
+
 Each eligible group gets at most one quiz per UTC calendar day. The bot plans
 the send time when the daily background job first sees that day for the group.
 The planned time is random within the remaining part of that day and is stored
@@ -19,6 +26,11 @@ so repeated job checks do not reschedule the quiz.
 
 The quiz question is generated through the configured strong quiz model
 (`QUIZ_MODEL`, defaulting to the main conversation model).
+
+Group admins may set a thematic hint with `/victorinathematic <text>`. If the
+command has no text, the bot replies with the current thematic hint. The hint is
+stored per group and is included in scheduled and manual quiz generation. An
+empty hint means the default electronics scope is used.
 
 The model must return one electronics question, 2-4 answer options, exactly one
 correct answer index, and a short "knowledge crumb" explanation. Questions

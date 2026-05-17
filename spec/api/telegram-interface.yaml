@@ -482,6 +482,9 @@ components:
             - rulesurl
             - carma
             - mute
+            - victorina
+            - ask
+            - victorinathematic
         telegram_chat_id:
           type: integer
         actor:
@@ -502,6 +505,11 @@ components:
             absolute value.
             For /mute this may be absent, `Nh`, or `Nd`; absent means `1d`,
             and N must be a positive integer.
+            For /victorina this may be absent, `on`, or `off`; absent toggles
+            the current scheduled quiz state.
+            For /victorinathematic this may be absent to show the current
+            thematic hint, or a text value up to 512 characters to update it.
+            /ask ignores argument_text and starts one quiz immediately.
         reply_target:
           $ref: "#/components/schemas/KarmaAdjustmentTarget"
           description: >
@@ -558,6 +566,9 @@ components:
             without a public ban report.
             For /mute with a karma penalty, this includes the muted day count
             and updated participant rating.
+            For /victorina and /victorinathematic, this is the admin
+            confirmation or current thematic hint. /ask may produce the quiz
+            message itself and no extra confirmation.
         group_control_profile:
           $ref: "../schemas/group-control-profile-core.json"
         conversation_session:

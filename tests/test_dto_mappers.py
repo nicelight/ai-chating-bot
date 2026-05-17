@@ -99,6 +99,7 @@ class GroupControlProfileMapperTests(unittest.TestCase):
                 "anti_spam",
                 "participant_reputation",
                 "moderation",
+                "daily_quiz",
             ),
         )
         self.assertTrue(profile.admin_policy.configuration_requires_admin)
@@ -113,6 +114,8 @@ class GroupControlProfileMapperTests(unittest.TestCase):
         self.assertEqual(profile.anti_spam_vote_threshold_percent, 30)
         self.assertEqual(profile.anti_spam_auto_ban_threshold_percent, 80)
         self.assertIs(profile.moderation_censure_enabled, False)
+        self.assertTrue(profile.daily_quiz_enabled)
+        self.assertIsNone(profile.daily_quiz_thematic)
 
     def test_maps_internal_ban_report_setting_to_public_contract_name(self):
         profile = group_control_profile_from_current_settings(

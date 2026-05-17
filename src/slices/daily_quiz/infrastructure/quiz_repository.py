@@ -20,20 +20,98 @@ class DailyQuizRepository:
     def __init__(self, database_path: str | None = None) -> None:
         self.database_path = database_path or DATABASE_PATH
 
-    async def list_active_quiz_chat_ids(self) -> list[int]:
+    async def list_active_quiz_chats(self) -> list[tuple[int, str | None]]:
         async with aiosqlite.connect(self.database_path) as db:
             cursor = await db.execute(
                 """
-                SELECT g.telegram_chat_id
+                SELECT g.telegram_chat_id, s.daily_quiz_thematic
                 FROM Groups g
                 JOIN AiConversationSettings s ON s.group_id = g.id
                 JOIN AllowedClientGroups a ON a.telegram_chat_id = g.telegram_chat_id
                 WHERE s.is_active = 1
+                  AND COALESCE(s.daily_quiz_enabled, 1) = 1
                 ORDER BY g.telegram_chat_id
                 """
             )
             rows = await cursor.fetchall()
-        return [int(row[0]) for row in rows]
+        return [
+            (
+                int(row[0]),
+                str(row[1]).strip()
+                if row[1] is not None and str(row[1]).strip()
+                else None,
+            )
+            for row in rows
+        ]
+
+    async def list_active_quiz_chat_ids(self) -> list[int]:
+        return [chat_id for chat_id, _thematic in await self.list_active_quiz_chats()]
+
+    async def get_group_quiz_settings(
+        self,
+        telegram_chat_id: int,
+    ) -> tuple[bool, str | None]:
+        try:
+            async with aiosqlite.connect(self.database_path) as db:
+                cursor = await db.execute(
+                    """
+                    SELECT COALESCE(s.daily_quiz_enabled, 1), s.daily_quiz_thematic
+                    FROM Groups g
+                    JOIN AiConversationSettings s ON s.group_id = g.id
+                    WHERE g.telegram_chat_id = ?
+                    """,
+                    (telegram_chat_id,),
+                )
+                row = await cursor.fetchone()
+        except aiosqlite.OperationalError as exc:
+            if "no such table" in str(exc) or "no such column" in str(exc):
+                return True, None
+            raise
+        if row is None:
+            return True, None
+        thematic = (
+            str(row[1]).strip()
+            if row[1] is not None and str(row[1]).strip()
+            else None
+        )
+        return bool(int(row[0])), thematic
+
+    async def set_group_quiz_enabled(
+        self,
+        *,
+        group_id: int,
+        enabled: bool,
+    ) -> None:
+        async with aiosqlite.connect(self.database_path) as db:
+            await db.execute(
+                """
+                INSERT INTO AiConversationSettings (group_id, daily_quiz_enabled)
+                VALUES (?, ?)
+                ON CONFLICT(group_id) DO UPDATE SET
+                    daily_quiz_enabled = excluded.daily_quiz_enabled
+                """,
+                (group_id, 1 if enabled else 0),
+            )
+            await db.commit()
+
+    async def set_group_quiz_thematic(
+        self,
+        *,
+        group_id: int,
+        thematic: str,
+    ) -> None:
+        cleaned = " ".join(thematic.split()).strip()
+        async with aiosqlite.connect(self.database_path) as db:
+            await db.execute(
+                """
+                INSERT INTO AiConversationSettings (group_id, daily_quiz_thematic)
+                VALUES (?, ?)
+                ON CONFLICT(group_id) DO UPDATE SET
+                    daily_quiz_thematic = excluded.daily_quiz_thematic
+                """,
+                (group_id, cleaned or None),
+            )
+            await db.commit()
 
     async def ensure_schedule(
         self,
@@ -90,11 +168,21 @@ class DailyQuizRepository:
         async with aiosqlite.connect(self.database_path) as db:
             cursor = await db.execute(
                 """
-                SELECT id, telegram_chat_id, quiz_date, scheduled_at, status,
-                       quiz_message_id, created_at
+                SELECT DailyQuizSchedules.id,
+                       DailyQuizSchedules.telegram_chat_id,
+                       DailyQuizSchedules.quiz_date,
+                       DailyQuizSchedules.scheduled_at,
+                       DailyQuizSchedules.status,
+                       DailyQuizSchedules.quiz_message_id,
+                       DailyQuizSchedules.created_at
                 FROM DailyQuizSchedules
-                WHERE status = 'planned' AND scheduled_at <= ?
-                ORDER BY scheduled_at, telegram_chat_id
+                JOIN Groups g ON g.telegram_chat_id = DailyQuizSchedules.telegram_chat_id
+                JOIN AiConversationSettings s ON s.group_id = g.id
+                WHERE DailyQuizSchedules.status = 'planned'
+                  AND DailyQuizSchedules.scheduled_at <= ?
+                  AND COALESCE(s.daily_quiz_enabled, 1) = 1
+                ORDER BY DailyQuizSchedules.scheduled_at,
+                         DailyQuizSchedules.telegram_chat_id
                 """,
                 (_format_datetime(now),),
             )

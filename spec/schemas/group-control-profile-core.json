@@ -70,7 +70,8 @@
             "admin_control",
             "anti_spam",
             "participant_reputation",
-            "moderation"
+            "moderation",
+            "daily_quiz"
         ]
       }
     },
@@ -145,6 +146,19 @@
     "moderation_censure_enabled": {
       "type": "boolean",
       "description": "Whether profanity moderation actions are enabled for the group. Absence means enabled for backward compatibility."
+    },
+    "daily_quiz_enabled": {
+      "type": "boolean",
+      "description": "Whether the scheduled daily electronics quiz is enabled for the group. Absence means enabled for backward compatibility."
+    },
+    "daily_quiz_thematic": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "Optional admin-configured thematic hint used for daily quiz question generation. Null means the default electronics scope is used."
     }
   }
 }

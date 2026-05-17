@@ -35,10 +35,14 @@ knowledge_text до 500 символов. correct_option_index от 0 до 3.
 async def generate_daily_quiz_question(
     *,
     group_name: str | None = None,
+    thematic: str | None = None,
 ) -> DailyQuizQuestion:
+    content = USER_PROMPT
+    if thematic:
+        content += f"\nТематика сегодняшнего вопроса: {thematic.strip()}\n"
     raw_text = await get_chat_completion(
         system_prompt=SYSTEM_PROMPT,
-        content=USER_PROMPT,
+        content=content,
         model=QUIZ_MODEL,
         group_name=group_name,
     )

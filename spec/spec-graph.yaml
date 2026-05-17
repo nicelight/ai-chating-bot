@@ -118,6 +118,9 @@ edges:
     to: spec/api/telegram-interface.yaml
     type: constrains
   - from: spec/policies/daily-quiz-policy.md
+    to: spec/schemas/group-control-profile-core.json
+    type: constrains
+  - from: spec/policies/daily-quiz-policy.md
     to: spec/schemas/participant-reputation-core.json
     type: constrains
   - from: spec/policies/model-output-policy.md

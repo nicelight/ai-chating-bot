@@ -1,5 +1,5 @@
 {
-  "version": "0.8.0",
+  "version": "0.9.0",
   "released_at": "2026-05-17",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
@@ -212,6 +212,21 @@
       "scope": "schemas",
       "type": "update",
       "description": "Extended ParticipantReputation with optional knowledge_crumbs and quiz_knowledge source."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added admin /victorina, /ask, and /victorinathematic commands for scheduled quiz control, immediate quiz launch, and thematic quiz generation."
+    },
+    {
+      "scope": "schemas",
+      "type": "update",
+      "description": "Extended GroupControlProfile with daily_quiz_enabled, daily_quiz_thematic, and daily_quiz controlled slice."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified quiz on/off toggle, manual quiz launch, and group thematic hints for question generation."
     }
   ],
   "semver_policy": {

@@ -94,6 +94,9 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                 "/report",
                 "/carma",
                 "/mute",
+                "/ask",
+                "/victorina",
+                "/victorinathematic",
                 "/startconv",
                 "/stopconv",
                 "/role",
@@ -134,6 +137,9 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
             "/report",
             "/carma",
             "/mute",
+            "/ask",
+            "/victorina",
+            "/victorinathematic",
             "/statusconv",
             "/help",
             "/about",
@@ -170,6 +176,9 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
             "/mute, /mute 3h или /mute 2d - временно запретить писать пользователю ответом на его сообщение.",
             message.answers[0],
         )
+        self.assertIn("/ask - сразу запустить один вопрос викторины.", message.answers[0])
+        self.assertIn("/victorina on", message.answers[0])
+        self.assertIn("/victorinathematic [текст]", message.answers[0])
 
     async def test_about_is_public(self):
         message = FakeMessage("/about", chat_type="private")
@@ -309,6 +318,15 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                 "get_role_and_goal",
                 AsyncMock(return_value=("Moderator", "Keep chat useful")),
             ) as get_role_goal,
+            patch.object(
+                commands,
+                "DailyQuizRepository",
+                return_value=SimpleNamespace(
+                    get_group_quiz_settings=AsyncMock(
+                        return_value=(False, "power supplies")
+                    )
+                ),
+            ),
             patch.object(commands, "is_user_admin", AsyncMock()) as is_user_admin,
         ):
             await commands.cmd_status_conversation(message)
@@ -328,6 +346,8 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                     "Redirection group: @target_group\n"
                     "Ban report: off\n"
                     "Censure: off\n"
+                    "Victorina: off\n"
+                    "Victorina thematic: power supplies\n"
                     "Rules URL: https://t.me/group/123\n"
                     "Vote for ban level: 20%.\n"
                     "Auto-ban level: 80%.\n"
@@ -1154,6 +1174,153 @@ class MuteCommandTests(AllowedClientGroupTestCase):
 
         mute_until.assert_not_called()
         self.assertEqual(message.answers, ["Администраторов мутить нельзя."])
+
+
+class QuizAdminCommandTests(AllowedClientGroupTestCase):
+    async def test_victorina_toggles_current_state_without_argument(self):
+        message = FakeMessage("/victorina")
+        quiz_repo = SimpleNamespace(
+            get_group_quiz_settings=AsyncMock(return_value=(True, None)),
+            set_group_quiz_enabled=AsyncMock(),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina(message, object())
+
+        quiz_repo.set_group_quiz_enabled.assert_awaited_once_with(
+            group_id=GROUP_ID,
+            enabled=False,
+        )
+        self.assertEqual(message.answers, ["Викторина выключена."])
+
+    async def test_victorina_accepts_on_off_arguments(self):
+        cases = (
+            ("/victorina on", True, "Викторина включена."),
+            ("/victorina off", False, "Викторина выключена."),
+        )
+        for text, enabled, expected_answer in cases:
+            with self.subTest(text=text):
+                message = FakeMessage(text)
+                quiz_repo = SimpleNamespace(
+                    get_group_quiz_settings=AsyncMock(return_value=(not enabled, None)),
+                    set_group_quiz_enabled=AsyncMock(),
+                )
+                with (
+                    patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+                    patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+                    patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+                ):
+                    await commands.cmd_set_victorina(message, object())
+
+                quiz_repo.set_group_quiz_enabled.assert_awaited_once_with(
+                    group_id=GROUP_ID,
+                    enabled=enabled,
+                )
+                self.assertEqual(message.answers, [expected_answer])
+
+    async def test_victorina_rejects_invalid_argument_and_non_admin(self):
+        invalid = FakeMessage("/victorina maybe")
+        non_admin = FakeMessage("/victorina off")
+        quiz_repo = SimpleNamespace(
+            get_group_quiz_settings=AsyncMock(),
+            set_group_quiz_enabled=AsyncMock(),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina(invalid, object())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=False)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina(non_admin, object())
+
+        quiz_repo.set_group_quiz_enabled.assert_not_called()
+        self.assertEqual(
+            invalid.answers,
+            ["Используйте `/victorina`, `/victorina on` или `/victorina off`."],
+        )
+        self.assertEqual(non_admin.answers, [ADMIN_ONLY_MESSAGE])
+
+    async def test_ask_starts_one_quiz_immediately(self):
+        message = FakeMessage("/ask")
+        bot = object()
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "send_daily_quiz_now", AsyncMock()) as send_quiz,
+        ):
+            await commands.cmd_ask_quiz(message, bot)
+
+        send_quiz.assert_awaited_once_with(bot, telegram_chat_id=GROUP_CHAT_ID)
+        self.assertEqual(message.answers, [])
+
+    async def test_ask_reports_start_failure(self):
+        message = FakeMessage("/ask")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "send_daily_quiz_now",
+                AsyncMock(side_effect=RuntimeError("provider failed")),
+            ),
+        ):
+            await commands.cmd_ask_quiz(message, object())
+
+        self.assertEqual(message.answers, ["Не удалось запустить викторину."])
+
+    async def test_victorinathematic_sets_and_shows_current_value(self):
+        show_message = FakeMessage("/victorinathematic")
+        set_message = FakeMessage("/victorinathematic импульсные блоки питания")
+        quiz_repo = SimpleNamespace(
+            get_group_quiz_settings=AsyncMock(return_value=(True, "АЦП и шум")),
+            set_group_quiz_thematic=AsyncMock(),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_thematic(show_message, object())
+            await commands.cmd_set_victorina_thematic(set_message, object())
+
+        quiz_repo.set_group_quiz_thematic.assert_awaited_once_with(
+            group_id=GROUP_ID,
+            thematic="импульсные блоки питания",
+        )
+        self.assertEqual(
+            show_message.answers,
+            ["Текущая тематика викторины: АЦП и шум."],
+        )
+        self.assertEqual(
+            set_message.answers,
+            ["Тематика викторины обновлена: импульсные блоки питания"],
+        )
+
+    async def test_victorinathematic_rejects_too_long_text(self):
+        message = FakeMessage("/victorinathematic " + "x" * 513)
+        quiz_repo = SimpleNamespace(set_group_quiz_thematic=AsyncMock())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_thematic(message, object())
+
+        quiz_repo.set_group_quiz_thematic.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["Тематика викторины должна быть не длиннее 512 символов."],
+        )
 
 
 class AdminCommandPermissionTests(AllowedClientGroupTestCase):

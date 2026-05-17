@@ -52,6 +52,8 @@ async def initialize_db():
                 spam_auto_ban_threshold REAL DEFAULT {SPAM_AUTO_BAN_THRESHOLD},
                 moderation_censure_enabled INTEGER NOT NULL DEFAULT 1,
                 moderation_rules_message_url TEXT DEFAULT NULL,
+                daily_quiz_enabled INTEGER NOT NULL DEFAULT 1,
+                daily_quiz_thematic TEXT DEFAULT NULL,
                 last_message_time TIMESTAMP,
                 FOREIGN KEY (group_id) REFERENCES Groups (id)
             );
@@ -99,6 +101,14 @@ async def initialize_db():
             await db.execute(
                 "ALTER TABLE AiConversationSettings ADD COLUMN moderation_rules_message_url TEXT DEFAULT NULL;"
             )
+        if "daily_quiz_enabled" not in settings_columns:
+            await db.execute(
+                "ALTER TABLE AiConversationSettings ADD COLUMN daily_quiz_enabled INTEGER NOT NULL DEFAULT 1;"
+            )
+        if "daily_quiz_thematic" not in settings_columns:
+            await db.execute(
+                "ALTER TABLE AiConversationSettings ADD COLUMN daily_quiz_thematic TEXT DEFAULT NULL;"
+            )
 
         # Sync the group activity flag with conversation settings state
         await db.execute(
@@ -123,6 +133,7 @@ async def initialize_db():
                 spam_vote_threshold = COALESCE(spam_vote_threshold, ?),
                 spam_auto_ban_threshold = COALESCE(spam_auto_ban_threshold, ?),
                 moderation_censure_enabled = COALESCE(moderation_censure_enabled, 1),
+                daily_quiz_enabled = COALESCE(daily_quiz_enabled, 1),
                 redirection_group = CASE
                     WHEN LOWER(redirection_group) = '@deaf_gif_bot' THEN NULL
                     ELSE redirection_group

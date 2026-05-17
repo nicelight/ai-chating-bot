@@ -17,7 +17,7 @@ import src.slices.daily_quiz.infrastructure.quiz_repository as quiz_repo_module
 from src.database.database import initialize_db
 from src.handlers.daily_quiz.callbacks import process_daily_quiz_callback
 from src.infrastructure.telegram.quiz import make_quiz_callback_data, quiz_session_key
-from src.slices.daily_quiz.application.jobs import run_daily_quiz_once
+from src.slices.daily_quiz.application.jobs import run_daily_quiz_once, send_daily_quiz_now
 from src.slices.daily_quiz.domain import DailyQuizQuestion
 from src.slices.daily_quiz.infrastructure.quiz_repository import DailyQuizRepository
 
@@ -92,7 +92,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             patcher.stop()
         self.temp_dir.cleanup()
 
-    async def allow_active_group(self):
+    async def allow_active_group(self, *, quiz_enabled=True, thematic=None):
         async with aiosqlite.connect(self.db_path) as db:
             cursor = await db.execute(
                 "INSERT INTO Groups (telegram_chat_id, is_conversation_active) VALUES (?, 1)",
@@ -100,8 +100,16 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             )
             group_id = cursor.lastrowid
             await db.execute(
-                "INSERT INTO AiConversationSettings (group_id, is_active) VALUES (?, 1)",
-                (group_id,),
+                """
+                INSERT INTO AiConversationSettings (
+                    group_id,
+                    is_active,
+                    daily_quiz_enabled,
+                    daily_quiz_thematic
+                )
+                VALUES (?, 1, ?, ?)
+                """,
+                (group_id, 1 if quiz_enabled else 0, thematic),
             )
             await db.execute(
                 """
@@ -130,7 +138,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_run_once_sends_due_quiz_for_active_allowed_group(self):
-        await self.allow_active_group()
+        await self.allow_active_group(thematic="измерения малых токов")
         await self.repo.ensure_schedule(
             telegram_chat_id=CHAT_ID,
             quiz_date=NOW.date().isoformat(),
@@ -139,7 +147,8 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         )
         bot = FakeBot()
 
-        async def generator(**_kwargs):
+        async def generator(**kwargs):
+            self.assertEqual(kwargs["thematic"], "измерения малых токов")
             return quiz_question()
 
         await run_daily_quiz_once(
@@ -154,6 +163,18 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(bot.edited_reply_markup), 1)
         session = await self.repo.get_session(quiz_session_key(CHAT_ID, 701))
         self.assertIsNotNone(session)
+
+    async def test_disabled_victorina_group_is_not_scheduled(self):
+        await self.allow_active_group(quiz_enabled=False)
+
+        await run_daily_quiz_once(
+            FakeBot(),
+            repository=self.repo,
+            question_generator=AsyncMock(return_value=quiz_question()),
+            now=NOW,
+        )
+
+        self.assertEqual(await self.repo.list_active_quiz_chat_ids(), [])
 
     async def test_quiz_callback_records_and_changes_vote(self):
         session = await self.create_session()
@@ -179,6 +200,25 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             [answer["text"] for answer in callback.answers],
             ["Ответ принят", "Ответ обновлен"],
         )
+
+    async def test_ask_path_sends_immediate_quiz_with_thematic(self):
+        await self.allow_active_group(thematic="фильтры питания")
+        bot = FakeBot()
+
+        async def generator(**kwargs):
+            self.assertEqual(kwargs["thematic"], "фильтры питания")
+            return quiz_question()
+
+        session = await send_daily_quiz_now(
+            bot,
+            telegram_chat_id=CHAT_ID,
+            repository=self.repo,
+            question_generator=generator,
+            now=NOW,
+        )
+
+        self.assertEqual(session.telegram_chat_id, CHAT_ID)
+        self.assertEqual(len(bot.sent_messages), 1)
 
     async def test_close_awards_crumbs_and_every_tenth_adds_karma(self):
         session = await self.create_session(closes_at=NOW)

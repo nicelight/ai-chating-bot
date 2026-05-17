@@ -39,8 +39,14 @@ async def run_daily_quiz_once(
     await _ensure_today_schedules(repo, current_time, random_source)
     for schedule in await repo.list_due_schedules(current_time):
         try:
-            question = await question_generator(group_name=str(schedule.telegram_chat_id))
-            await _send_quiz(
+            _enabled, thematic = await repo.get_group_quiz_settings(
+                schedule.telegram_chat_id
+            )
+            question = await question_generator(
+                group_name=str(schedule.telegram_chat_id),
+                thematic=thematic,
+            )
+            await _send_scheduled_quiz(
                 bot,
                 repo=repo,
                 telegram_chat_id=schedule.telegram_chat_id,
@@ -77,13 +83,38 @@ async def run_daily_quiz_background_jobs(
         raise
 
 
+async def send_daily_quiz_now(
+    bot: Any,
+    *,
+    telegram_chat_id: int,
+    repository: DailyQuizRepository | None = None,
+    question_generator: QuestionGenerator = generate_daily_quiz_question,
+    now: datetime | None = None,
+) -> DailyQuizSession:
+    """Generate and send one quiz immediately for an admin command."""
+    repo = repository or DailyQuizRepository()
+    current_time = _as_utc(now or datetime.now(timezone.utc))
+    _enabled, thematic = await repo.get_group_quiz_settings(telegram_chat_id)
+    question = await question_generator(
+        group_name=str(telegram_chat_id),
+        thematic=thematic,
+    )
+    return await _publish_quiz(
+        bot,
+        repo=repo,
+        telegram_chat_id=telegram_chat_id,
+        question=question,
+        now=current_time,
+    )
+
+
 async def _ensure_today_schedules(
     repo: DailyQuizRepository,
     now: datetime,
     rng: random.Random,
 ) -> None:
     quiz_date = now.date().isoformat()
-    for chat_id in await repo.list_active_quiz_chat_ids():
+    for chat_id, _thematic in await repo.list_active_quiz_chats():
         scheduled_at = _random_time_until_end_of_day(now, rng)
         await repo.ensure_schedule(
             telegram_chat_id=chat_id,
@@ -104,7 +135,7 @@ def _random_time_until_end_of_day(now: datetime, rng: random.Random) -> datetime
     return now + timedelta(seconds=rng.randint(0, seconds))
 
 
-async def _send_quiz(
+async def _send_scheduled_quiz(
     bot: Any,
     *,
     repo: DailyQuizRepository,
@@ -113,6 +144,24 @@ async def _send_quiz(
     question: DailyQuizQuestion,
     now: datetime,
 ) -> None:
+    session = await _publish_quiz(
+        bot,
+        repo=repo,
+        telegram_chat_id=telegram_chat_id,
+        question=question,
+        now=now,
+    )
+    await repo.mark_schedule_sent(schedule_id, quiz_message_id=session.quiz_message_id)
+
+
+async def _publish_quiz(
+    bot: Any,
+    *,
+    repo: DailyQuizRepository,
+    telegram_chat_id: int,
+    question: DailyQuizQuestion,
+    now: datetime,
+) -> DailyQuizSession:
     text = _format_quiz_message(question)
     sent = await bot.send_message(telegram_chat_id, text)
     quiz_message_id = int(getattr(sent, "message_id"))
@@ -122,7 +171,7 @@ async def _send_quiz(
         message_id=quiz_message_id,
         reply_markup=create_quiz_keyboard(session_key, len(question.options)),
     )
-    await repo.create_session(
+    return await repo.create_session(
         session_key=session_key,
         telegram_chat_id=telegram_chat_id,
         quiz_message_id=quiz_message_id,
@@ -130,7 +179,6 @@ async def _send_quiz(
         created_at=now,
         closes_at=now + timedelta(minutes=QUIZ_VOTE_DURATION_MINUTES),
     )
-    await repo.mark_schedule_sent(schedule_id, quiz_message_id=quiz_message_id)
 
 
 async def _close_quiz(
@@ -197,4 +245,8 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-__all__ = ["run_daily_quiz_background_jobs", "run_daily_quiz_once"]
+__all__ = [
+    "run_daily_quiz_background_jobs",
+    "run_daily_quiz_once",
+    "send_daily_quiz_now",
+]
