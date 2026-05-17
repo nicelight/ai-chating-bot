@@ -1,4 +1,6 @@
 > Status banner: Operational update and debugging runbook. Canonical artifacts win on conflict; read `spec/README.md`, `spec/architecture.md`, `spec/l1-scope.md`, `spec/api/telegram-interface.yaml`, `spec/schemas/`, and `spec/errors/errors.yaml` first.
+>
+> Primary production handoff: `../../RUNBOOK.md`. It includes first deploy, production updates, backup, rollback, and debugging.
 
 # Runbook: Updating and debugging (Docker)
 
@@ -13,9 +15,10 @@ cd /opt/ai-chating-bot
 git pull
 ```
 
-2) Rebuild and restart:
+2) Validate Compose and rebuild/restart:
 
 ```bash
+docker compose config
 docker compose up -d --build
 ```
 
@@ -28,8 +31,10 @@ docker compose logs -f --tail=200 bot
 
 Notes:
 
-- SQLite is persisted under `./data` so upgrades keep state.
+- SQLite is persisted under Docker volume `bot_data` so upgrades keep state.
+- Runtime logs and history snapshots are persisted under Docker volume `bot_logs`.
 - DB migrations (adding missing columns, default backfills) run on startup in `src/database/database.py`.
+- For production updates, stop the bot and copy `/data/db.sqlite3` to `./backups/` before rebuilding; see `../../RUNBOOK.md`.
 
 ## Debugging checklist
 
@@ -44,7 +49,7 @@ Common causes:
 
 - Missing `BOT_TOKEN` / `VOIDAI_API_KEY` → startup raises in `src/config.py`.
 - Bad `.env` formatting (spaces, quotes, wrong newline) → variables not loaded.
-- Filesystem permissions on `./logs` or `./data` (should be writable).
+- Unexpected `DATABASE_PATH` change.
 
 ### 2) Telegram network errors (polling failures)
 
@@ -61,10 +66,10 @@ Actions:
 
 ### 3) VoidAI errors / empty model responses
 
-Inspect bot logs and prompt log:
+Inspect bot logs and prompt log inside `/app/logs`:
 
-- `./logs/bot.log`
-- `./logs/final_prompt.md`
+- `/app/logs/bot.log`
+- `/app/logs/final_prompt.md`
 
 Actions:
 
@@ -75,11 +80,11 @@ Actions:
 
 Expected persisted snapshot location:
 
-- `./logs/chats_history/for_startup/*.jsonl`
+- `/app/logs/chats_history/for_startup/*.jsonl` inside the container.
 
 Actions:
 
-- Ensure `./logs` is mounted (Compose mounts it to `/app/logs`).
+- Ensure Docker volume `bot_logs` is mounted to `/app/logs`.
 - Confirm the directory is writable and files are being created.
 
 ### 5) Inspect the running container
@@ -93,6 +98,17 @@ Useful checks inside:
 - `env | sort` (ensure secrets are present)
 - `ls -la /app/logs`
 - `ls -la /data`
+
+## Production backup before update
+
+```bash
+cd /opt/ai-chating-bot
+mkdir -p backups
+docker compose stop bot
+docker compose cp bot:/data/db.sqlite3 "./backups/db.sqlite3.$(date -u +%Y%m%dT%H%M%SZ)"
+```
+
+Then pull, rebuild, start, and verify according to `../../RUNBOOK.md`.
 
 ## Safe restart
 

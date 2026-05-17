@@ -22,7 +22,8 @@ Read these first:
 | `spec/schemas/conversation-session-core.json` | Core schema for the conversation assistant slice. |
 | `spec/schemas/group-control-profile-core.json` | Core schema for admin-owned group control. |
 | `spec/schemas/spam-assessment-core.json` | Core schema for anti-spam assessment results. |
-| `spec/schemas/participant-reputation-core.json` | Core schema for global participant karma. |
+| `spec/schemas/group-member-state-core.json` | Canonical schema for group-local member state and karma. |
+| `spec/schemas/participant-reputation-core.json` | Deprecated legacy schema for historical global participant reputation. |
 | `spec/schemas/spam-review-core.json` | Core schema for cheap-model spam review and audit. |
 | `spec/schemas/spam-vote-session-core.json` | Core schema for community spam voting. |
 | `spec/api/telegram-interface.yaml` | Public Telegram commands/messages interaction contract. |
@@ -54,6 +55,12 @@ The files under `spec/docs/` and `spec/contracts/` are retained as historical, o
 
 Conflict rule: when any `spec/docs/` or `spec/contracts/` file conflicts with `spec/intent.md`, `spec/architecture.md`, `spec/l1-scope.md`, `spec/l1-trace.md`, `spec/schemas/`, `spec/api/`, `spec/errors/`, or `spec/spec-graph.yaml`, the canonical artifact wins.
 
+Production operations runbook:
+
+- [`../RUNBOOK.md`](../RUNBOOK.md) - primary Docker production handoff: first deploy, verification, subsequent production updates, backup, rollback, and debugging.
+- [`spec/docs/runbook_deploy_first_start.md`](docs/runbook_deploy_first_start.md) - spec-layer operational reference for first Docker start.
+- [`spec/docs/runbook_update_and_debug.md`](docs/runbook_update_and_debug.md) - spec-layer operational reference for production updates and debugging.
+
 Current reference roles:
 
 | Path | Role |
@@ -62,7 +69,7 @@ Current reference roles:
 | `spec/docs/database_schema.md` | Current SQLite implementation reference. |
 | `spec/docs/llm_api_spec.md` | Current VoidAI integration reference. |
 | `spec/docs/project_structure.md` | Current repository structure reference. |
-| `spec/docs/runbook_*.md` | Operational Docker deployment and debugging runbooks. |
+| `spec/docs/runbook_*.md` | Operational Docker deployment, production update, rollback, and debugging runbooks. |
 | `spec/docs/analysis_tools_and_agents.md` | Future architecture analysis, non-canonical. |
 | `spec/docs/planned_features_analysis.md` | Future feature analysis, non-canonical. |
 | `spec/contracts/bot_commands.md` | Legacy command reference; superseded by `spec/api/telegram-interface.yaml` for canonical Telegram API. |
