@@ -9,6 +9,10 @@ The profanity rule is a moderation rule, not a spam rule. It may reuse the same
 cheap classifier call as anti-spam, but runtime policy must map profanity
 signals to moderation and reputation actions separately from spam thresholds.
 
+This policy also defines the admin reply `/mute` command. Manual admin mutes
+are moderation actions, not spam decisions, and do not require a classifier
+signal.
+
 ## Activation
 
 Profanity moderation runs only in Telegram groups where conversation mode is
@@ -82,6 +86,35 @@ The 24-hour mute is calculated from the moderation decision time.
 The karma decrement is global by `telegram_user_id` and uses the same
 participant reputation store as other karma changes.
 
+## Admin Manual Mute
+
+Group admins may use `/mute` only as a reply to a normal user-authored message.
+The command is available only in allowed group or supergroup chats.
+
+Accepted forms:
+
+- `/mute` means `/mute 1d`;
+- `/mute Nh` mutes for `N` hours;
+- `/mute Nd` mutes for `N` days.
+
+`N` must be a positive integer. Other units and compound durations are rejected.
+
+Manual `/mute` targets must be normal Telegram users. Messages authored by bots,
+Telegram admins, anonymous admins, or sender_chat/group actors must be rejected.
+
+The mute is applied with Telegram `restrictChatMember` until the requested
+duration expires. The original replied-to message is not deleted.
+
+`/mute` without an argument applies a 1-day mute and does not change karma.
+Manual mutes longer than 1 day decrement the target user's global karma by the
+number of muted days, calculated as `ceil(duration_seconds / 86400)`. For
+example, `/mute 2d` decrements karma by `-2`, and `/mute 25h` also decrements
+karma by `-2`.
+
+The karma decrement is applied only after Telegram accepts the mute or reports
+that the restriction is already satisfied. Missing mute permissions or provider
+errors must not change karma.
+
 ## Interaction With Spam Decisions
 
 Spam decisions and profanity moderation are evaluated independently from the
@@ -126,6 +159,18 @@ Missing permission warning:
 
 ```text
 {display_name}, сообщение нарушает правило уважительного общения, но я не могу выдать мут: недостаточно прав.
+```
+
+Manual `/mute` success without karma penalty:
+
+```text
+пользователь сможет писать в чат через 1 день.
+```
+
+Manual `/mute` success with karma penalty:
+
+```text
+пользователь сможет писать в чат через N дней. Теперь его рейтинг R
 ```
 
 ## Telegram Permission Failures

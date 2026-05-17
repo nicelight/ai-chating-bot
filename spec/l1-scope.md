@@ -69,7 +69,7 @@ The L1 API surface is `Telegram commands/messages`.
 
 API artifacts under `spec/api/` describe Telegram bot interactions as public product contracts. They do not imply that the bot exposes an HTTP REST server.
 
-Public Telegram commands include `/help`, `/about`, `/statusconv`, `/raiting`, and `/report`. `/about` is a public informational command that links to the source repository and MIT license. Bot-owner users may use `/addclientgroup <group_id>` to authorize one Telegram group for bot operation. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. `/raiting` is a read-only participant reputation command available to normal Telegram users. `/report` is a public group command used in reply to a message that should be reviewed by community spam voting. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, `/banreport`, `/banlevel`, `/voteforbanlevel`, `/censure`, and `/rulesurl`, require a Telegram group admin actor and an allowed client group.
+Public Telegram commands include `/help`, `/about`, `/statusconv`, `/raiting`, and `/report`. `/about` is a public informational command that links to the source repository and MIT license. Bot-owner users may use `/addclientgroup <group_id>` to authorize one Telegram group for bot operation. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. `/raiting` is a read-only participant reputation command available to normal Telegram users. `/report` is a public group command used in reply to a message that should be reviewed by community spam voting. Mutating group-control and moderation commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, `/banreport`, `/banlevel`, `/voteforbanlevel`, `/censure`, `/rulesurl`, and `/mute`, require a Telegram group admin actor and an allowed client group. `/carma` is an admin-only participant reputation command.
 
 The literal conversation assistant name trigger for L1.0 is `бригадир`.
 
@@ -138,6 +138,7 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - Admins may use `/carma +N` and `/carma -N` in reply to a Telegram user-authored message to manually adjust that user's global karma by the signed integer value. Admins may also use `/carma +N @username` and `/carma -N @username` without a reply when the username resolves from local bot data to a known Telegram user id. There is no product-level maximum for `N`.
 - Global karma is keyed by `telegram_user_id`.
 - `/raiting` displays the top 30 global karma participants and the caller's own karma.
+- Admins may use `/mute` as a reply to a normal user-authored message. `/mute` without an argument means a 1-day mute with no karma change. `/mute Nh` mutes for `N` hours and `/mute Nd` mutes for `N` days, where `N` is a positive integer. Mutes longer than 1 day decrement the target user's global karma by the number of muted days, calculated as the ceiling of the total duration in days.
 - Anti-farming is intentionally out of scope except self-reaction rejection, actor-karma reaction gates, admin reaction weights, idempotency for one processed reply event, one processed reaction signal per actor/message/reaction kind, and one processed `/carma` command message.
 - Anti-spam is active only in groups where `/startconv` has enabled conversation mode.
 - Telegram admins and bots are excluded from anti-spam checks.
@@ -197,3 +198,4 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - The bot sends a polite public warning and includes the configured group rules URL when present.
 - Group admins may configure the rules URL with `/rulesurl <url>`.
 - Missing mute permissions are recorded as moderation action failures; they do not delete the message, start spam voting, or ban the author.
+- Admin reply `/mute` is separate from classifier-driven profanity moderation. It applies a Telegram mute to the replied normal user and never deletes the original message. Admins, bots, anonymous admins, and sender_chat/group-authored messages are not valid `/mute` targets.

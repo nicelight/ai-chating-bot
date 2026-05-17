@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from math import ceil
 from urllib.parse import urlparse
 
 from aiogram import Bot, Router
@@ -14,6 +16,7 @@ from src.handlers.anti_spam.integration import (
 )
 from src.contracts.telegram import parse_public_group_username, parse_telegram_user_username
 from src.infrastructure.telegram.actors import is_group_anonymous_bot_user
+from src.infrastructure.telegram.moderation import mute_chat_member_until
 from src.slices.admin_control.application.admin_policy import (
     can_mutate_group_configuration,
     status_has_admin_rights,
@@ -178,6 +181,51 @@ def _parse_manual_karma_command(text: str | None) -> tuple[int, str | None] | No
         if username is None:
             return None
     return value, username
+
+
+def _parse_mute_duration(text: str | None) -> timedelta | None:
+    parts = (text or "").split()
+    if len(parts) == 1:
+        return timedelta(days=1)
+    if len(parts) != 2:
+        return None
+
+    raw_value = parts[1]
+    if len(raw_value) < 2 or raw_value[-1] not in {"h", "d"}:
+        return None
+
+    digits = raw_value[:-1]
+    if not digits.isdecimal():
+        return None
+
+    value = int(digits)
+    if value < 1:
+        return None
+
+    if raw_value[-1] == "h":
+        return timedelta(hours=value)
+    return timedelta(days=value)
+
+
+def _mute_duration_days(duration: timedelta) -> int:
+    return ceil(duration.total_seconds() / 86400)
+
+
+def _format_mute_duration(duration: timedelta) -> str:
+    total_seconds = int(duration.total_seconds())
+    if total_seconds % 86400 == 0:
+        days = total_seconds // 86400
+        return f"{days} {_russian_plural(days, 'день', 'дня', 'дней')}"
+    hours = total_seconds // 3600
+    return f"{hours} {_russian_plural(hours, 'час', 'часа', 'часов')}"
+
+
+def _russian_plural(value: int, one: str, few: str, many: str) -> str:
+    if value % 10 == 1 and value % 100 != 11:
+        return one
+    if 2 <= value % 10 <= 4 and not 12 <= value % 100 <= 14:
+        return few
+    return many
 
 
 def _telegram_user_display_name(user: object) -> str | None:
@@ -614,6 +662,98 @@ async def cmd_adjust_carma(message: Message, bot: Bot) -> None:
     await message.answer(f"Карма изменена на {karma_delta:+d}.{suffix}")
 
 
+@router.message(Command("mute"))
+async def cmd_mute(message: Message, bot: Bot) -> None:
+    """Mute a replied user for an admin-supplied duration."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    duration = _parse_mute_duration(message.text)
+    if duration is None:
+        await message.answer("Используйте `/mute`, `/mute 3h` или `/mute 2d`.")
+        return
+
+    reply = message.reply_to_message
+    if reply is None:
+        await message.answer("Ответьте командой /mute на сообщение пользователя.")
+        return
+    if getattr(reply, "sender_chat", None) is not None:
+        await message.answer("Мутить можно только пользователей.")
+        return
+
+    target_author = getattr(reply, "from_user", None)
+    target_user_id = getattr(target_author, "id", None)
+    if (
+        target_author is None
+        or not isinstance(target_user_id, int)
+        or target_user_id < 1
+        or getattr(target_author, "is_bot", False)
+    ):
+        await message.answer("Мутить можно только пользователей.")
+        return
+
+    target_is_admin = await try_is_user_admin(bot, message.chat.id, target_user_id)
+    if target_is_admin is None:
+        await message.answer("Не удалось проверить пользователя.")
+        return
+    if target_is_admin:
+        await message.answer("Администраторов мутить нельзя.")
+        return
+
+    penalty_days = _mute_duration_days(duration) if duration > timedelta(days=1) else 0
+    actor_user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if penalty_days and (not isinstance(actor_user_id, int) or actor_user_id < 1):
+        await message.answer("Не могу определить администратора для изменения кармы.")
+        return
+
+    mute_until = datetime.now(timezone.utc) + duration
+    mute_result = await mute_chat_member_until(
+        bot,
+        message.chat.id,
+        target_user_id,
+        mute_until,
+    )
+    if not mute_result.succeeded:
+        if mute_result.status == "failed_missing_permissions":
+            await message.answer("Не удалось замутить пользователя: у бота нет прав.")
+            return
+        await message.answer("Не удалось замутить пользователя.")
+        return
+
+    duration_text = _format_mute_duration(duration)
+    if not penalty_days:
+        await message.answer(f"пользователь сможет писать в чат через {duration_text}.")
+        return
+
+    result = await process_manual_karma_adjustment_signal(
+        telegram_chat_id=message.chat.id,
+        command_message_id=message.message_id,
+        actor_user_id=actor_user_id,
+        target_user_id=target_user_id,
+        replied_message_id=getattr(reply, "message_id", None),
+        karma_delta=-penalty_days,
+    )
+    if not result.processed or result.event is None:
+        await message.answer(
+            f"пользователь сможет писать в чат через {duration_text}. Не удалось изменить рейтинг."
+        )
+        return
+
+    current_karma = getattr(result.reputation, "karma", 0)
+    day_word = _russian_plural(penalty_days, "день", "дня", "дней")
+    await message.answer(
+        f"пользователь сможет писать в чат через {penalty_days} {day_word}. "
+        f"Теперь его рейтинг {current_karma}"
+    )
+
+
 @router.message(Command("repliescap"))
 async def cmd_set_replies_cap(message: Message, bot: Bot) -> None:
     """Configure per-user assistant-call cap before redirect/fallback appears."""
@@ -916,6 +1056,7 @@ async def cmd_help(message: Message) -> None:
             "\n"
             "Команды администратора:\n"
             "/carma +N, /carma -N или /carma +N @username - изменить карму пользователя.\n"
+            "/mute, /mute 3h или /mute 2d - временно запретить писать пользователю ответом на его сообщение.\n"
             "/startconv - включить разговорный режим.\n"
             "/stopconv - выключить разговорный режим.\n"
             "/role <текст> - задать роль и стиль бота.\n"

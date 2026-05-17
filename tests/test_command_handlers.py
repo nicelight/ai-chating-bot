@@ -93,6 +93,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                 "/raiting",
                 "/report",
                 "/carma",
+                "/mute",
                 "/startconv",
                 "/stopconv",
                 "/role",
@@ -132,6 +133,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
             "/raiting",
             "/report",
             "/carma",
+            "/mute",
             "/statusconv",
             "/help",
             "/about",
@@ -162,6 +164,10 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
         )
         self.assertIn(
             "/carma +N, /carma -N или /carma +N @username - изменить карму пользователя.",
+            message.answers[0],
+        )
+        self.assertIn(
+            "/mute, /mute 3h или /mute 2d - временно запретить писать пользователю ответом на его сообщение.",
             message.answers[0],
         )
 
@@ -912,6 +918,235 @@ class CarmaCommandTests(AllowedClientGroupTestCase):
 
                 process_adjustment.assert_not_called()
                 self.assertEqual(message.answers, [expected_answer])
+
+
+class MuteCommandTests(AllowedClientGroupTestCase):
+    def make_reply(self, *, is_bot=False, sender_chat=None, author_id=42):
+        return SimpleNamespace(
+            message_id=55,
+            text="target",
+            caption=None,
+            chat=SimpleNamespace(id=GROUP_CHAT_ID, title="Group", type="supergroup"),
+            from_user=SimpleNamespace(
+                id=author_id,
+                username="target",
+                full_name="Target User",
+                is_bot=is_bot,
+            ),
+            sender_chat=sender_chat,
+        )
+
+    async def test_mute_defaults_to_one_day_without_karma_penalty(self):
+        message = FakeMessage(
+            "/mute",
+            message_id=90,
+            reply_to_message=self.make_reply(),
+        )
+        bot = object()
+        mute_result = SimpleNamespace(succeeded=True, status="ok")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(
+                commands,
+                "mute_chat_member_until",
+                AsyncMock(return_value=mute_result),
+            ) as mute_until,
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_mute(message, bot)
+
+        self.assertEqual(mute_until.await_count, 1)
+        args = mute_until.await_args.args
+        self.assertEqual(args[:3], (bot, GROUP_CHAT_ID, 42))
+        self.assertIsNotNone(args[3].tzinfo)
+        process_adjustment.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["пользователь сможет писать в чат через 1 день."],
+        )
+
+    async def test_mute_longer_than_one_day_applies_karma_penalty_after_success(self):
+        message = FakeMessage(
+            "/mute 2d",
+            message_id=90,
+            reply_to_message=self.make_reply(),
+        )
+        bot = object()
+        mute_result = SimpleNamespace(succeeded=True, status="ok")
+        karma_result = SimpleNamespace(
+            processed=True,
+            event=SimpleNamespace(karma_delta=-2),
+            reputation=SimpleNamespace(karma=-8),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(
+                commands,
+                "mute_chat_member_until",
+                AsyncMock(return_value=mute_result),
+            ) as mute_until,
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(return_value=karma_result),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_mute(message, bot)
+
+        self.assertEqual(mute_until.await_args.args[:3], (bot, GROUP_CHAT_ID, 42))
+        process_adjustment.assert_awaited_once_with(
+            telegram_chat_id=GROUP_CHAT_ID,
+            command_message_id=90,
+            actor_user_id=USER_ID,
+            target_user_id=42,
+            replied_message_id=55,
+            karma_delta=-2,
+        )
+        self.assertEqual(
+            message.answers,
+            [
+                "пользователь сможет писать в чат через 2 дня. Теперь его рейтинг -8"
+            ],
+        )
+
+    async def test_mute_25_hours_penalizes_two_days(self):
+        message = FakeMessage(
+            "/mute 25h",
+            message_id=91,
+            reply_to_message=self.make_reply(),
+        )
+        karma_result = SimpleNamespace(
+            processed=True,
+            event=SimpleNamespace(karma_delta=-2),
+            reputation=SimpleNamespace(karma=3),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(
+                commands,
+                "mute_chat_member_until",
+                AsyncMock(return_value=SimpleNamespace(succeeded=True, status="ok")),
+            ),
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(return_value=karma_result),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_mute(message, object())
+
+        self.assertEqual(process_adjustment.await_args.kwargs["karma_delta"], -2)
+        self.assertEqual(
+            message.answers,
+            [
+                "пользователь сможет писать в чат через 2 дня. Теперь его рейтинг 3"
+            ],
+        )
+
+    async def test_mute_applies_no_karma_penalty_when_telegram_mute_fails(self):
+        message = FakeMessage(
+            "/mute 2d",
+            reply_to_message=self.make_reply(),
+        )
+        mute_result = SimpleNamespace(
+            succeeded=False,
+            status="failed_missing_permissions",
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(
+                commands,
+                "mute_chat_member_until",
+                AsyncMock(return_value=mute_result),
+            ),
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_mute(message, object())
+
+        process_adjustment.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["Не удалось замутить пользователя: у бота нет прав."],
+        )
+
+    async def test_mute_rejects_non_admin(self):
+        message = FakeMessage("/mute", reply_to_message=self.make_reply())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=False)),
+            patch.object(commands, "mute_chat_member_until", AsyncMock()) as mute_until,
+        ):
+            await commands.cmd_mute(message, object())
+
+        mute_until.assert_not_called()
+        self.assertEqual(message.answers, [ADMIN_ONLY_MESSAGE])
+
+    async def test_mute_rejects_invalid_duration(self):
+        for text in ("/mute 0h", "/mute -1d", "/mute 1w", "/mute 1.5h", "/mute 1h extra"):
+            with self.subTest(text=text):
+                message = FakeMessage(text, reply_to_message=self.make_reply())
+                with (
+                    patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+                    patch.object(commands, "mute_chat_member_until", AsyncMock()) as mute_until,
+                ):
+                    await commands.cmd_mute(message, object())
+
+                mute_until.assert_not_called()
+                self.assertEqual(
+                    message.answers,
+                    ["Используйте `/mute`, `/mute 3h` или `/mute 2d`."],
+                )
+
+    async def test_mute_requires_reply_to_normal_user_message(self):
+        cases = (
+            (None, "Ответьте командой /mute на сообщение пользователя."),
+            (
+                self.make_reply(sender_chat=SimpleNamespace(id=GROUP_CHAT_ID)),
+                "Мутить можно только пользователей.",
+            ),
+            (self.make_reply(is_bot=True), "Мутить можно только пользователей."),
+        )
+
+        for reply, expected_answer in cases:
+            with self.subTest(reply=reply):
+                message = FakeMessage("/mute", reply_to_message=reply)
+                with (
+                    patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+                    patch.object(commands, "mute_chat_member_until", AsyncMock()) as mute_until,
+                ):
+                    await commands.cmd_mute(message, object())
+
+                mute_until.assert_not_called()
+                self.assertEqual(message.answers, [expected_answer])
+
+    async def test_mute_rejects_admin_target(self):
+        message = FakeMessage("/mute", reply_to_message=self.make_reply())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "mute_chat_member_until", AsyncMock()) as mute_until,
+        ):
+            await commands.cmd_mute(message, object())
+
+        mute_until.assert_not_called()
+        self.assertEqual(message.answers, ["Администраторов мутить нельзя."])
 
 
 class AdminCommandPermissionTests(AllowedClientGroupTestCase):

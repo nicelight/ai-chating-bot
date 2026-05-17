@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Telegram Bot Interaction Contract
-  version: 0.4.0
+  version: 0.5.0
   description: >
     L1 API contract for observable Telegram commands, messages, and callbacks.
     This document describes bot interactions, not an HTTP server exposed by the runtime.
@@ -421,6 +421,15 @@ components:
                   - reply_target
               - required:
                   - target_username
+        - if:
+            properties:
+              command:
+                const: mute
+            required:
+              - command
+          then:
+            required:
+              - reply_target
       properties:
         command:
           type: string
@@ -440,6 +449,7 @@ components:
             - censure
             - rulesurl
             - carma
+            - mute
         telegram_chat_id:
           type: integer
         actor:
@@ -458,9 +468,13 @@ components:
             `+5` or `-5`; an optional second token may be a Telegram username
             such as `@username`. There is no product-level maximum for the
             absolute value.
+            For /mute this may be absent, `Nh`, or `Nd`; absent means `1d`,
+            and N must be a positive integer.
         reply_target:
           $ref: "#/components/schemas/KarmaAdjustmentTarget"
-          description: Required when command is carma without a username.
+          description: >
+            Required when command is carma without a username. Required for
+            /mute and must identify the replied-to normal user to restrict.
         target_username:
           type: string
           pattern: "^@[A-Za-z0-9_]{5,32}$"
@@ -485,7 +499,9 @@ components:
             The replied-to message author whose karma is adjusted. /carma
             accepts only Telegram user-authored messages and rejects bot,
             sender_chat, and group-authored messages. Target admin status does
-            not reject the command.
+            not reject the command. /mute also accepts only Telegram
+            user-authored messages, and rejects bots, admins, sender_chat, and
+            group-authored messages.
 
     AdminControlCommandResult:
       type: object
@@ -508,13 +524,15 @@ components:
             Telegram-visible command response. For /banreport off, this is the
             admin confirmation only; future automatic spam bans may complete
             without a public ban report.
+            For /mute with a karma penalty, this includes the muted day count
+            and updated participant rating.
         group_control_profile:
           $ref: "../schemas/group-control-profile-core.json"
         conversation_session:
           $ref: "../schemas/conversation-session-core.json"
         participant_reputation:
           $ref: "../schemas/participant-reputation-core.json"
-          description: Present when /carma changes a participant's global karma.
+          description: Present when /carma or /mute changes a participant's global karma.
 
     OwnerControlCommand:
       type: object

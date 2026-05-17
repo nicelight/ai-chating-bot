@@ -1,6 +1,6 @@
 {
-  "version": "0.6.0",
-  "released_at": "2026-05-13",
+  "version": "0.7.0",
+  "released_at": "2026-05-17",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
   "supersedes": [
@@ -187,6 +187,16 @@
       "scope": "events",
       "type": "update",
       "description": "Added SpamReviewEvent eligibility karma gate and high-risk signal diagnostics."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added admin reply /mute command with hour/day durations and default 1-day mute semantics."
+    },
+    {
+      "scope": "policies",
+      "type": "add",
+      "description": "Specified manual admin mute rules, target eligibility, Telegram restriction behaviour, and duration-based karma penalties for mutes longer than 1 day."
     }
   ],
   "semver_policy": {
