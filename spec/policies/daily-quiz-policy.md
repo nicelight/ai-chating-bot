@@ -17,6 +17,10 @@ Absence of the setting means scheduled quizzes are enabled.
 Group admins may start one quiz immediately with `/ask`. Manual `/ask` starts a
 quiz even when scheduled quizzes are disabled.
 
+Group admins may set the voting window with `/victorinavotetime <minutes>`.
+The value is stored per group and must be an integer from 1 to 60. If the
+command has no argument, the bot replies with the current voting window.
+
 Each eligible group gets at most one quiz per UTC calendar day. The bot plans
 the send time when the daily background job first sees that day for the group.
 The planned time is random within the remaining part of that day and is stored
@@ -48,13 +52,14 @@ skipped for the group rather than publishing an unsafe or malformed question.
 
 ## Voting
 
-The bot publishes the quiz as an inline-keyboard vote. Participants have 10
-minutes to vote. A participant may update their answer while the quiz is active;
-the last stored answer is used when the quiz closes.
+The bot publishes the quiz as an inline-keyboard vote. Participants have the
+configured group voting window to vote. A participant may select exactly one
+answer while the quiz is active; changing or replacing the stored answer is not
+allowed.
 
-After the 10-minute window, the bot closes the quiz, removes the active voting
-keyboard, publishes the correct answer, the knowledge crumb text, and the
-usernames or display names of participants who selected the correct option.
+After the configured voting window, the bot closes the quiz, removes the active
+voting keyboard, publishes the correct answer, the knowledge crumb text, and
+the usernames or display names of participants who selected the correct option.
 Those participants receive the award.
 
 ## Knowledge Crumbs And Rating

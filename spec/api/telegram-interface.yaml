@@ -233,9 +233,8 @@ paths:
       x-allowed-client-group-required: true
       x-idempotent: false
       x-idempotency-note: >
-        A participant has one stored answer per quiz session. Repeating the same
-        answer is a no-op; sending a different answer updates the stored answer
-        while the session is active.
+        A participant has at most one stored answer per quiz session. Repeating
+        or changing an answer is rejected after the first accepted vote.
       x-voter-uniqueness-key: quiz_session_key + voter.telegram_user_id
       x-error-codes:
         - E400_INVALID_INPUT
@@ -485,6 +484,7 @@ components:
             - victorina
             - ask
             - victorinathematic
+            - victorinavotetime
         telegram_chat_id:
           type: integer
         actor:
@@ -509,6 +509,8 @@ components:
             the current scheduled quiz state.
             For /victorinathematic this may be absent to show the current
             thematic hint, or a text value up to 512 characters to update it.
+            For /victorinavotetime this may be absent to show the current
+            voting window, or a whole minute value from 1 to 60 to update it.
             /ask ignores argument_text and starts one quiz immediately.
         reply_target:
           $ref: "#/components/schemas/KarmaAdjustmentTarget"
@@ -566,8 +568,8 @@ components:
             without a public ban report.
             For /mute with a karma penalty, this includes the muted day count
             and updated participant rating.
-            For /victorina and /victorinathematic, this is the admin
-            confirmation or current thematic hint. /ask may produce the quiz
+            For /victorina, /victorinathematic, and /victorinavotetime, this is
+            the admin confirmation or current setting. /ask may produce the quiz
             message itself and no extra confirmation.
         group_control_profile:
           $ref: "../schemas/group-control-profile-core.json"
@@ -889,7 +891,6 @@ components:
           type: string
           enum:
             - answer_accepted
-            - answer_changed
             - rejected
         participant_reputation:
           $ref: "../schemas/participant-reputation-core.json"

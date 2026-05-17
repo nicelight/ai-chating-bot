@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 import aiosqlite
 
-from src.config import DATABASE_PATH
+from src.config import DATABASE_PATH, QUIZ_VOTE_DURATION_MINUTES
 from src.slices.daily_quiz.domain import (
     DailyQuizQuestion,
     DailyQuizSchedule,
@@ -50,31 +50,37 @@ class DailyQuizRepository:
     async def get_group_quiz_settings(
         self,
         telegram_chat_id: int,
-    ) -> tuple[bool, str | None]:
+    ) -> tuple[bool, str | None, int]:
         try:
             async with aiosqlite.connect(self.database_path) as db:
                 cursor = await db.execute(
                     """
-                    SELECT COALESCE(s.daily_quiz_enabled, 1), s.daily_quiz_thematic
+                    SELECT COALESCE(s.daily_quiz_enabled, 1),
+                           s.daily_quiz_thematic,
+                           COALESCE(
+                               s.daily_quiz_vote_time_minutes,
+                               ?
+                           )
                     FROM Groups g
                     JOIN AiConversationSettings s ON s.group_id = g.id
                     WHERE g.telegram_chat_id = ?
                     """,
-                    (telegram_chat_id,),
+                    (QUIZ_VOTE_DURATION_MINUTES, telegram_chat_id),
                 )
                 row = await cursor.fetchone()
         except aiosqlite.OperationalError as exc:
             if "no such table" in str(exc) or "no such column" in str(exc):
-                return True, None
+                return True, None, QUIZ_VOTE_DURATION_MINUTES
             raise
         if row is None:
-            return True, None
+            return True, None, QUIZ_VOTE_DURATION_MINUTES
         thematic = (
             str(row[1]).strip()
             if row[1] is not None and str(row[1]).strip()
             else None
         )
-        return bool(int(row[0])), thematic
+        vote_time = _coerce_vote_time_minutes(row[2])
+        return bool(int(row[0])), thematic, vote_time
 
     async def set_group_quiz_enabled(
         self,
@@ -110,6 +116,28 @@ class DailyQuizRepository:
                     daily_quiz_thematic = excluded.daily_quiz_thematic
                 """,
                 (group_id, cleaned or None),
+            )
+            await db.commit()
+
+    async def set_group_quiz_vote_time_minutes(
+        self,
+        *,
+        group_id: int,
+        vote_time_minutes: int,
+    ) -> None:
+        vote_time = _coerce_vote_time_minutes(vote_time_minutes)
+        async with aiosqlite.connect(self.database_path) as db:
+            await db.execute(
+                """
+                INSERT INTO AiConversationSettings (
+                    group_id,
+                    daily_quiz_vote_time_minutes
+                )
+                VALUES (?, ?)
+                ON CONFLICT(group_id) DO UPDATE SET
+                    daily_quiz_vote_time_minutes = excluded.daily_quiz_vote_time_minutes
+                """,
+                (group_id, vote_time),
             )
             await db.commit()
 
@@ -308,6 +336,8 @@ class DailyQuizRepository:
                 (session_key, voter_telegram_user_id),
             )
             previous = await cursor.fetchone()
+            if previous is not None:
+                return "duplicate"
             await db.execute(
                 """
                 INSERT INTO DailyQuizVotes (
@@ -317,9 +347,6 @@ class DailyQuizRepository:
                     voted_at
                 )
                 VALUES (?, ?, ?, ?)
-                ON CONFLICT(session_key, voter_telegram_user_id) DO UPDATE SET
-                    choice_index = excluded.choice_index,
-                    voted_at = excluded.voted_at
                 """,
                 (
                     session_key,
@@ -329,9 +356,7 @@ class DailyQuizRepository:
                 ),
             )
             await db.commit()
-        if previous is None:
-            return "accepted"
-        return "changed" if int(previous[0]) != choice_index else "accepted"
+        return "accepted"
 
     async def close_session_and_award(
         self,
@@ -498,6 +523,16 @@ def _session_from_row(row: tuple[object, ...]) -> DailyQuizSession:
             knowledge_text=str(row[10]),
         ),
     )
+
+
+def _coerce_vote_time_minutes(value: object) -> int:
+    try:
+        minutes = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("daily quiz vote time must be an integer") from exc
+    if not 1 <= minutes <= 60:
+        raise ValueError("daily quiz vote time must be between 1 and 60 minutes")
+    return minutes
 
 
 def _format_datetime(value: datetime) -> str:

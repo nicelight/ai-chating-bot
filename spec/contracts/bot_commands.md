@@ -32,6 +32,7 @@ This document defines the public command interface exposed by the Telegram bot. 
 | `/victorina` | `[on|off]` | Admin | Enable, disable, or toggle scheduled daily quizzes. | "Викторина включена." / "Викторина выключена." | "Используйте `/victorina`, `/victorina on` или `/victorina off`." |
 | `/ask` | None | Admin | Immediately start one quiz poll. | Quiz message is sent. | "Не удалось запустить викторину." |
 | `/victorinathematic` | `[text]` | Admin | Set the quiz thematic hint, or show the current hint when text is omitted. | "Тематика викторины обновлена: ..." / "Текущая тематика викторины: ..." | "Тематика викторины должна быть не длиннее 512 символов." |
+| `/victorinavotetime` | `[minutes]` | Admin | Set the quiz voting window in minutes, or show the current value when minutes are omitted. Range: 1-60. | "Время голосования викторины обновлено: {n} минут." / "Текущее время голосования викторины: {n} минут." | "Используйте `/victorinavotetime 10`, число минут от 1 до 60." |
 | `/statusconv` | None | Any | View current settings. | "Bot is {status}..." | "This command is only available in group chats." |
 | `/help` | None | Any | Show command reference for conversation mode. | "Commands: ..." | (N/A) |
 

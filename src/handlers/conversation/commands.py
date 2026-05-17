@@ -513,7 +513,11 @@ async def cmd_status_conversation(message: Message) -> None:
     redirection_group_display = settings["redirection_group"] or "not configured"
     ban_report_display = "on" if settings["auto_ban_report_enabled"] else "off"
     censure_display = "on" if settings.get("moderation_censure_enabled", True) else "off"
-    quiz_enabled, quiz_thematic = await DailyQuizRepository().get_group_quiz_settings(
+    (
+        quiz_enabled,
+        quiz_thematic,
+        quiz_vote_time_minutes,
+    ) = await DailyQuizRepository().get_group_quiz_settings(
         message.chat.id
     )
     quiz_display = "on" if quiz_enabled else "off"
@@ -533,6 +537,7 @@ async def cmd_status_conversation(message: Message) -> None:
             f"Censure: {censure_display}\n"
             f"Victorina: {quiz_display}\n"
             f"Victorina thematic: {quiz_thematic_display}\n"
+            f"Victorina vote time: {quiz_vote_time_minutes} minutes\n"
             f"Rules URL: {rules_url_display}\n"
             f"Vote for ban level: {vote_threshold_display}%.\n"
             f"Auto-ban level: {auto_ban_threshold_display}%.\n"
@@ -807,7 +812,9 @@ async def cmd_set_victorina(message: Message, bot: Bot) -> None:
         return
 
     repository = DailyQuizRepository()
-    current_enabled, _thematic = await repository.get_group_quiz_settings(message.chat.id)
+    current_enabled, _thematic, _vote_time = await repository.get_group_quiz_settings(
+        message.chat.id
+    )
     enabled = not current_enabled if mode == "toggle" else mode == "on"
     group_id = await get_or_create_group(message.chat.id)
     await repository.set_group_quiz_enabled(group_id=group_id, enabled=enabled)
@@ -850,7 +857,7 @@ async def cmd_set_victorina_thematic(message: Message, bot: Bot) -> None:
     repository = DailyQuizRepository()
     thematic = _command_payload(message.text)
     if not thematic:
-        _enabled, current_thematic = await repository.get_group_quiz_settings(
+        _enabled, current_thematic, _vote_time = await repository.get_group_quiz_settings(
             message.chat.id
         )
         await message.answer(
@@ -864,6 +871,59 @@ async def cmd_set_victorina_thematic(message: Message, bot: Bot) -> None:
     group_id = await get_or_create_group(message.chat.id)
     await repository.set_group_quiz_thematic(group_id=group_id, thematic=thematic)
     await message.answer(f"Тематика викторины обновлена: {thematic}")
+
+
+@router.message(Command("victorinavotetime"))
+async def cmd_set_victorina_vote_time(message: Message, bot: Bot) -> None:
+    """Show or update the quiz voting window in minutes."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    repository = DailyQuizRepository()
+    payload = _command_payload(message.text)
+    if not payload:
+        _enabled, _thematic, vote_time_minutes = (
+            await repository.get_group_quiz_settings(message.chat.id)
+        )
+        await message.answer(
+            f"Текущее время голосования викторины: {vote_time_minutes} минут."
+        )
+        return
+
+    parts = payload.split()
+    if len(parts) != 1:
+        await message.answer(
+            "Используйте `/victorinavotetime 10`, число минут от 1 до 60."
+        )
+        return
+    try:
+        vote_time_minutes = int(parts[0])
+    except ValueError:
+        await message.answer(
+            "Используйте `/victorinavotetime 10`, число минут от 1 до 60."
+        )
+        return
+    if not 1 <= vote_time_minutes <= 60:
+        await message.answer(
+            "Используйте `/victorinavotetime 10`, число минут от 1 до 60."
+        )
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    await repository.set_group_quiz_vote_time_minutes(
+        group_id=group_id,
+        vote_time_minutes=vote_time_minutes,
+    )
+    await message.answer(
+        f"Время голосования викторины обновлено: {vote_time_minutes} минут."
+    )
 
 
 @router.message(Command("repliescap"))
@@ -1172,6 +1232,7 @@ async def cmd_help(message: Message) -> None:
             "/ask - сразу запустить один вопрос викторины.\n"
             "/victorina, /victorina on или /victorina off - переключить ежедневную викторину.\n"
             "/victorinathematic [текст] - задать или посмотреть тематику вопросов викторины.\n"
+            "/victorinavotetime [минуты] - задать или посмотреть время голосования викторины.\n"
             "/startconv - включить разговорный режим.\n"
             "/stopconv - выключить разговорный режим.\n"
             "/role <текст> - задать роль и стиль бота.\n"

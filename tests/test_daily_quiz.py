@@ -107,7 +107,13 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             patcher.stop()
         self.temp_dir.cleanup()
 
-    async def allow_active_group(self, *, quiz_enabled=True, thematic=None):
+    async def allow_active_group(
+        self,
+        *,
+        quiz_enabled=True,
+        thematic=None,
+        vote_time_minutes=None,
+    ):
         async with aiosqlite.connect(self.db_path) as db:
             cursor = await db.execute(
                 "INSERT INTO Groups (telegram_chat_id, is_conversation_active) VALUES (?, 1)",
@@ -120,11 +126,12 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
                     group_id,
                     is_active,
                     daily_quiz_enabled,
-                    daily_quiz_thematic
+                    daily_quiz_thematic,
+                    daily_quiz_vote_time_minutes
                 )
-                VALUES (?, 1, ?, ?)
+                VALUES (?, 1, ?, ?, ?)
                 """,
-                (group_id, 1 if quiz_enabled else 0, thematic),
+                (group_id, 1 if quiz_enabled else 0, thematic, vote_time_minutes),
             )
             await db.execute(
                 """
@@ -153,7 +160,10 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_run_once_sends_due_quiz_for_active_allowed_group(self):
-        await self.allow_active_group(thematic="измерения малых токов")
+        await self.allow_active_group(
+            thematic="измерения малых токов",
+            vote_time_minutes=7,
+        )
         await self.repo.ensure_schedule(
             telegram_chat_id=CHAT_ID,
             quiz_date=NOW.date().isoformat(),
@@ -175,9 +185,11 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(bot.sent_messages), 1)
         self.assertIn("Ежедневная викторина", bot.sent_messages[0][1])
+        self.assertIn("На голосование есть 7 минут.", bot.sent_messages[0][1])
         self.assertEqual(len(bot.edited_reply_markup), 1)
         session = await self.repo.get_session(quiz_session_key(CHAT_ID, 701))
         self.assertIsNotNone(session)
+        self.assertEqual(session.closes_at, NOW + timedelta(minutes=7))
 
     async def test_disabled_victorina_group_is_not_scheduled(self):
         await self.allow_active_group(quiz_enabled=False)
@@ -191,7 +203,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(await self.repo.list_active_quiz_chat_ids(), [])
 
-    async def test_quiz_callback_records_and_changes_vote(self):
+    async def test_quiz_callback_rejects_second_vote(self):
         session = await self.create_session()
         callback = FakeCallback(
             data=make_quiz_callback_data(session.session_key, 1),
@@ -210,14 +222,15 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(first, "accepted")
-        self.assertEqual(second, "changed")
+        self.assertEqual(second, "duplicate")
         self.assertEqual(
             [answer["text"] for answer in callback.answers],
-            ["Ответ принят", "Ответ обновлен"],
+            ["Ответ принят", "Вы уже выбрали ответ"],
         )
+        self.assertTrue(callback.answers[1]["show_alert"])
 
     async def test_ask_path_sends_immediate_quiz_with_thematic(self):
-        await self.allow_active_group(thematic="фильтры питания")
+        await self.allow_active_group(thematic="фильтры питания", vote_time_minutes=3)
         bot = FakeBot()
 
         async def generator(**kwargs):
@@ -233,6 +246,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(session.telegram_chat_id, CHAT_ID)
+        self.assertEqual(session.closes_at, NOW + timedelta(minutes=3))
         self.assertEqual(len(bot.sent_messages), 1)
 
     async def test_close_awards_crumbs_and_every_tenth_adds_karma(self):
@@ -346,27 +360,6 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(VoidAIProviderError):
                 await generate_daily_quiz_question()
-
-    async def test_repository_can_load_legacy_four_option_session(self):
-        legacy_question = DailyQuizQuestion(
-            question="Старый вопрос",
-            options=("A", "B", "C", "D"),
-            correct_option_index=1,
-            knowledge_text="Старое объяснение.",
-        )
-
-        session = await self.repo.create_session(
-            session_key=quiz_session_key(CHAT_ID, 702),
-            telegram_chat_id=CHAT_ID,
-            quiz_message_id=702,
-            question=legacy_question,
-            created_at=NOW,
-            closes_at=NOW,
-        )
-
-        loaded = await self.repo.get_session(session.session_key)
-        self.assertIsNotNone(loaded)
-        self.assertEqual(len(loaded.question.options), 4)
 
 
 if __name__ == "__main__":

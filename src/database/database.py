@@ -54,6 +54,7 @@ async def initialize_db():
                 moderation_rules_message_url TEXT DEFAULT NULL,
                 daily_quiz_enabled INTEGER NOT NULL DEFAULT 1,
                 daily_quiz_thematic TEXT DEFAULT NULL,
+                daily_quiz_vote_time_minutes INTEGER DEFAULT NULL,
                 last_message_time TIMESTAMP,
                 FOREIGN KEY (group_id) REFERENCES Groups (id)
             );
@@ -108,6 +109,10 @@ async def initialize_db():
         if "daily_quiz_thematic" not in settings_columns:
             await db.execute(
                 "ALTER TABLE AiConversationSettings ADD COLUMN daily_quiz_thematic TEXT DEFAULT NULL;"
+            )
+        if "daily_quiz_vote_time_minutes" not in settings_columns:
+            await db.execute(
+                "ALTER TABLE AiConversationSettings ADD COLUMN daily_quiz_vote_time_minutes INTEGER DEFAULT NULL;"
             )
 
         # Sync the group activity flag with conversation settings state

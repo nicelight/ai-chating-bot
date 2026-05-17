@@ -465,6 +465,9 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "spam_auto_ban_threshold",
                 "moderation_censure_enabled",
                 "moderation_rules_message_url",
+                "daily_quiz_enabled",
+                "daily_quiz_thematic",
+                "daily_quiz_vote_time_minutes",
             }.issubset(settings_columns)
         )
 

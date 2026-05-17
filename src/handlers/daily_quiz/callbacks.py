@@ -58,8 +58,8 @@ async def process_daily_quiz_callback(
         choice_index=payload.choice_index,
         voted_at=current_time,
     )
-    if outcome == "changed":
-        await _answer(callback_query, "Ответ обновлен")
+    if outcome == "duplicate":
+        await _answer(callback_query, "Вы уже выбрали ответ", show_alert=True)
     else:
         await _answer(callback_query, "Ответ принят")
     return outcome

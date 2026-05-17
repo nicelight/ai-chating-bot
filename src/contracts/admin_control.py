@@ -76,6 +76,7 @@ class GroupControlProfile:
     moderation_rules_message_url: str | None = None
     daily_quiz_enabled: bool | None = None
     daily_quiz_thematic: str | None = None
+    daily_quiz_vote_time_minutes: int | None = None
 
     def __post_init__(self) -> None:
         validate_identifier("id", self.id, max_length=128)
@@ -149,3 +150,13 @@ class GroupControlProfile:
             and not 1 <= len(self.daily_quiz_thematic) <= 512
         ):
             raise ValueError("daily_quiz_thematic must be between 1 and 512 chars")
+        if (
+            self.daily_quiz_vote_time_minutes is not None
+            and type(self.daily_quiz_vote_time_minutes) is not int
+        ):
+            raise ValueError("daily_quiz_vote_time_minutes must be an integer")
+        if (
+            self.daily_quiz_vote_time_minutes is not None
+            and not 1 <= self.daily_quiz_vote_time_minutes <= 60
+        ):
+            raise ValueError("daily_quiz_vote_time_minutes must be between 1 and 60")

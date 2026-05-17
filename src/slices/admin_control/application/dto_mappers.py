@@ -95,6 +95,10 @@ def group_control_profile_from_current_settings(
             "daily_quiz_thematic",
             max_length=512,
         ),
+        daily_quiz_vote_time_minutes=_optional_int(
+            _read(settings, "daily_quiz_vote_time_minutes"),
+            "daily_quiz_vote_time_minutes",
+        ),
     )
 
 

@@ -97,6 +97,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                 "/ask",
                 "/victorina",
                 "/victorinathematic",
+                "/victorinavotetime",
                 "/startconv",
                 "/stopconv",
                 "/role",
@@ -140,6 +141,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
             "/ask",
             "/victorina",
             "/victorinathematic",
+            "/victorinavotetime",
             "/statusconv",
             "/help",
             "/about",
@@ -179,6 +181,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
         self.assertIn("/ask - сразу запустить один вопрос викторины.", message.answers[0])
         self.assertIn("/victorina on", message.answers[0])
         self.assertIn("/victorinathematic [текст]", message.answers[0])
+        self.assertIn("/victorinavotetime [минуты]", message.answers[0])
 
     async def test_about_is_public(self):
         message = FakeMessage("/about", chat_type="private")
@@ -323,7 +326,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                 "DailyQuizRepository",
                 return_value=SimpleNamespace(
                     get_group_quiz_settings=AsyncMock(
-                        return_value=(False, "power supplies")
+                        return_value=(False, "power supplies", 12)
                     )
                 ),
             ),
@@ -348,6 +351,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                     "Censure: off\n"
                     "Victorina: off\n"
                     "Victorina thematic: power supplies\n"
+                    "Victorina vote time: 12 minutes\n"
                     "Rules URL: https://t.me/group/123\n"
                     "Vote for ban level: 20%.\n"
                     "Auto-ban level: 80%.\n"
@@ -1180,7 +1184,7 @@ class QuizAdminCommandTests(AllowedClientGroupTestCase):
     async def test_victorina_toggles_current_state_without_argument(self):
         message = FakeMessage("/victorina")
         quiz_repo = SimpleNamespace(
-            get_group_quiz_settings=AsyncMock(return_value=(True, None)),
+            get_group_quiz_settings=AsyncMock(return_value=(True, None, 10)),
             set_group_quiz_enabled=AsyncMock(),
         )
 
@@ -1206,7 +1210,9 @@ class QuizAdminCommandTests(AllowedClientGroupTestCase):
             with self.subTest(text=text):
                 message = FakeMessage(text)
                 quiz_repo = SimpleNamespace(
-                    get_group_quiz_settings=AsyncMock(return_value=(not enabled, None)),
+                    get_group_quiz_settings=AsyncMock(
+                        return_value=(not enabled, None, 10)
+                    ),
                     set_group_quiz_enabled=AsyncMock(),
                 )
                 with (
@@ -1281,7 +1287,7 @@ class QuizAdminCommandTests(AllowedClientGroupTestCase):
         show_message = FakeMessage("/victorinathematic")
         set_message = FakeMessage("/victorinathematic импульсные блоки питания")
         quiz_repo = SimpleNamespace(
-            get_group_quiz_settings=AsyncMock(return_value=(True, "АЦП и шум")),
+            get_group_quiz_settings=AsyncMock(return_value=(True, "АЦП и шум", 10)),
             set_group_quiz_thematic=AsyncMock(),
         )
 
@@ -1321,6 +1327,59 @@ class QuizAdminCommandTests(AllowedClientGroupTestCase):
             message.answers,
             ["Тематика викторины должна быть не длиннее 512 символов."],
         )
+
+    async def test_victorinavotetime_sets_and_shows_current_value(self):
+        show_message = FakeMessage("/victorinavotetime")
+        set_message = FakeMessage("/victorinavotetime 15")
+        quiz_repo = SimpleNamespace(
+            get_group_quiz_settings=AsyncMock(return_value=(True, None, 8)),
+            set_group_quiz_vote_time_minutes=AsyncMock(),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_vote_time(show_message, object())
+            await commands.cmd_set_victorina_vote_time(set_message, object())
+
+        quiz_repo.set_group_quiz_vote_time_minutes.assert_awaited_once_with(
+            group_id=GROUP_ID,
+            vote_time_minutes=15,
+        )
+        self.assertEqual(
+            show_message.answers,
+            ["Текущее время голосования викторины: 8 минут."],
+        )
+        self.assertEqual(
+            set_message.answers,
+            ["Время голосования викторины обновлено: 15 минут."],
+        )
+
+    async def test_victorinavotetime_rejects_invalid_value_and_non_admin(self):
+        invalid = FakeMessage("/victorinavotetime 0")
+        non_admin = FakeMessage("/victorinavotetime 15")
+        quiz_repo = SimpleNamespace(set_group_quiz_vote_time_minutes=AsyncMock())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_vote_time(invalid, object())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=False)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_vote_time(non_admin, object())
+
+        quiz_repo.set_group_quiz_vote_time_minutes.assert_not_called()
+        self.assertEqual(
+            invalid.answers,
+            ["Используйте `/victorinavotetime 10`, число минут от 1 до 60."],
+        )
+        self.assertEqual(non_admin.answers, [ADMIN_ONLY_MESSAGE])
 
 
 class AdminCommandPermissionTests(AllowedClientGroupTestCase):

@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from src.config import QUIZ_CHECK_INTERVAL_SECONDS, QUIZ_VOTE_DURATION_MINUTES
+from src.config import QUIZ_CHECK_INTERVAL_SECONDS
 from src.infrastructure.telegram.quiz import create_quiz_keyboard, quiz_session_key
 from src.slices.daily_quiz.application.question_generator import (
     generate_daily_quiz_question,
@@ -39,7 +39,7 @@ async def run_daily_quiz_once(
     await _ensure_today_schedules(repo, current_time, random_source)
     for schedule in await repo.list_due_schedules(current_time):
         try:
-            _enabled, thematic = await repo.get_group_quiz_settings(
+            _enabled, thematic, vote_time_minutes = await repo.get_group_quiz_settings(
                 schedule.telegram_chat_id
             )
             question = await question_generator(
@@ -52,6 +52,7 @@ async def run_daily_quiz_once(
                 telegram_chat_id=schedule.telegram_chat_id,
                 schedule_id=schedule.id,
                 question=question,
+                vote_time_minutes=vote_time_minutes,
                 now=current_time,
             )
         except Exception:
@@ -94,7 +95,9 @@ async def send_daily_quiz_now(
     """Generate and send one quiz immediately for an admin command."""
     repo = repository or DailyQuizRepository()
     current_time = _as_utc(now or datetime.now(timezone.utc))
-    _enabled, thematic = await repo.get_group_quiz_settings(telegram_chat_id)
+    _enabled, thematic, vote_time_minutes = await repo.get_group_quiz_settings(
+        telegram_chat_id
+    )
     question = await question_generator(
         group_name=str(telegram_chat_id),
         thematic=thematic,
@@ -104,6 +107,7 @@ async def send_daily_quiz_now(
         repo=repo,
         telegram_chat_id=telegram_chat_id,
         question=question,
+        vote_time_minutes=vote_time_minutes,
         now=current_time,
     )
 
@@ -142,6 +146,7 @@ async def _send_scheduled_quiz(
     telegram_chat_id: int,
     schedule_id: int,
     question: DailyQuizQuestion,
+    vote_time_minutes: int,
     now: datetime,
 ) -> None:
     session = await _publish_quiz(
@@ -149,6 +154,7 @@ async def _send_scheduled_quiz(
         repo=repo,
         telegram_chat_id=telegram_chat_id,
         question=question,
+        vote_time_minutes=vote_time_minutes,
         now=now,
     )
     await repo.mark_schedule_sent(schedule_id, quiz_message_id=session.quiz_message_id)
@@ -160,9 +166,10 @@ async def _publish_quiz(
     repo: DailyQuizRepository,
     telegram_chat_id: int,
     question: DailyQuizQuestion,
+    vote_time_minutes: int,
     now: datetime,
 ) -> DailyQuizSession:
-    text = _format_quiz_message(question)
+    text = _format_quiz_message(question, vote_time_minutes=vote_time_minutes)
     sent = await bot.send_message(telegram_chat_id, text)
     quiz_message_id = int(getattr(sent, "message_id"))
     session_key = quiz_session_key(telegram_chat_id, quiz_message_id)
@@ -177,7 +184,7 @@ async def _publish_quiz(
         quiz_message_id=quiz_message_id,
         question=question,
         created_at=now,
-        closes_at=now + timedelta(minutes=QUIZ_VOTE_DURATION_MINUTES),
+        closes_at=now + timedelta(minutes=vote_time_minutes),
     )
 
 
@@ -209,7 +216,11 @@ async def _close_quiz(
         )
 
 
-def _format_quiz_message(question: DailyQuizQuestion) -> str:
+def _format_quiz_message(
+    question: DailyQuizQuestion,
+    *,
+    vote_time_minutes: int,
+) -> str:
     lines = [
         "Ежедневная викторина",
         "",
@@ -219,7 +230,7 @@ def _format_quiz_message(question: DailyQuizQuestion) -> str:
     for index, option in enumerate(question.options):
         lines.append(f"{chr(ord('A') + index)}. {option}")
     lines.append("")
-    lines.append(f"На голосование есть {QUIZ_VOTE_DURATION_MINUTES} минут.")
+    lines.append(f"На голосование есть {vote_time_minutes} минут.")
     return "\n".join(lines)
 
 

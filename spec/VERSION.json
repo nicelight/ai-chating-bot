@@ -237,6 +237,21 @@
       "scope": "api",
       "type": "update",
       "description": "Expanded daily quiz callback choice_index to support 5 answer options."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added admin /victorinavotetime command for per-group quiz voting window configuration."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified one-shot quiz voting without answer changes and removed legacy 4-option session compatibility from the active contract."
+    },
+    {
+      "scope": "schemas",
+      "type": "update",
+      "description": "Extended GroupControlProfile with daily_quiz_vote_time_minutes."
     }
   ],
   "semver_policy": {
