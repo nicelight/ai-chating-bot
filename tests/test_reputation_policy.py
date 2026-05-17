@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from src.contracts import ParticipantReputation, TelegramUserActor
+from src.contracts import GroupMemberState, ParticipantReputation, TelegramUserActor
 from src.slices.participant_reputation.application.reputation_service import (
     ManualKarmaAdjustmentCommand,
     ReactionThankYouCommand,
@@ -181,18 +181,21 @@ class ReputationNormalizationTests(unittest.TestCase):
 
 
 class ReputationApplicationTests(unittest.TestCase):
-    def test_processes_reply_thanks_and_increments_target_global_karma(self):
+    def test_processes_reply_thanks_and_increments_target_group_local_karma(self):
         store = InMemoryReputationStore()
 
         result = process_reply_thanks(make_command(), store, now=NOW)
 
         self.assertTrue(result.processed)
         self.assertIsInstance(result.event, ReputationEvent)
-        self.assertIsInstance(result.reputation, ParticipantReputation)
+        self.assertIsInstance(result.reputation, GroupMemberState)
         self.assertEqual(result.reputation.telegram_user_id, 7)
-        self.assertEqual(result.reputation.reputation_key, "telegram-user:7:reputation")
+        self.assertEqual(result.reputation.telegram_chat_id, -1001234567890)
+        self.assertEqual(
+            result.reputation.member_state_key,
+            "telegram-group:-1001234567890:user:7:member-state",
+        )
         self.assertEqual(result.reputation.karma, 1)
-        self.assertEqual(result.reputation.source, "reply_thanks")
         self.assertEqual(result.reputation.last_event_id, result.event.id)
         self.assertEqual(len(store.events), 1)
 
@@ -255,7 +258,6 @@ class ReputationApplicationTests(unittest.TestCase):
         self.assertIsInstance(result.event, ReputationEvent)
         self.assertEqual(result.reputation.telegram_user_id, 7)
         self.assertEqual(result.reputation.karma, 1)
-        self.assertEqual(result.reputation.source, "reply_thanks")
         self.assertEqual(result.event.event_type, "reaction_thumbs_up_processed")
         self.assertEqual(
             result.event.event_key,
@@ -407,7 +409,6 @@ class ReputationApplicationTests(unittest.TestCase):
         self.assertEqual(first.event.karma_delta, -15)
         self.assertEqual(first.event.outcome, "karma_decremented")
         self.assertEqual(first.reputation.karma, -15)
-        self.assertEqual(first.reputation.source, "manual_adjustment")
         self.assertEqual(duplicate.event.outcome, "duplicate_event")
         self.assertEqual(duplicate.event.karma_delta, 0)
         self.assertEqual(store.reputations[7].karma, -15)

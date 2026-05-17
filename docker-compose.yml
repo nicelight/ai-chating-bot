@@ -5,12 +5,17 @@ services:
       dockerfile: Dockerfile
     container_name: ai-chating-bot
     restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
     environment:
       DATABASE_PATH: /data/db.sqlite3
       PYTHONUNBUFFERED: "1"
     env_file:
       - ./.env
     volumes:
-      - ./data:/data
-      - ./logs:/app/logs
+      - bot_data:/data
+      - bot_logs:/app/logs
 
+volumes:
+  bot_data:
+  bot_logs:

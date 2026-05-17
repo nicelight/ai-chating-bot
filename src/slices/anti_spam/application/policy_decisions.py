@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from src.contracts import SpamReviewEligibility
@@ -59,6 +59,9 @@ class AntiSpamDecisionInput:
     observed_at: datetime
     telegram_user_id: int | None = None
     recent_messages: tuple[RecentMessageObservation, ...] = ()
+    member_first_seen_at: datetime | None = None
+    member_message_count: int | None = None
+    member_was_seen_in_spam: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +111,8 @@ def evaluate_eligibility(input_data: AntiSpamDecisionInput) -> SpamReviewEligibi
         return _eligibility(input_data, "bot_exempt", False, signals)
     if input_data.telegram_user_id is None:
         return _eligibility(input_data, "non_user_author_exempt", False, signals)
+    if _trusted_member_skip_matches(input_data):
+        return _eligibility(input_data, "trusted_member_skipped", False, signals)
     if input_data.karma <= 0:
         return _eligibility(input_data, "karma_non_positive", True, signals)
     if signals:
@@ -224,6 +229,25 @@ def _eligibility(
         checked=checked,
         high_risk_signals=signals,
     )
+
+
+def _trusted_member_skip_matches(input_data: AntiSpamDecisionInput) -> bool:
+    first_seen_at = input_data.member_first_seen_at
+    message_count = input_data.member_message_count
+    was_seen_in_spam = input_data.member_was_seen_in_spam
+    if first_seen_at is None or message_count is None or was_seen_in_spam is not False:
+        return False
+    if message_count <= 5:
+        return False
+    observed_at = _aware_utc(input_data.observed_at)
+    first_seen_at = _aware_utc(first_seen_at)
+    return observed_at - first_seen_at > timedelta(days=3)
+
+
+def _aware_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 def _probability_percent(spam_probability: float) -> int:

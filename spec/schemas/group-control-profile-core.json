@@ -69,8 +69,10 @@
             "conversation_assistant",
             "admin_control",
             "anti_spam",
+            "group_member_state",
             "participant_reputation",
-            "moderation"
+            "moderation",
+            "daily_quiz"
         ]
       }
     },
@@ -131,7 +133,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 100,
-      "description": "Classifier spam percent above which low-karma users are automatically banned. Must be greater than anti_spam_vote_threshold_percent when both are present."
+      "description": "Classifier spam percent above which users with group-local karma <= 0 are automatically banned. Must be greater than anti_spam_vote_threshold_percent when both are present."
     },
     "moderation_rules_message_url": {
       "type": [
@@ -145,6 +147,25 @@
     "moderation_censure_enabled": {
       "type": "boolean",
       "description": "Whether profanity moderation actions are enabled for the group. Absence means enabled for backward compatibility."
+    },
+    "daily_quiz_enabled": {
+      "type": "boolean",
+      "description": "Whether the scheduled daily quiz is enabled for the group. Absence means enabled for backward compatibility."
+    },
+    "daily_quiz_thematic": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "Optional admin-configured thematic hint used for daily quiz question generation. Null means the question may be about any subject."
+    },
+    "daily_quiz_vote_time_minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60,
+      "description": "Configured voting window for quiz sessions in minutes. Absence means the runtime default is used."
     }
   }
 }

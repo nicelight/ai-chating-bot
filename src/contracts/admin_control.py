@@ -22,6 +22,7 @@ _CONTROLLED_SLICES = {
     "anti_spam",
     "participant_reputation",
     "moderation",
+    "daily_quiz",
 }
 _ADMIN_ROLES = {"creator", "administrator"}
 
@@ -31,6 +32,7 @@ ControlledSlice = Literal[
     "anti_spam",
     "participant_reputation",
     "moderation",
+    "daily_quiz",
 ]
 AdminRole = Literal["creator", "administrator"]
 
@@ -72,6 +74,9 @@ class GroupControlProfile:
     anti_spam_auto_ban_threshold_percent: int | None = None
     moderation_censure_enabled: bool | None = None
     moderation_rules_message_url: str | None = None
+    daily_quiz_enabled: bool | None = None
+    daily_quiz_thematic: str | None = None
+    daily_quiz_vote_time_minutes: int | None = None
 
     def __post_init__(self) -> None:
         validate_identifier("id", self.id, max_length=128)
@@ -130,3 +135,28 @@ class GroupControlProfile:
             and type(self.moderation_censure_enabled) is not bool
         ):
             raise ValueError("moderation_censure_enabled must be a boolean")
+        if (
+            self.daily_quiz_enabled is not None
+            and type(self.daily_quiz_enabled) is not bool
+        ):
+            raise ValueError("daily_quiz_enabled must be a boolean")
+        if (
+            self.daily_quiz_thematic is not None
+            and not isinstance(self.daily_quiz_thematic, str)
+        ):
+            raise ValueError("daily_quiz_thematic must be a string")
+        if (
+            self.daily_quiz_thematic is not None
+            and not 1 <= len(self.daily_quiz_thematic) <= 512
+        ):
+            raise ValueError("daily_quiz_thematic must be between 1 and 512 chars")
+        if (
+            self.daily_quiz_vote_time_minutes is not None
+            and type(self.daily_quiz_vote_time_minutes) is not int
+        ):
+            raise ValueError("daily_quiz_vote_time_minutes must be an integer")
+        if (
+            self.daily_quiz_vote_time_minutes is not None
+            and not 1 <= self.daily_quiz_vote_time_minutes <= 60
+        ):
+            raise ValueError("daily_quiz_vote_time_minutes must be between 1 and 60")

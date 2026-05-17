@@ -1,6 +1,6 @@
 {
-  "version": "0.6.0",
-  "released_at": "2026-05-13",
+  "version": "0.10.0",
+  "released_at": "2026-05-17",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
   "supersedes": [
@@ -8,6 +8,36 @@
   ],
   "conflict_policy": "When legacy/reference files under spec/docs/ or spec/contracts/ conflict with canonical artifacts indexed by spec/README.md, the canonical artifacts win.",
   "changes": [
+    {
+      "scope": "schemas",
+      "type": "add",
+      "description": "Added canonical GroupMemberState schema for group-local member state, karma, trusted spam-skip inputs, and spam/profanity markers."
+    },
+    {
+      "scope": "schemas",
+      "type": "deprecate",
+      "description": "Deprecated ParticipantReputation for new behavior; canonical karma now lives in GroupMemberState by telegram_chat_id and telegram_user_id."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified trusted spam-review skip for members with message_count > 5, first_seen_at older than 3 days, and no confirmed spam marker."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified that deterministic profanity moderation remains active for eligible messages even when spam review is skipped, and classifier profanity is diagnostic only."
+    },
+    {
+      "scope": "api",
+      "type": "update",
+      "description": "Replaced active ParticipantReputation result references with GroupMemberState for current user/member state."
+    },
+    {
+      "scope": "events",
+      "type": "update",
+      "description": "Updated reputation, spam review, and moderation events for group-local member state, trusted skip eligibility, and deterministic antimat source diagnostics."
+    },
     {
       "scope": "architecture",
       "type": "add",
@@ -86,7 +116,7 @@
     {
       "scope": "api",
       "type": "add",
-      "description": "Added public /raiting command for top global karma and caller karma."
+      "description": "Added public /raiting command for top karma and caller karma; current canonical behavior is group-local."
     },
     {
       "scope": "api",
@@ -187,6 +217,76 @@
       "scope": "events",
       "type": "update",
       "description": "Added SpamReviewEvent eligibility karma gate and high-risk signal diagnostics."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added admin reply /mute command with hour/day durations and default 1-day mute semantics."
+    },
+    {
+      "scope": "policies",
+      "type": "add",
+      "description": "Specified manual admin mute rules, target eligibility, Telegram restriction behaviour, and duration-based karma penalties for mutes longer than 1 day."
+    },
+    {
+      "scope": "policies",
+      "type": "add",
+      "description": "Added daily quiz policy with voting, knowledge crumbs, and every 10 crumbs granting +1 karma; current canonical behavior is group-local."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added daily quiz inline callback contract and /raiting knowledge crumb display."
+    },
+    {
+      "scope": "schemas",
+      "type": "update",
+      "description": "Earlier extension of legacy ParticipantReputation with optional knowledge_crumbs and quiz_knowledge source; current canonical behavior uses GroupMemberState."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added admin /victorina, /ask, and /victorinathematic commands for scheduled quiz control, immediate quiz launch, and thematic quiz generation."
+    },
+    {
+      "scope": "schemas",
+      "type": "update",
+      "description": "Extended GroupControlProfile with daily_quiz_enabled, daily_quiz_thematic, and daily_quiz controlled slice."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified quiz on/off toggle, manual quiz launch, and group thematic hints for question generation."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Updated daily quiz generation to use a topic-neutral system prompt, 5 answer options, optional thematic content, and winner display on close."
+    },
+    {
+      "scope": "api",
+      "type": "update",
+      "description": "Expanded daily quiz callback choice_index to support 5 answer options."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added admin /victorinavotetime command for per-group quiz voting window configuration."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified one-shot quiz voting without answer changes and removed legacy 4-option session compatibility from the active contract."
+    },
+    {
+      "scope": "schemas",
+      "type": "update",
+      "description": "Extended GroupControlProfile with daily_quiz_vote_time_minutes."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified best-effort pinning for active quiz messages and unpinning on quiz close."
     }
   ],
   "semver_policy": {

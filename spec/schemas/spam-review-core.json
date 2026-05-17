@@ -183,8 +183,14 @@
         "sender_chat_id": {
           "type": "integer"
         },
+        "member_state_key": {
+          "type": "string",
+          "pattern": "^telegram-group:-?[0-9]+:user:[1-9][0-9]*:member-state$",
+          "description": "GroupMemberState business key for the normal Telegram user author when one exists."
+        },
         "karma_at_review": {
-          "type": "integer"
+          "type": "integer",
+          "description": "Group-local GroupMemberState.karma observed when spam eligibility was evaluated."
         }
       }
     },
@@ -220,11 +226,27 @@
             "karma_non_positive",
             "positive_karma_high_risk",
             "positive_karma_skipped",
+            "trusted_member_skipped",
             "admin_exempt",
             "bot_exempt",
             "non_user_author_exempt",
             "conversation_inactive"
-          ]
+          ],
+          "description": "Member/group-local spam-review gate. trusted_member_skipped means spam review was fully skipped because GroupMemberState has message_count > 5, first_seen_at older than 3 days, and was_seen_in_spam == false."
+        },
+        "member_first_seen_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "GroupMemberState.first_seen_at observed when evaluating the trusted spam-skip gate."
+        },
+        "member_message_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "GroupMemberState.message_count observed when evaluating the trusted spam-skip gate."
+        },
+        "member_was_seen_in_spam": {
+          "type": "boolean",
+          "description": "GroupMemberState.was_seen_in_spam observed when evaluating the trusted spam-skip gate."
         },
         "high_risk_signals": {
           "type": "array",
@@ -298,7 +320,7 @@
     },
     "profanity": {
       "type": "object",
-      "description": "Profanity assessment returned by the cheap classifier when a model call is made. It is optional for backward compatibility and absent for deterministic policy results.",
+      "description": "Profanity assessment returned by the cheap classifier when a model call is made, or by deterministic antimat moderation when that policy evaluates the message. Classifier profanity diagnostics are not authoritative for moderation actions.",
       "required": [
         "present",
         "obfuscated",
@@ -326,6 +348,14 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "detection_source": {
+          "type": "string",
+          "enum": [
+            "deterministic_antimat",
+            "cheap_classifier_diagnostic"
+          ],
+          "description": "Source of the profanity assessment. Moderation actions use deterministic_antimat as the source of authority."
         }
       }
     },
@@ -363,7 +393,7 @@
         "none",
         "mute_warn_and_decrement_karma"
       ],
-      "description": "Moderation action recommended by the profanity policy. This is separate from the spam recommended_action."
+      "description": "Moderation action recommended by the deterministic profanity policy. This is separate from the spam recommended_action."
     },
     "profanity_action_status": {
       "type": "string",
@@ -382,7 +412,7 @@
     "profanity_reputation_event_key": {
       "type": "string",
       "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event:profanity-penalty$",
-      "description": "Optional link to the ReputationEvent that records the -1 karma penalty for profanity."
+      "description": "Optional link to the ReputationEvent that records the -1 group-local karma penalty for profanity."
     },
     "classifier_failure_error_code": {
       "type": "string",

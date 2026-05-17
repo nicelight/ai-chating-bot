@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Telegram Bot Interaction Contract
-  version: 0.4.0
+  version: 0.7.0
   description: >
     L1 API contract for observable Telegram commands, messages, and callbacks.
     This document describes bot interactions, not an HTTP server exposed by the runtime.
@@ -14,8 +14,10 @@ x-owned-slices:
   - conversation_assistant
   - admin_control
   - anti_spam
+  - group_member_state
   - participant_reputation
   - moderation
+  - daily_quiz
 
 paths:
   /telegram/commands/public:
@@ -130,6 +132,7 @@ paths:
       summary: Process a thank-you or reaction signal for participant reputation.
       description: >
         Reputation is active only when conversation mode is active in the group.
+        Current karma is group-local and stored in GroupMemberState.
         Reply thank-you text and supported Telegram reactions are rating sources in v1.
         Thumbs-up reactions increase karma; thumbs-down reactions decrease karma.
       x-telegram-interaction: message
@@ -163,6 +166,8 @@ paths:
       summary: Review an eligible Telegram message for spam.
       description: >
         Anti-spam is active only when conversation mode is active in the group.
+        Spam review eligibility uses group-local GroupMemberState, including
+        the trusted member skip gate.
         Public outputs must name the author and probability without quoting the reviewed message text.
       x-telegram-interaction: message
       x-allowed-client-group-required: true
@@ -223,6 +228,36 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SpamVoteCallbackResult"
+
+  /telegram/callbacks/daily-quiz:
+    post:
+      operationId: handleDailyQuizCallback
+      summary: Handle an inline keyboard vote for a daily quiz session.
+      x-telegram-interaction: callback
+      x-allowed-client-group-required: true
+      x-idempotent: false
+      x-idempotency-note: >
+        A participant has at most one stored answer per quiz session. Repeating
+        or changing an answer is rejected after the first accepted vote.
+      x-voter-uniqueness-key: quiz_session_key + voter.telegram_user_id
+      x-error-codes:
+        - E400_INVALID_INPUT
+        - E403_CLIENT_GROUP_NOT_ALLOWED
+        - E409_VOTE_CLOSED
+        - E503_TELEGRAM_PROVIDER_ERROR
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DailyQuizCallback"
+      responses:
+        "200":
+          description: Quiz answer accepted or updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailyQuizCallbackResult"
 
 components:
   schemas:
@@ -378,6 +413,9 @@ components:
           $ref: "../schemas/conversation-session-core.json"
         vote_session:
           $ref: "../schemas/spam-vote-session-core.json"
+        group_member_state:
+          $ref: "../schemas/group-member-state-core.json"
+          description: Present when the command returns the caller's current group-local member state, such as /raiting.
 
     ReportCommandTarget:
       type: object
@@ -421,6 +459,15 @@ components:
                   - reply_target
               - required:
                   - target_username
+        - if:
+            properties:
+              command:
+                const: mute
+            required:
+              - command
+          then:
+            required:
+              - reply_target
       properties:
         command:
           type: string
@@ -440,6 +487,11 @@ components:
             - censure
             - rulesurl
             - carma
+            - mute
+            - victorina
+            - ask
+            - victorinathematic
+            - victorinavotetime
         telegram_chat_id:
           type: integer
         actor:
@@ -458,9 +510,20 @@ components:
             `+5` or `-5`; an optional second token may be a Telegram username
             such as `@username`. There is no product-level maximum for the
             absolute value.
+            For /mute this may be absent, `Nh`, or `Nd`; absent means `1d`,
+            and N must be a positive integer.
+            For /victorina this may be absent, `on`, or `off`; absent toggles
+            the current scheduled quiz state.
+            For /victorinathematic this may be absent to show the current
+            thematic hint, or a text value up to 512 characters to update it.
+            For /victorinavotetime this may be absent to show the current
+            voting window, or a whole minute value from 1 to 60 to update it.
+            /ask ignores argument_text and starts one quiz immediately.
         reply_target:
           $ref: "#/components/schemas/KarmaAdjustmentTarget"
-          description: Required when command is carma without a username.
+          description: >
+            Required when command is carma without a username. Required for
+            /mute and must identify the replied-to normal user to restrict.
         target_username:
           type: string
           pattern: "^@[A-Za-z0-9_]{5,32}$"
@@ -485,7 +548,9 @@ components:
             The replied-to message author whose karma is adjusted. /carma
             accepts only Telegram user-authored messages and rejects bot,
             sender_chat, and group-authored messages. Target admin status does
-            not reject the command.
+            not reject the command. /mute also accepts only Telegram
+            user-authored messages, and rejects bots, admins, sender_chat, and
+            group-authored messages.
 
     AdminControlCommandResult:
       type: object
@@ -508,13 +573,18 @@ components:
             Telegram-visible command response. For /banreport off, this is the
             admin confirmation only; future automatic spam bans may complete
             without a public ban report.
+            For /mute with a karma penalty, this includes the muted day count
+            and updated participant rating.
+            For /victorina, /victorinathematic, and /victorinavotetime, this is
+            the admin confirmation or current setting. /ask may produce the quiz
+            message itself and no extra confirmation.
         group_control_profile:
           $ref: "../schemas/group-control-profile-core.json"
         conversation_session:
           $ref: "../schemas/conversation-session-core.json"
-        participant_reputation:
-          $ref: "../schemas/participant-reputation-core.json"
-          description: Present when /carma changes a participant's global karma.
+        group_member_state:
+          $ref: "../schemas/group-member-state-core.json"
+          description: Present when /carma, /mute, or quiz controls change or return a participant's group-local state.
 
     OwnerControlCommand:
       type: object
@@ -683,8 +753,8 @@ components:
             - missing_target_author
             - non_user_replied_author
             - non_user_target_author
-        participant_reputation:
-          $ref: "../schemas/participant-reputation-core.json"
+        group_member_state:
+          $ref: "../schemas/group-member-state-core.json"
 
     SpamReviewInput:
       type: object
@@ -693,7 +763,7 @@ components:
         - telegram_message_id
         - actor
         - text
-        - participant_karma
+        - group_member_state
       additionalProperties: false
       properties:
         telegram_chat_id:
@@ -707,8 +777,9 @@ components:
           type: string
           minLength: 1
           maxLength: 4096
-        participant_karma:
-          type: integer
+        group_member_state:
+          $ref: "../schemas/group-member-state-core.json"
+          description: Current group-local member state for the message author. Spam review uses its karma and trusted member fields for eligibility.
         conversation_mode_active:
           type: boolean
         high_risk_signals:
@@ -747,9 +818,12 @@ components:
             - karma_decremented_warning_suppressed_by_auto_ban
             - karma_decremented_mute_failed_missing_permissions
             - skipped_due_to_classifier_failure
+            - skipped_due_to_moderation_ineligible
           description: >
             Outcome of the profanity moderation branch for the same reviewed
-            message. Spam outcome remains represented by outcome.
+            message. Spam outcome remains represented by outcome. Profanity
+            actions are authorized by deterministic antimat/profanity detection,
+            not by classifier profanity diagnostics.
         visible_reply:
           type: string
           minLength: 1
@@ -760,8 +834,8 @@ components:
           $ref: "../schemas/spam-vote-session-core.json"
         moderation_action_event:
           $ref: "../events/moderation-action-event.json"
-        participant_reputation:
-          $ref: "../schemas/participant-reputation-core.json"
+        group_member_state:
+          $ref: "../schemas/group-member-state-core.json"
 
     SpamVoteCallback:
       type: object
@@ -799,3 +873,35 @@ components:
             - rejected
         vote_session:
           $ref: "../schemas/spam-vote-session-core.json"
+
+    DailyQuizCallback:
+      type: object
+      required:
+        - quiz_session_key
+        - voter
+        - choice_index
+      additionalProperties: false
+      properties:
+        quiz_session_key:
+          type: string
+          pattern: "^telegram-group:-?[0-9]+:quiz-message:[1-9][0-9]*:daily-quiz$"
+        voter:
+          $ref: "#/components/schemas/TelegramUserActor"
+        choice_index:
+          type: integer
+          minimum: 0
+          maximum: 4
+
+    DailyQuizCallbackResult:
+      type: object
+      required:
+        - outcome
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum:
+            - answer_accepted
+            - rejected
+        group_member_state:
+          $ref: "../schemas/group-member-state-core.json"

@@ -20,6 +20,8 @@ nodes:
   - type: schema
     path: spec/schemas/group-control-profile-core.json
   - type: schema
+    path: spec/schemas/group-member-state-core.json
+  - type: schema
     path: spec/schemas/spam-assessment-core.json
   - type: schema
     path: spec/schemas/participant-reputation-core.json
@@ -36,6 +38,8 @@ nodes:
   - type: policy
     path: spec/policies/moderation-policy.md
   - type: policy
+    path: spec/policies/daily-quiz-policy.md
+  - type: policy
     path: spec/policies/model-output-policy.md
   - type: policy
     path: spec/policies/conversation-rate-limit-policy.md
@@ -43,6 +47,10 @@ nodes:
     path: spec/policies/conversation-assistant-policy.md
   - type: policy
     path: spec/policies/client-access-policy.md
+  - type: policy
+    path: spec/policies/observability-policy.md
+  - type: policy
+    path: spec/policies/runtime-resilience-policy.md
   - type: event
     path: spec/events/reputation-event.json
   - type: event
@@ -64,7 +72,7 @@ edges:
     to: spec/schemas/group-control-profile-core.json
     type: uses
   - from: spec/api/telegram-interface.yaml
-    to: spec/schemas/participant-reputation-core.json
+    to: spec/schemas/group-member-state-core.json
     type: uses
   - from: spec/api/telegram-interface.yaml
     to: spec/schemas/spam-review-core.json
@@ -79,19 +87,25 @@ edges:
     to: spec/api/telegram-interface.yaml
     type: constrains
   - from: spec/policies/reputation-policy.md
+    to: spec/schemas/group-member-state-core.json
+    type: constrains
+  - from: spec/policies/reputation-policy.md
     to: spec/schemas/participant-reputation-core.json
     type: constrains
   - from: spec/policies/reputation-normalization-policy.md
     to: spec/api/telegram-interface.yaml
     type: constrains
   - from: spec/policies/reputation-normalization-policy.md
-    to: spec/schemas/participant-reputation-core.json
+    to: spec/schemas/group-member-state-core.json
     type: constrains
   - from: spec/policies/anti-spam-policy.md
     to: spec/api/telegram-interface.yaml
     type: constrains
   - from: spec/policies/anti-spam-policy.md
     to: spec/schemas/spam-review-core.json
+    type: constrains
+  - from: spec/policies/anti-spam-policy.md
+    to: spec/schemas/group-member-state-core.json
     type: constrains
   - from: spec/policies/anti-spam-policy.md
     to: spec/schemas/spam-vote-session-core.json
@@ -106,7 +120,16 @@ edges:
     to: spec/schemas/spam-review-core.json
     type: constrains
   - from: spec/policies/moderation-policy.md
-    to: spec/schemas/participant-reputation-core.json
+    to: spec/schemas/group-member-state-core.json
+    type: constrains
+  - from: spec/policies/daily-quiz-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/daily-quiz-policy.md
+    to: spec/schemas/group-control-profile-core.json
+    type: constrains
+  - from: spec/policies/daily-quiz-policy.md
+    to: spec/schemas/group-member-state-core.json
     type: constrains
   - from: spec/policies/model-output-policy.md
     to: spec/api/telegram-interface.yaml
@@ -135,11 +158,41 @@ edges:
   - from: spec/policies/client-access-policy.md
     to: spec/schemas/group-control-profile-core.json
     type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/schemas/conversation-session-core.json
+    type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/schemas/group-control-profile-core.json
+    type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/schemas/group-member-state-core.json
+    type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/schemas/spam-review-core.json
+    type: constrains
+  - from: spec/policies/observability-policy.md
+    to: spec/schemas/spam-vote-session-core.json
+    type: constrains
+  - from: spec/policies/runtime-resilience-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/runtime-resilience-policy.md
+    to: spec/schemas/conversation-session-core.json
+    type: constrains
+  - from: spec/events/reputation-event.json
+    to: spec/schemas/group-member-state-core.json
+    type: emits
   - from: spec/events/reputation-event.json
     to: spec/schemas/participant-reputation-core.json
     type: emits
   - from: spec/events/spam-review-event.json
     to: spec/schemas/spam-review-core.json
+    type: emits
+  - from: spec/events/spam-review-event.json
+    to: spec/schemas/group-member-state-core.json
     type: emits
   - from: spec/events/spam-vote-event.json
     to: spec/schemas/spam-vote-session-core.json
@@ -152,4 +205,7 @@ edges:
     type: emits
   - from: spec/events/moderation-action-event.json
     to: spec/schemas/spam-review-core.json
+    type: emits
+  - from: spec/events/moderation-action-event.json
+    to: spec/schemas/group-member-state-core.json
     type: emits

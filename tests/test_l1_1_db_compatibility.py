@@ -13,6 +13,7 @@ os.environ.setdefault("VOIDAI_API_KEY", "test-voidai-key")
 
 import src.config as config_module
 import src.database.database as database_module
+import src.slices.daily_quiz.infrastructure.quiz_repository as quiz_module
 import src.slices.anti_spam.infrastructure.spam_review_repository as review_module
 import src.slices.anti_spam.infrastructure.spam_vote_repository as vote_module
 import src.slices.participant_reputation.infrastructure.reputation_repository as reputation_module
@@ -30,6 +31,7 @@ from src.contracts import (
     TelegramMessageRef,
     TelegramUserActor,
 )
+from src.slices.daily_quiz.domain import DailyQuizQuestion
 from src.slices.participant_reputation.application.reputation_service import (
     ReputationEvent,
 )
@@ -68,6 +70,7 @@ class L11DbCompatibilityTests(unittest.IsolatedAsyncioTestCase):
             patch.object(reputation_module, "DATABASE_PATH", self.db_path),
             patch.object(review_module, "DATABASE_PATH", self.db_path),
             patch.object(vote_module, "DATABASE_PATH", self.db_path),
+            patch.object(quiz_module, "DATABASE_PATH", self.db_path),
         ]
         for patcher in self.patchers:
             patcher.start()
@@ -280,6 +283,295 @@ class L11DbCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved.resolution_action_status, "succeeded")
         self.assertIsNone(saved.failure_error_code)
 
+    async def test_partial_legacy_runtime_tables_are_expanded_before_repository_use(self):
+        await self._create_partial_legacy_runtime_tables()
+
+        await database_module.initialize_db()
+        await database_module.initialize_db()
+
+        async with aiosqlite.connect(self.db_path) as db:
+            self.assertTrue(
+                {
+                    "classifier_failure_error_code",
+                    "target_voting_message_id",
+                    "profanity_action_status",
+                }.issubset(await self._column_names(db, "SpamReviews"))
+            )
+            self.assertTrue(
+                {"resolution_action_status", "failure_error_code"}.issubset(
+                    await self._column_names(db, "SpamVoteSessions")
+                )
+            )
+            self.assertIn("voted_at", await self._column_names(db, "SpamVotes"))
+            self.assertIn("knowledge_text", await self._column_names(db, "DailyQuizSessions"))
+            self.assertIn("voted_at", await self._column_names(db, "DailyQuizVotes"))
+            self.assertIn("updated_at", await self._column_names(db, "KnowledgeCrumbs"))
+
+        review_repository = review_module.SpamReviewRepository()
+        saved_review = await review_repository.save_review(make_spam_review())
+        self.assertEqual(saved_review.review_key, REVIEW_KEY)
+
+        vote_repository = vote_module.SpamVoteSessionRepository()
+        legacy_session = await vote_repository.get_session(VOTE_SESSION_KEY)
+        self.assertIsNotNone(legacy_session)
+        self.assertEqual(legacy_session.votes.spam_count, 1)
+        saved_vote_session = await vote_repository.save_session(
+            make_vote_session(
+                key=f"telegram-group:{CHAT_ID}:message:56:spam-vote",
+                message_id=56,
+            )
+        )
+        self.assertEqual(saved_vote_session.vote_session_key, f"telegram-group:{CHAT_ID}:message:56:spam-vote")
+
+        quiz_repository = quiz_module.DailyQuizRepository()
+        schedule = await quiz_repository.get_schedule(CHAT_ID, "2026-05-17")
+        self.assertIsNotNone(schedule)
+        legacy_quiz_session = await quiz_repository.get_session("legacy-quiz-session")
+        self.assertIsNotNone(legacy_quiz_session)
+        self.assertEqual(len(legacy_quiz_session.question.options), 5)
+        created_quiz_session = await quiz_repository.create_session(
+            session_key="daily-quiz:-1001234567890:message:702",
+            telegram_chat_id=CHAT_ID,
+            quiz_message_id=702,
+            question=make_quiz_question(),
+            created_at=NOW,
+            closes_at=NOW + timedelta(minutes=10),
+        )
+        self.assertEqual(created_quiz_session.question.knowledge_text, "quiz knowledge")
+
+    async def _create_partial_legacy_runtime_tables(self) -> None:
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                CREATE TABLE ParticipantReputations (
+                    telegram_user_id INTEGER,
+                    karma INTEGER
+                );
+                """
+            )
+            await db.execute(
+                "INSERT INTO ParticipantReputations (telegram_user_id, karma) VALUES (?, ?)",
+                (USER_ID, 3),
+            )
+            await db.execute(
+                """
+                CREATE TABLE ProcessedReputationEvents (
+                    event_key TEXT
+                );
+                """
+            )
+            await db.execute(
+                "INSERT INTO ProcessedReputationEvents (event_key) VALUES (?)",
+                ("legacy-event-key",),
+            )
+            await db.execute(
+                """
+                CREATE TABLE SpamReviews (
+                    review_key TEXT,
+                    created_at TEXT,
+                    owner_type TEXT,
+                    owner_telegram_chat_id INTEGER,
+                    target_telegram_chat_id INTEGER,
+                    target_telegram_message_id INTEGER,
+                    author_display_name TEXT,
+                    message_text TEXT,
+                    eligibility_conversation_mode_active INTEGER,
+                    eligibility_is_admin INTEGER,
+                    eligibility_is_bot INTEGER,
+                    eligibility_karma_gate TEXT,
+                    eligibility_checked INTEGER,
+                    verdict TEXT,
+                    recommended_action TEXT,
+                    audit_retention_until TEXT
+                );
+                """
+            )
+            await db.execute(
+                """
+                INSERT INTO SpamReviews (
+                    review_key,
+                    created_at,
+                    owner_type,
+                    owner_telegram_chat_id,
+                    target_telegram_chat_id,
+                    target_telegram_message_id,
+                    author_display_name,
+                    message_text,
+                    eligibility_conversation_mode_active,
+                    eligibility_is_admin,
+                    eligibility_is_bot,
+                    eligibility_karma_gate,
+                    eligibility_checked,
+                    verdict,
+                    recommended_action,
+                    audit_retention_until
+                )
+                VALUES (?, ?, 'telegram_group', ?, ?, ?, 'Legacy', 'legacy text',
+                        1, 0, 0, 'karma_non_positive', 1, 'needs_vote',
+                        'warn_and_vote', ?)
+                """,
+                (REVIEW_KEY, NOW.isoformat(), CHAT_ID, CHAT_ID, MESSAGE_ID, (NOW + timedelta(days=1)).isoformat()),
+            )
+            await db.execute(
+                """
+                CREATE TABLE SpamVoteSessions (
+                    vote_session_key TEXT,
+                    created_at TEXT,
+                    expires_at TEXT,
+                    owner_type TEXT,
+                    owner_telegram_chat_id INTEGER,
+                    target_telegram_chat_id INTEGER,
+                    target_telegram_message_id INTEGER,
+                    author_telegram_user_id INTEGER,
+                    author_display_name TEXT,
+                    status TEXT,
+                    thresholds_not_spam_min_votes INTEGER,
+                    thresholds_spam_min_votes INTEGER,
+                    thresholds_vote_margin INTEGER,
+                    thresholds_check_interval_seconds INTEGER,
+                    thresholds_timeout_minutes INTEGER
+                );
+                """
+            )
+            await db.execute(
+                """
+                INSERT INTO SpamVoteSessions (
+                    vote_session_key,
+                    created_at,
+                    expires_at,
+                    owner_type,
+                    owner_telegram_chat_id,
+                    target_telegram_chat_id,
+                    target_telegram_message_id,
+                    author_telegram_user_id,
+                    author_display_name,
+                    status,
+                    thresholds_not_spam_min_votes,
+                    thresholds_spam_min_votes,
+                    thresholds_vote_margin,
+                    thresholds_check_interval_seconds,
+                    thresholds_timeout_minutes
+                )
+                VALUES (?, ?, ?, 'telegram_group', ?, ?, ?, ?, 'Vote Author',
+                        'active', 4, 3, 3, 60, 120)
+                """,
+                (
+                    VOTE_SESSION_KEY,
+                    NOW.isoformat(),
+                    (NOW + timedelta(minutes=120)).isoformat(),
+                    CHAT_ID,
+                    CHAT_ID,
+                    MESSAGE_ID,
+                    USER_ID,
+                ),
+            )
+            await db.execute(
+                """
+                CREATE TABLE SpamVotes (
+                    vote_session_key TEXT,
+                    voter_telegram_user_id INTEGER,
+                    choice TEXT
+                );
+                """
+            )
+            await db.execute(
+                "INSERT INTO SpamVotes (vote_session_key, voter_telegram_user_id, choice) VALUES (?, ?, 'spam')",
+                (VOTE_SESSION_KEY, 100),
+            )
+            await db.execute(
+                """
+                CREATE TABLE DailyQuizSchedules (
+                    telegram_chat_id INTEGER,
+                    quiz_date TEXT,
+                    scheduled_at TEXT,
+                    status TEXT,
+                    created_at TEXT
+                );
+                """
+            )
+            await db.execute(
+                """
+                INSERT INTO DailyQuizSchedules (
+                    telegram_chat_id,
+                    quiz_date,
+                    scheduled_at,
+                    status,
+                    created_at
+                )
+                VALUES (?, '2026-05-17', ?, 'planned', ?)
+                """,
+                (CHAT_ID, NOW.isoformat(), NOW.isoformat()),
+            )
+            await db.execute(
+                """
+                CREATE TABLE DailyQuizSessions (
+                    session_key TEXT,
+                    telegram_chat_id INTEGER,
+                    quiz_message_id INTEGER,
+                    created_at TEXT,
+                    closes_at TEXT,
+                    status TEXT,
+                    question TEXT,
+                    options_json TEXT,
+                    correct_option_index INTEGER
+                );
+                """
+            )
+            await db.execute(
+                """
+                INSERT INTO DailyQuizSessions (
+                    session_key,
+                    telegram_chat_id,
+                    quiz_message_id,
+                    created_at,
+                    closes_at,
+                    status,
+                    question,
+                    options_json,
+                    correct_option_index
+                )
+                VALUES (?, ?, 701, ?, ?, 'active', 'legacy question',
+                        '["A","B","C","D","E"]', 0)
+                """,
+                (
+                    "legacy-quiz-session",
+                    CHAT_ID,
+                    NOW.isoformat(),
+                    (NOW + timedelta(minutes=10)).isoformat(),
+                ),
+            )
+            await db.execute(
+                """
+                CREATE TABLE DailyQuizVotes (
+                    session_key TEXT,
+                    voter_telegram_user_id INTEGER,
+                    choice_index INTEGER
+                );
+                """
+            )
+            await db.execute(
+                """
+                INSERT INTO DailyQuizVotes (
+                    session_key,
+                    voter_telegram_user_id,
+                    choice_index
+                )
+                VALUES ('legacy-quiz-session', 100, 0)
+                """
+            )
+            await db.execute(
+                """
+                CREATE TABLE KnowledgeCrumbs (
+                    telegram_user_id INTEGER,
+                    crumbs INTEGER
+                );
+                """
+            )
+            await db.execute(
+                "INSERT INTO KnowledgeCrumbs (telegram_user_id, crumbs) VALUES (100, 2)"
+            )
+            await db.commit()
+
     async def _table_names(self, db: aiosqlite.Connection) -> set[str]:
         cursor = await db.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
@@ -290,6 +582,12 @@ class L11DbCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self, db: aiosqlite.Connection, table_name: str
     ) -> set[str]:
         cursor = await db.execute(f"PRAGMA index_list({table_name});")
+        return {row[1] for row in await cursor.fetchall()}
+
+    async def _column_names(
+        self, db: aiosqlite.Connection, table_name: str
+    ) -> set[str]:
+        cursor = await db.execute(f"PRAGMA table_info({table_name});")
         return {row[1] for row in await cursor.fetchall()}
 
 
@@ -394,6 +692,15 @@ def make_vote_session(
         status="active",
         votes=SpamVoteTally(spam_count=0, not_spam_count=0, voters=()),
         thresholds=SpamVoteThresholds(),
+    )
+
+
+def make_quiz_question() -> DailyQuizQuestion:
+    return DailyQuizQuestion(
+        question="quiz question",
+        options=("A", "B", "C", "D", "E"),
+        correct_option_index=0,
+        knowledge_text="quiz knowledge",
     )
 
 

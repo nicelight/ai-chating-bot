@@ -3,11 +3,17 @@
 ## Scope
 
 This policy defines the first narrow moderation rule for Telegram groups:
-profanity and obfuscated profanity detection during cheap message review.
+deterministic profanity and obfuscated profanity detection for eligible text
+messages.
 
-The profanity rule is a moderation rule, not a spam rule. It may reuse the same
-cheap classifier call as anti-spam, but runtime policy must map profanity
-signals to moderation and reputation actions separately from spam thresholds.
+The profanity rule is a moderation rule, not a spam rule. It may retain cheap
+classifier profanity diagnostics when the classifier is called, but runtime
+policy must map deterministic profanity signals to moderation and reputation
+actions separately from spam thresholds.
+
+This policy also defines the admin reply `/mute` command. Manual admin mutes
+are moderation actions, not spam decisions, and do not require a classifier
+signal.
 
 ## Activation
 
@@ -45,9 +51,18 @@ warning omits the rules link instead of failing the moderation action.
 
 ## Model Signal
 
+Profanity moderation authority comes from deterministic antimat/profanity
+detection, not from the cheap spam classifier.
+
 When a text message is sent to the cheap anti-spam classifier, the classifier
-must also return a profanity assessment according to
-`spec/policies/model-output-policy.md`.
+may return profanity diagnostics according to
+`spec/policies/model-output-policy.md`. Those diagnostics may be retained in
+audit, but they are not required for moderation action and must not be the
+source of authority for a mute, warning, or karma penalty.
+
+Deterministic antimat/profanity detection runs for eligible text messages even
+when spam review is skipped by the trusted member gate in
+`spec/policies/anti-spam-policy.md`.
 
 Profanity includes direct obscene language and obfuscated forms intended to
 avoid simple keyword detection.
@@ -55,23 +70,19 @@ avoid simple keyword detection.
 A profanity action is eligible when all of the following are true:
 
 - group censure is enabled;
-- `profanity.present` is `true`;
-- `profanity.severity` is not `none`;
-- `profanity.confidence >= 0.85`;
+- deterministic antimat/profanity detection finds actionable direct or
+  obfuscated profanity;
 - the message author is eligible under this policy.
 
-Lower-confidence profanity signals may be retained for audit but must not mute a
-participant or change karma.
-
-Deterministic anti-spam policy results that do not call the cheap classifier do
-not produce profanity actions.
+Classifier-only profanity signals and non-actionable deterministic diagnostics
+may be retained for audit but must not mute a participant or change karma.
 
 ## Action
 
 For an eligible profanity action, the bot must:
 
 - mute the author for 24 hours with Telegram `restrictChatMember`;
-- decrement the author's global karma by `-1`;
+- decrement the author's group-local karma by `-1`;
 - send a polite public warning;
 - keep the original message visible.
 
@@ -79,15 +90,52 @@ The profanity action must not delete the original message.
 
 The 24-hour mute is calculated from the moderation decision time.
 
-The karma decrement is global by `telegram_user_id` and uses the same
-participant reputation store as other karma changes.
+The karma decrement uses the canonical `GroupMemberState` keyed by
+`(telegram_chat_id, telegram_user_id)`.
+
+`GroupMemberState.was_seen_in_profanity` is set to `true` only after actionable
+deterministic profanity moderation. It must not be set for classifier profanity
+diagnostics alone.
+
+`GroupMemberState.is_privileged` is a reserved future donor flag. It grants no
+current moderation bypass, no mute immunity, and no elevated permissions.
+
+## Admin Manual Mute
+
+Group admins may use `/mute` only as a reply to a normal user-authored message.
+The command is available only in allowed group or supergroup chats.
+
+Accepted forms:
+
+- `/mute` means `/mute 1d`;
+- `/mute Nh` mutes for `N` hours;
+- `/mute Nd` mutes for `N` days.
+
+`N` must be a positive integer. Other units and compound durations are rejected.
+
+Manual `/mute` targets must be normal Telegram users. Messages authored by bots,
+Telegram admins, anonymous admins, or sender_chat/group actors must be rejected.
+
+The mute is applied with Telegram `restrictChatMember` until the requested
+duration expires. The original replied-to message is not deleted.
+
+`/mute` without an argument applies a 1-day mute and does not change karma.
+Manual mutes longer than 1 day decrement the target user's group-local karma by the
+number of muted days, calculated as `ceil(duration_seconds / 86400)`. For
+example, `/mute 2d` decrements karma by `-2`, and `/mute 25h` also decrements
+karma by `-2`.
+
+The karma decrement is applied only after Telegram accepts the mute or reports
+that the restriction is already satisfied. Missing mute permissions or provider
+errors must not change karma.
 
 ## Interaction With Spam Decisions
 
 Spam decisions and profanity moderation are evaluated independently from the
 same reviewed message.
 
-If the same message also starts spam voting, the profanity mute and karma
+If the same message also starts spam voting, or if spam review is skipped by the
+trusted member gate, the deterministic profanity mute and karma
 decrement may still be applied immediately.
 
 If the same message also triggers an automatic spam ban, the permanent ban is
@@ -126,6 +174,18 @@ Missing permission warning:
 
 ```text
 {display_name}, сообщение нарушает правило уважительного общения, но я не могу выдать мут: недостаточно прав.
+```
+
+Manual `/mute` success without karma penalty:
+
+```text
+пользователь сможет писать в чат через 1 день.
+```
+
+Manual `/mute` success with karma penalty:
+
+```text
+пользователь сможет писать в чат через N дней. Теперь его рейтинг R
 ```
 
 ## Telegram Permission Failures

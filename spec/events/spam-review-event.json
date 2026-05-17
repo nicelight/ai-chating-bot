@@ -114,12 +114,13 @@
         "karma_non_positive",
         "positive_karma_high_risk",
         "positive_karma_skipped",
+        "trusted_member_skipped",
         "admin_exempt",
         "bot_exempt",
         "non_user_author_exempt",
         "conversation_inactive"
       ],
-      "description": "Diagnostic eligibility gate value used when deciding whether to run spam review."
+      "description": "Diagnostic member/group-local eligibility gate value used when deciding whether to run spam review. trusted_member_skipped means spam review was fully skipped because the author had message_count > 5, first_seen_at older than 3 days, and was_seen_in_spam == false in GroupMemberState."
     },
     "high_risk_signals": {
       "type": "array",
@@ -178,6 +179,14 @@
       "minimum": 0,
       "maximum": 1
     },
+    "profanity_detection_source": {
+      "type": "string",
+      "enum": [
+        "deterministic_antimat",
+        "cheap_classifier_diagnostic"
+      ],
+      "description": "Source for the profanity field. Moderation actions are authoritative only when the source is deterministic_antimat."
+    },
     "moderation_action_event_key": {
       "type": "string",
       "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:moderation-action:[A-Za-z0-9._:-]+$",
@@ -186,7 +195,7 @@
     "profanity_reputation_event_key": {
       "type": "string",
       "pattern": "^telegram-group:-?[0-9]+:message:[1-9][0-9]*:reputation-event:profanity-penalty$",
-      "description": "Optional link to the ReputationEvent that records the -1 karma penalty for profanity."
+      "description": "Optional link to the ReputationEvent that records the -1 group-local karma penalty for profanity."
     }
   }
 }

@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "spec/schemas/group-member-state-core.json",
+  "title": "GroupMemberState",
+  "type": "object",
+  "x-compatibility": "backward",
+  "description": "Canonical group-local member state keyed by telegram_chat_id and telegram_user_id. This state owns current karma, message counters, spam/profanity markers, and member flags for one Telegram group.",
+  "required": [
+    "id",
+    "member_state_key",
+    "created_at",
+    "updated_at",
+    "owner",
+    "telegram_chat_id",
+    "telegram_user_id",
+    "first_seen_at",
+    "message_count",
+    "was_seen_in_spam",
+    "was_seen_in_profanity",
+    "karma",
+    "is_admin",
+    "is_privileged"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 160,
+      "description": "Stable technical identifier for this group member state record."
+    },
+    "member_state_key": {
+      "type": "string",
+      "pattern": "^telegram-group:-?[0-9]+:user:[1-9][0-9]*:member-state$",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Business key for a member in one Telegram group, for example telegram-group:<chat_id>:user:<user_id>:member-state."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "owner": {
+      "type": "object",
+      "required": [
+        "type",
+        "telegram_chat_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "telegram_group"
+        },
+        "telegram_chat_id": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "telegram_chat_id": {
+      "type": "integer",
+      "description": "Telegram group or supergroup identifier."
+    },
+    "telegram_user_id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Telegram user identifier for the member inside this group."
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "Best known local display name for this member in the group."
+    },
+    "first_seen_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "First time this Telegram user was observed as a normal member in this group."
+    },
+    "message_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Count of normal user-authored group messages observed for this member. The trusted spam-skip gate requires message_count > 5."
+    },
+    "was_seen_in_spam": {
+      "type": "boolean",
+      "description": "True only after confirmed spam for this member in this group: an automatic delete-and-ban spam branch or a spam vote resolved as spam."
+    },
+    "was_seen_in_profanity": {
+      "type": "boolean",
+      "description": "True only after actionable deterministic profanity moderation for this member in this group."
+    },
+    "karma": {
+      "type": "integer",
+      "description": "Group-local karma score changed by supported reputation, moderation, manual admin, and quiz signals in this group."
+    },
+    "knowledge_crumbs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Group-local total of daily quiz knowledge crumbs earned in this group. Every 10 crumbs grant +1 group-local karma without consuming the crumb total."
+    },
+    "is_admin": {
+      "type": "boolean",
+      "description": "Best known Telegram admin status for this member in the group."
+    },
+    "is_privileged": {
+      "type": "boolean",
+      "description": "Reserved future donor/privilege flag. It grants no current behavior, no moderation bypass, and no elevated permissions."
+    },
+    "last_event_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "minLength": 1,
+      "maxLength": 160,
+      "description": "Last processed state-changing event id used for audit/debugging."
+    }
+  }
+}

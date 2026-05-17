@@ -8,6 +8,7 @@ from typing import Any
 import aiohttp
 
 from src.utils.logging_helpers import notify_console
+from src.utils.group_display import resolve_group_display_name
 
 logger = logging.getLogger(__name__)
 API_URL = "https://api.voidai.app/v1/chat/completions"
@@ -40,7 +41,7 @@ async def get_chat_completion(
         ],
     }
 
-    group_label = group_name or "unknown"
+    group_label = await resolve_group_display_name(group_name) or "unknown"
     logger.info(
         'Sending prompt to VoidAI API group="%s" model="%s"',
         group_label,

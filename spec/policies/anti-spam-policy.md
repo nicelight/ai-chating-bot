@@ -26,9 +26,29 @@ must not change the spam threshold rules in this policy.
 
 ## Eligibility
 
-For users with global karma `<= 0`, every text message is sent to the cheap spam classifier.
+Spam eligibility uses the author's canonical `GroupMemberState` for the current
+group.
 
-For users with global karma `> 0`, messages are not checked unless at least one deterministic high-risk signal is present.
+The trusted member gate is evaluated before routine spam review. Spam review is
+fully skipped when all of the following are true for the author's
+`GroupMemberState`:
+
+- `message_count > 5`;
+- `now - first_seen_at > 3 days`;
+- `was_seen_in_spam == false`.
+
+When the trusted member gate matches, no cheap spam classifier call is made, no
+spam vote is started, and no spam delete/ban action is applied for that
+message. Deterministic profanity moderation remains governed by
+`spec/policies/moderation-policy.md` and still runs for eligible messages even
+when spam review is skipped by the trusted member gate.
+
+For users with group-local karma `<= 0` who do not match the trusted member
+gate, every text message is sent to the cheap spam classifier.
+
+For users with group-local karma `> 0` who do not match the trusted member
+gate, messages are not checked unless at least one deterministic high-risk
+signal is present.
 
 Deterministic high-risk signals v1:
 
@@ -61,17 +81,26 @@ Scam keyword v1:
 
 Thresholds are group settings. Admins may set the community voting threshold with `/voteforbanlevel <percent>` and the automatic ban threshold with `/banlevel <percent>`. The automatic ban percent must always be greater than the voting percent.
 
-For users with global karma `<= 0`:
+For users with group-local karma `<= 0`:
 
 - `spam_probability < vote_threshold`: allow, no public warning.
 - `vote_threshold <= spam_probability <= auto_ban_threshold`: publish warning and start community voting.
 - `spam_probability > auto_ban_threshold`: delete the message and permanently ban the author with Telegram `banChatMember`; publish the auto-ban warning only when public ban reports are enabled for the group.
 
-For users with global karma `> 0` and a deterministic high-risk signal:
+For users with group-local karma `> 0` and a deterministic high-risk signal:
 
 - `spam_probability < vote_threshold`: allow, no public warning.
 - `spam_probability >= vote_threshold`: publish warning and start community voting.
 - Auto-ban is never applied directly from classifier output.
+
+`GroupMemberState.was_seen_in_spam` is set to `true` only after confirmed spam:
+the automatic delete-and-ban spam branch succeeds or a spam vote resolves as
+spam. It must not be set for `needs_vote`, classifier probability alone,
+manual report creation, or skipped review.
+
+`GroupMemberState.is_privileged` is a reserved future donor flag. It grants no
+current anti-spam skip, no voting privilege, no admin status, and no elevated
+permissions.
 
 ## Manual Reports
 
@@ -97,7 +126,7 @@ The admin command `/banreport off` disables the public auto-ban warning for futu
 
 The admin command `/banreport on` enables the public auto-ban warning again.
 
-The ban report setting affects only the auto-ban warning for the low-karma `spam_probability > 0.8` branch. It does not disable message deletion, permanent bans, voting warnings, missing-permission warnings, not-spam apologies, or audit records.
+The ban report setting affects only the auto-ban warning for the group-local low-karma `spam_probability > auto_ban_threshold` branch. It does not disable message deletion, permanent bans, voting warnings, missing-permission warnings, not-spam apologies, or audit records.
 
 Display name preference:
 

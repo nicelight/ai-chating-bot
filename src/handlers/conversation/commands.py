@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from math import ceil
 from urllib.parse import urlparse
 
 from aiogram import Bot, Router
@@ -14,13 +16,16 @@ from src.handlers.anti_spam.integration import (
 )
 from src.contracts.telegram import parse_public_group_username, parse_telegram_user_username
 from src.infrastructure.telegram.actors import is_group_anonymous_bot_user
+from src.infrastructure.telegram.moderation import mute_chat_member_until
 from src.slices.admin_control.application.admin_policy import (
     can_mutate_group_configuration,
     status_has_admin_rights,
 )
-from src.slices.participant_reputation.infrastructure.reputation_repository import (
-    ParticipantReputationRepository,
+from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
+    GroupMemberStateRepository,
 )
+from src.slices.daily_quiz.infrastructure.quiz_repository import DailyQuizRepository
+from src.slices.daily_quiz.application.jobs import send_daily_quiz_now
 
 from .constants import (
     ADMIN_ONLY_MESSAGE,
@@ -159,6 +164,20 @@ def _parse_rules_message_url(raw_value: str) -> str | None:
     return normalized
 
 
+def _parse_on_off_argument(text: str | None) -> str | None:
+    parts = (text or "").split()
+    if len(parts) == 1:
+        return "toggle"
+    if len(parts) != 2 or parts[1].lower() not in {"on", "off"}:
+        return None
+    return parts[1].lower()
+
+
+def _command_payload(text: str | None) -> str:
+    parts = (text or "").split(maxsplit=1)
+    return parts[1].strip() if len(parts) > 1 else ""
+
+
 def _parse_manual_karma_command(text: str | None) -> tuple[int, str | None] | None:
     parts = (text or "").split()
     if len(parts) not in {2, 3}:
@@ -178,6 +197,51 @@ def _parse_manual_karma_command(text: str | None) -> tuple[int, str | None] | No
         if username is None:
             return None
     return value, username
+
+
+def _parse_mute_duration(text: str | None) -> timedelta | None:
+    parts = (text or "").split()
+    if len(parts) == 1:
+        return timedelta(days=1)
+    if len(parts) != 2:
+        return None
+
+    raw_value = parts[1]
+    if len(raw_value) < 2 or raw_value[-1] not in {"h", "d"}:
+        return None
+
+    digits = raw_value[:-1]
+    if not digits.isdecimal():
+        return None
+
+    value = int(digits)
+    if value < 1:
+        return None
+
+    if raw_value[-1] == "h":
+        return timedelta(hours=value)
+    return timedelta(days=value)
+
+
+def _mute_duration_days(duration: timedelta) -> int:
+    return ceil(duration.total_seconds() / 86400)
+
+
+def _format_mute_duration(duration: timedelta) -> str:
+    total_seconds = int(duration.total_seconds())
+    if total_seconds % 86400 == 0:
+        days = total_seconds // 86400
+        return f"{days} {_russian_plural(days, 'день', 'дня', 'дней')}"
+    hours = total_seconds // 3600
+    return f"{hours} {_russian_plural(hours, 'час', 'часа', 'часов')}"
+
+
+def _russian_plural(value: int, one: str, few: str, many: str) -> str:
+    if value % 10 == 1 and value % 100 != 11:
+        return one
+    if 2 <= value % 10 <= 4 and not 12 <= value % 100 <= 14:
+        return few
+    return many
 
 
 def _telegram_user_display_name(user: object) -> str | None:
@@ -242,6 +306,9 @@ def _reputation_display_name(
     display_name = getattr(actor, "display_name", None)
     if isinstance(display_name, str) and display_name.strip():
         return display_name.strip()
+    display_name = getattr(reputation, "display_name", None)
+    if isinstance(display_name, str) and display_name.strip():
+        return display_name.strip()
     return f"Пользователь {telegram_user_id}"
 
 
@@ -250,19 +317,26 @@ def _format_raiting_response(
     own_reputation: object | None,
     *,
     resolved_names: dict[int, str] | None = None,
+    knowledge_crumbs: dict[int, int] | None = None,
+    caller_user_id: int | None = None,
 ) -> str:
     lines = ["Топ кармы:"]
     if top_reputations:
         for index, reputation in enumerate(top_reputations, start=1):
+            telegram_user_id = getattr(reputation, "telegram_user_id")
+            crumbs = (knowledge_crumbs or {}).get(telegram_user_id, 0)
             lines.append(
-                f"{index}. {_reputation_display_name(reputation, resolved_names)} — {getattr(reputation, 'karma')}"
+                f"{index}. {_reputation_display_name(reputation, resolved_names)} — "
+                f"{getattr(reputation, 'karma')} кармы, {crumbs} крупиц знаний"
             )
     else:
         lines.append("Пока пусто.")
 
     own_karma = getattr(own_reputation, "karma", 0) if own_reputation is not None else 0
+    own_user_id = getattr(own_reputation, "telegram_user_id", None) or caller_user_id
+    own_crumbs = (knowledge_crumbs or {}).get(own_user_id, 0)
     lines.append("")
-    lines.append(f"Ваша карма: {own_karma}.")
+    lines.append(f"Ваша карма: {own_karma}. Крупицы знаний: {own_crumbs}.")
     return "\n".join(lines)
 
 
@@ -442,6 +516,15 @@ async def cmd_status_conversation(message: Message) -> None:
     redirection_group_display = settings["redirection_group"] or "not configured"
     ban_report_display = "on" if settings["auto_ban_report_enabled"] else "off"
     censure_display = "on" if settings.get("moderation_censure_enabled", True) else "off"
+    (
+        quiz_enabled,
+        quiz_thematic,
+        quiz_vote_time_minutes,
+    ) = await DailyQuizRepository().get_group_quiz_settings(
+        message.chat.id
+    )
+    quiz_display = "on" if quiz_enabled else "off"
+    quiz_thematic_display = quiz_thematic or "not configured"
     rules_url_display = settings.get("moderation_rules_message_url") or "not configured"
     vote_threshold_display = _threshold_percent(_settings_vote_threshold(settings))
     auto_ban_threshold_display = _threshold_percent(_settings_auto_ban_threshold(settings))
@@ -455,6 +538,9 @@ async def cmd_status_conversation(message: Message) -> None:
             f"Redirection group: {redirection_group_display}\n"
             f"Ban report: {ban_report_display}\n"
             f"Censure: {censure_display}\n"
+            f"Victorina: {quiz_display}\n"
+            f"Victorina thematic: {quiz_thematic_display}\n"
+            f"Victorina vote time: {quiz_vote_time_minutes} minutes\n"
             f"Rules URL: {rules_url_display}\n"
             f"Vote for ban level: {vote_threshold_display}%.\n"
             f"Auto-ban level: {auto_ban_threshold_display}%.\n"
@@ -466,18 +552,25 @@ async def cmd_status_conversation(message: Message) -> None:
 
 @router.message(Command("raiting"))
 async def cmd_raiting(message: Message, bot: Bot) -> None:
-    """Show global karma leaders and the caller's own karma."""
+    """Show group-local karma leaders and the caller's own karma."""
     if message.from_user is None:
         await message.answer("Не могу определить пользователя для рейтинга.")
         return
     if not await _ensure_allowed_client_group(message):
         return
 
-    repository = ParticipantReputationRepository()
-    top_reputations = await repository.list_top_participant_reputations(limit=30)
-    own_reputation = await repository.get_participant_reputation(message.from_user.id)
+    repository = GroupMemberStateRepository()
+    top_reputations = await repository.list_top_group_member_states(
+        message.chat.id,
+        limit=30,
+    )
+    own_reputation = await repository.get_group_member_state(
+        message.chat.id,
+        message.from_user.id,
+    )
     user_ids = {reputation.telegram_user_id for reputation in top_reputations}
     user_ids.add(message.from_user.id)
+    knowledge_crumbs = await repository.get_knowledge_crumbs(message.chat.id, user_ids)
     resolved_names = await _resolve_raiting_display_names(bot, message.chat.id, user_ids)
     caller_name = _telegram_user_display_name(message.from_user)
     if caller_name:
@@ -487,6 +580,8 @@ async def cmd_raiting(message: Message, bot: Bot) -> None:
             top_reputations,
             own_reputation,
             resolved_names=resolved_names,
+            knowledge_crumbs=knowledge_crumbs,
+            caller_user_id=message.from_user.id,
         )
     )
 
@@ -612,6 +707,231 @@ async def cmd_adjust_carma(message: Message, bot: Bot) -> None:
     current_karma = getattr(result.reputation, "karma", None)
     suffix = f" Текущая карма: {current_karma}." if current_karma is not None else ""
     await message.answer(f"Карма изменена на {karma_delta:+d}.{suffix}")
+
+
+@router.message(Command("mute"))
+async def cmd_mute(message: Message, bot: Bot) -> None:
+    """Mute a replied user for an admin-supplied duration."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    duration = _parse_mute_duration(message.text)
+    if duration is None:
+        await message.answer("Используйте `/mute`, `/mute 3h` или `/mute 2d`.")
+        return
+
+    reply = message.reply_to_message
+    if reply is None:
+        await message.answer("Ответьте командой /mute на сообщение пользователя.")
+        return
+    if getattr(reply, "sender_chat", None) is not None:
+        await message.answer("Мутить можно только пользователей.")
+        return
+
+    target_author = getattr(reply, "from_user", None)
+    target_user_id = getattr(target_author, "id", None)
+    if (
+        target_author is None
+        or not isinstance(target_user_id, int)
+        or target_user_id < 1
+        or getattr(target_author, "is_bot", False)
+    ):
+        await message.answer("Мутить можно только пользователей.")
+        return
+
+    target_is_admin = await try_is_user_admin(bot, message.chat.id, target_user_id)
+    if target_is_admin is None:
+        await message.answer("Не удалось проверить пользователя.")
+        return
+    if target_is_admin:
+        await message.answer("Администраторов мутить нельзя.")
+        return
+
+    penalty_days = _mute_duration_days(duration) if duration > timedelta(days=1) else 0
+    actor_user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if penalty_days and (not isinstance(actor_user_id, int) or actor_user_id < 1):
+        await message.answer("Не могу определить администратора для изменения кармы.")
+        return
+
+    mute_until = datetime.now(timezone.utc) + duration
+    mute_result = await mute_chat_member_until(
+        bot,
+        message.chat.id,
+        target_user_id,
+        mute_until,
+    )
+    if not mute_result.succeeded:
+        if mute_result.status == "failed_missing_permissions":
+            await message.answer("Не удалось замутить пользователя: у бота нет прав.")
+            return
+        await message.answer("Не удалось замутить пользователя.")
+        return
+
+    duration_text = _format_mute_duration(duration)
+    if not penalty_days:
+        await message.answer(f"пользователь сможет писать в чат через {duration_text}.")
+        return
+
+    result = await process_manual_karma_adjustment_signal(
+        telegram_chat_id=message.chat.id,
+        command_message_id=message.message_id,
+        actor_user_id=actor_user_id,
+        target_user_id=target_user_id,
+        replied_message_id=getattr(reply, "message_id", None),
+        karma_delta=-penalty_days,
+    )
+    if not result.processed or result.event is None:
+        await message.answer(
+            f"пользователь сможет писать в чат через {duration_text}. Не удалось изменить рейтинг."
+        )
+        return
+
+    current_karma = getattr(result.reputation, "karma", 0)
+    day_word = _russian_plural(penalty_days, "день", "дня", "дней")
+    await message.answer(
+        f"пользователь сможет писать в чат через {penalty_days} {day_word}. "
+        f"Теперь его рейтинг {current_karma}"
+    )
+
+
+@router.message(Command("victorina"))
+async def cmd_set_victorina(message: Message, bot: Bot) -> None:
+    """Enable, disable, or toggle scheduled daily quizzes for a group."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    mode = _parse_on_off_argument(message.text)
+    if mode is None:
+        await message.answer("Используйте `/victorina`, `/victorina on` или `/victorina off`.")
+        return
+
+    repository = DailyQuizRepository()
+    current_enabled, _thematic, _vote_time = await repository.get_group_quiz_settings(
+        message.chat.id
+    )
+    enabled = not current_enabled if mode == "toggle" else mode == "on"
+    group_id = await get_or_create_group(message.chat.id)
+    await repository.set_group_quiz_enabled(group_id=group_id, enabled=enabled)
+    await message.answer(f"Викторина {'включена' if enabled else 'выключена'}.")
+
+
+@router.message(Command("ask"))
+async def cmd_ask_quiz(message: Message, bot: Bot) -> None:
+    """Start one daily-quiz-style poll immediately."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    try:
+        await send_daily_quiz_now(bot, telegram_chat_id=message.chat.id)
+    except Exception:
+        await message.answer("Не удалось запустить викторину.")
+        return
+
+
+@router.message(Command("victorinathematic"))
+async def cmd_set_victorina_thematic(message: Message, bot: Bot) -> None:
+    """Show or update the thematic hint used for quiz question generation."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    repository = DailyQuizRepository()
+    thematic = _command_payload(message.text)
+    if not thematic:
+        _enabled, current_thematic, _vote_time = await repository.get_group_quiz_settings(
+            message.chat.id
+        )
+        await message.answer(
+            f"Текущая тематика викторины: {current_thematic or 'не задана'}."
+        )
+        return
+    if len(thematic) > 512:
+        await message.answer("Тематика викторины должна быть не длиннее 512 символов.")
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    await repository.set_group_quiz_thematic(group_id=group_id, thematic=thematic)
+    await message.answer(f"Тематика викторины обновлена: {thematic}")
+
+
+@router.message(Command("victorinavotetime"))
+async def cmd_set_victorina_vote_time(message: Message, bot: Bot) -> None:
+    """Show or update the quiz voting window in minutes."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    repository = DailyQuizRepository()
+    payload = _command_payload(message.text)
+    if not payload:
+        _enabled, _thematic, vote_time_minutes = (
+            await repository.get_group_quiz_settings(message.chat.id)
+        )
+        await message.answer(
+            f"Текущее время голосования викторины: {vote_time_minutes} минут."
+        )
+        return
+
+    parts = payload.split()
+    if len(parts) != 1:
+        await message.answer(
+            "Используйте `/victorinavotetime 10`, число минут от 1 до 60."
+        )
+        return
+    try:
+        vote_time_minutes = int(parts[0])
+    except ValueError:
+        await message.answer(
+            "Используйте `/victorinavotetime 10`, число минут от 1 до 60."
+        )
+        return
+    if not 1 <= vote_time_minutes <= 60:
+        await message.answer(
+            "Используйте `/victorinavotetime 10`, число минут от 1 до 60."
+        )
+        return
+
+    group_id = await get_or_create_group(message.chat.id)
+    await repository.set_group_quiz_vote_time_minutes(
+        group_id=group_id,
+        vote_time_minutes=vote_time_minutes,
+    )
+    await message.answer(
+        f"Время голосования викторины обновлено: {vote_time_minutes} минут."
+    )
 
 
 @router.message(Command("repliescap"))
@@ -916,6 +1236,11 @@ async def cmd_help(message: Message) -> None:
             "\n"
             "Команды администратора:\n"
             "/carma +N, /carma -N или /carma +N @username - изменить карму пользователя.\n"
+            "/mute, /mute 3h или /mute 2d - временно запретить писать пользователю ответом на его сообщение.\n"
+            "/ask - сразу запустить один вопрос викторины.\n"
+            "/victorina, /victorina on или /victorina off - переключить ежедневную викторину.\n"
+            "/victorinathematic [текст] - задать или посмотреть тематику вопросов викторины.\n"
+            "/victorinavotetime [минуты] - задать или посмотреть время голосования викторины.\n"
             "/startconv - включить разговорный режим.\n"
             "/stopconv - выключить разговорный режим.\n"
             "/role <текст> - задать роль и стиль бота.\n"

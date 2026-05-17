@@ -5,7 +5,7 @@ from datetime import datetime
 import aiosqlite
 
 from src.config import DATABASE_PATH
-from src.contracts import ParticipantReputation, TelegramUserActor
+from src.contracts import GroupMemberState, ParticipantReputation, TelegramUserActor
 from src.slices.participant_reputation.application.reputation_service import (
     ReputationEvent,
 )
@@ -81,8 +81,9 @@ class ParticipantReputationRepository:
         return [_reputation_from_row(row) for row in rows]
 
     async def save_participant_reputation(
-        self, reputation: ParticipantReputation
+        self, reputation: ParticipantReputation | GroupMemberState
     ) -> ParticipantReputation:
+        reputation = _coerce_legacy_reputation(reputation)
         async with aiosqlite.connect(self.database_path) as db:
             await db.execute(
                 """
@@ -170,9 +171,10 @@ class ParticipantReputationRepository:
     async def record_reputation_event_and_increment(
         self,
         event: ReputationEvent,
-        reputation: ParticipantReputation,
+        reputation: ParticipantReputation | GroupMemberState,
     ) -> tuple[bool, ParticipantReputation | None]:
         """Insert the event and apply its karma delta in one idempotent transaction."""
+        reputation = _coerce_legacy_reputation(reputation)
         async with aiosqlite.connect(self.database_path) as db:
             try:
                 await db.execute("BEGIN IMMEDIATE")
@@ -279,6 +281,28 @@ def _reputation_from_row(row: tuple[object, ...]) -> ParticipantReputation:
         karma=int(row[8]),
         source=str(row[9]),
         last_event_id=str(row[10]) if row[10] is not None else None,
+    )
+
+
+def _coerce_legacy_reputation(
+    reputation: ParticipantReputation | GroupMemberState,
+) -> ParticipantReputation:
+    if isinstance(reputation, ParticipantReputation):
+        return reputation
+    return ParticipantReputation(
+        id=f"reputation:{reputation.telegram_user_id}",
+        reputation_key=f"telegram-user:{reputation.telegram_user_id}:reputation",
+        created_at=reputation.created_at,
+        updated_at=reputation.updated_at,
+        actor=TelegramUserActor(
+            type="telegram_user",
+            telegram_user_id=reputation.telegram_user_id,
+            display_name=reputation.display_name,
+        ),
+        telegram_user_id=reputation.telegram_user_id,
+        karma=reputation.karma,
+        source="reply_thanks",
+        last_event_id=reputation.last_event_id,
     )
 
 

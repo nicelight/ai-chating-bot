@@ -14,17 +14,19 @@ L0 goal: Prepare the specification model for AI anti-spam.
 -> L1 schema: `spec/schemas/spam-assessment-core.json`
 -> Why critical: Anti-spam needs an explicit observable decision object before implementation, moderation, or game effects can safely depend on it.
 
-L0 goal: Reward useful participants through global karma signals based on reply thank-you messages, supported Telegram reactions, and explicit admin adjustments.
--> L1 schema: `spec/schemas/participant-reputation-core.json`
+L0 goal: Reward useful participants through group-local karma signals based on reply thank-you messages, supported Telegram reactions, explicit admin adjustments, quiz awards, and moderation penalties.
+-> L1 schema: `spec/schemas/group-member-state-core.json`
+-> L1 legacy schema: `spec/schemas/participant-reputation-core.json`
 -> L1 policy: `spec/policies/reputation-policy.md`, `spec/policies/reputation-normalization-policy.md`
 -> L1 event: `spec/events/reputation-event.json`
--> Why critical: Reputation is now a product rule that affects anti-spam eligibility and must be globally traceable by Telegram user id.
+-> Why critical: Reputation is now a product rule that affects anti-spam eligibility and must be traceable by Telegram group and user id. ParticipantReputation remains deprecated legacy state only.
 
 L0 goal: Use cheaper LLM classification for anti-spam decisions without forcing the conversation assistant onto the same model.
 -> L1 schema: `spec/schemas/spam-review-core.json`
+-> L1 schema: `spec/schemas/group-member-state-core.json`
 -> L1 policy: `spec/policies/model-output-policy.md`
 -> L1 event: `spec/events/spam-review-event.json`
--> Why critical: Spam review must capture model name, probability, audit text, gating reason, and action outcome before runtime code can safely delete messages or ban users.
+-> Why critical: Spam review must capture model name, probability, audit text, group-local gating reason including trusted member skip, and action outcome before runtime code can safely delete messages or ban users.
 
 L0 goal: Let the community resolve uncertain spam decisions through inline voting before severe actions are applied.
 -> L1 schema: `spec/schemas/spam-vote-session-core.json`
@@ -43,9 +45,10 @@ L0 goal: Limit repeated participant-to-assistant calls in group chats so one par
 -> L1 policy: `spec/policies/conversation-rate-limit-policy.md`
 -> Why critical: The cap affects observable assistant responses, admin configuration, persistence, and user-facing fallback copy.
 
-L0 goal: Detect direct and obfuscated profanity during cheap message review and, when group censure is enabled, respond with a 24-hour mute, `-1` global karma, and a polite rules reminder without deleting the original message.
+L0 goal: Detect direct and obfuscated profanity deterministically and, when group censure is enabled, respond with a 24-hour mute, `-1` group-local karma, and a polite rules reminder without deleting the original message.
 -> L1 schema: `spec/schemas/spam-review-core.json`
 -> L1 schema: `spec/schemas/group-control-profile-core.json`
+-> L1 schema: `spec/schemas/group-member-state-core.json`
 -> L1 policy: `spec/policies/moderation-policy.md`
 -> L1 event: `spec/events/moderation-action-event.json`, `spec/events/reputation-event.json`
 -> Why critical: Profanity moderation changes Telegram permissions, visible warnings, karma, and audit records, so it must be explicit before runtime code applies mutes or penalties.

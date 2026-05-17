@@ -21,6 +21,7 @@ from src.handlers.anti_spam.integration import (
     process_reputation_signal,
     reaction_update_adds_reputation_reaction,
     recent_observations_from_history,
+    record_group_member_message,
     review_message_for_spam,
 )
 from src.slices.anti_spam.application.policy_decisions import SpamReviewThresholds
@@ -396,7 +397,12 @@ async def _handle_brigadier_trigger(
             pending_history=finalization.pending_history,
         )
         await reset_message_counter(group_id)
-        logger.info("Handled brigadier trigger chat_id=%s", message.chat.id)
+        logger.info(
+            'Handled brigadier trigger group="%s" from="%s" to="assistant" chat_id=%s',
+            _get_group_name(message),
+            _get_author_name(message),
+            message.chat.id,
+        )
     except Exception:
         logger.exception("Failed to handle brigadier trigger chat_id=%s", message.chat.id)
         notify_console("Error while handling brigadier trigger; check logs.", prefix=CONSOLE_PREFIX)
@@ -580,14 +586,19 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
         author_id = _get_author_id(message)
         author_name = _get_author_name(message)
         recent_messages = recent_observations_from_history(history, now=observed_at)
+        is_admin = False
+        if message.from_user is not None:
+            is_admin = await _is_user_admin_for_anti_spam(bot, message.chat.id, author_id)
+        await record_group_member_message(
+            message,
+            is_admin=is_admin,
+            observed_at=observed_at,
+        )
         await process_reputation_signal(
             message,
             conversation_mode_active=settings["is_active"],
             now=observed_at,
         )
-        is_admin = False
-        if message.from_user is not None:
-            is_admin = await _is_user_admin_for_anti_spam(bot, message.chat.id, author_id)
         spam_result = await review_message_for_spam(
             message,
             bot,
@@ -706,6 +717,12 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             history=finalization.history,
         )
         await reset_message_counter(group_id)
+        logger.info(
+            'Handled direct reply group="%s" from="%s" to="assistant" chat_id=%s',
+            _get_group_name(message),
+            author_name,
+            message.chat.id,
+        )
     except Exception:
         logger.exception("Failed to handle direct reply chat_id=%s", message.chat.id)
         notify_console("Error while handling direct reply; check logs.", prefix=CONSOLE_PREFIX)
@@ -855,7 +872,9 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
         author_id = _get_author_id(message)
         await remember_telegram_user(getattr(message, "from_user", None))
         logger.info(
-            "Group message received chat_id=%s user_id=%s msg_id=%s is_active=%s msg_count=%s period=%s",
+            'Group message received group="%s" from="%s" chat_id=%s user_id=%s msg_id=%s is_active=%s msg_count=%s period=%s',
+            _get_group_name(message),
+            _get_author_name(message),
             message.chat.id,
             author_id,
             message.message_id,
@@ -892,6 +911,14 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
         data = await _get_chat_data(state, bot, message.chat.id)
         history = data.get("history") or []
         recent_messages = recent_observations_from_history(history, now=observed_at)
+        is_admin = False
+        if author_id is not None and message.from_user is not None:
+            is_admin = await _is_user_admin_for_anti_spam(bot, message.chat.id, author_id)
+        await record_group_member_message(
+            message,
+            is_admin=is_admin,
+            observed_at=observed_at,
+        )
         logger.debug(
             "Reputation reply candidate chat_id=%s msg_id=%s user_id=%s reply_msg_id=%s reply_user_id=%s reply_sender_chat_id=%s text_len=%s",
             message.chat.id,
@@ -936,9 +963,6 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
                 message.message_id,
             )
             return
-        is_admin = False
-        if author_id is not None and message.from_user is not None:
-            is_admin = await _is_user_admin_for_anti_spam(bot, message.chat.id, author_id)
         spam_result = await review_message_for_spam(
             message,
             bot,

@@ -3,6 +3,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 from src.config import VOIDAI_API_KEY, VOIDAI_MODEL
+from src.utils.group_display import resolve_group_display_name
 from src.utils.logging_helpers import notify_console
 
 API_URL = "https://api.voidai.app/v1/chat/completions"
@@ -56,8 +57,7 @@ async def get_llm_response(system_prompt: str, content: str, *, group_name: str 
         logger.exception("Failed to write final prompt log")
         notify_console("Failed to write final prompt log; see logs for details.", prefix="VoidAI")
 
-    print("\n\n \t\t\tSending PROPMT ! \n")
-    group_label = group_name or "unknown"
+    group_label = await resolve_group_display_name(group_name) or "unknown"
     logger.info('Sending prompt to VoidAI API group="%s"', group_label)
 
     async with aiohttp.ClientSession(timeout=REQUEST_TIMEOUT) as session:

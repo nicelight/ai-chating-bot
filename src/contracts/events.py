@@ -136,6 +136,7 @@ _SPAM_REVIEW_KARMA_GATES = {
     "karma_non_positive",
     "positive_karma_high_risk",
     "positive_karma_skipped",
+    "trusted_member_skipped",
     "admin_exempt",
     "bot_exempt",
     "non_user_author_exempt",

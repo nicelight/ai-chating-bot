@@ -63,6 +63,7 @@ _SPAM_REVIEW_KARMA_GATES = {
     "karma_non_positive",
     "positive_karma_high_risk",
     "positive_karma_skipped",
+    "trusted_member_skipped",
     "admin_exempt",
     "bot_exempt",
     "non_user_author_exempt",
@@ -275,8 +276,6 @@ class SpamReview:
                 raise ValueError("category must be absent for classifier_failed")
             if self.short_reason is not None:
                 raise ValueError("short_reason must be absent for classifier_failed")
-            if self.profanity is not None:
-                raise ValueError("profanity must be absent for classifier_failed")
             return
         validate_probability("spam_probability", self.spam_probability)
         validate_probability("confidence", self.confidence)

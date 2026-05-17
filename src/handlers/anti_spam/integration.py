@@ -10,6 +10,7 @@ import os
 from typing import Any, Awaitable, Callable
 
 from src.contracts import (
+    GroupMemberState,
     ParticipantReputation,
     ProfanityAssessment,
     SpamClassifierReview,
@@ -43,6 +44,7 @@ from src.handlers.anti_spam.audit_events import (
     spam_review_event as _spam_review_event,
     spam_vote_event as _spam_vote_event,
 )
+from src.slices.admin_control.application.admin_policy import status_has_admin_rights
 from src.slices.anti_spam.application.policy_decisions import (
     AntiSpamDecisionInput,
     SpamAuthorDisplay,
@@ -60,6 +62,7 @@ from src.slices.anti_spam.application.spam_vote_sessions import (
     start_spam_vote_session,
 )
 from src.slices.anti_spam.domain.policy import RecentMessageObservation
+from src.slices.anti_spam.domain.profanity import assess_deterministic_profanity
 from src.slices.participant_reputation.application.reputation_service import (
     ManualKarmaAdjustmentCommand,
     ParticipantReputationStore,
@@ -82,6 +85,7 @@ from src.slices.participant_reputation.domain.reputation_policy import (
 )
 
 logger = logging.getLogger(__name__)
+ReputationState = GroupMemberState | ParticipantReputation
 
 Classifier = Callable[..., Awaitable[Any]]
 PROFANITY_CONFIDENCE_THRESHOLD = 0.85
@@ -104,7 +108,7 @@ PROFANITY_MISSING_PERMISSION_WARNING_TEMPLATE = (
 class ReputationIntegrationResult:
     processed: bool
     event: ReputationEvent | None = None
-    reputation: ParticipantReputation | None = None
+    reputation: ReputationState | None = None
 
 
 @dataclass(frozen=True)
@@ -148,11 +152,11 @@ class _ReputationStoreSnapshot(ParticipantReputationStore):
         self,
         *,
         has_event: bool,
-        reputation: ParticipantReputation | None,
+        reputation: ReputationState | None,
     ) -> None:
         self._has_event = has_event
         self._reputation = reputation
-        self.saved_reputation: ParticipantReputation | None = None
+        self.saved_reputation: ReputationState | None = None
         self.saved_event: ReputationEvent | None = None
 
     def has_reputation_event(self, event_key: str) -> bool:
@@ -161,13 +165,13 @@ class _ReputationStoreSnapshot(ParticipantReputationStore):
 
     def get_participant_reputation(
         self, telegram_user_id: int
-    ) -> ParticipantReputation | None:
+    ) -> ReputationState | None:
         del telegram_user_id
         return self.saved_reputation or self._reputation
 
     def save_participant_reputation(
-        self, reputation: ParticipantReputation
-    ) -> ParticipantReputation:
+        self, reputation: ReputationState
+    ) -> ReputationState:
         self.saved_reputation = reputation
         return reputation
 
@@ -192,8 +196,8 @@ class _SingleSessionStore:
 async def _save_reputation_result(
     repo: Any,
     result: ReputationProcessingResult,
-    saved_reputation: ParticipantReputation | None,
-) -> tuple[ReputationEvent, ParticipantReputation | None]:
+    saved_reputation: ReputationState | None,
+) -> tuple[ReputationEvent, ReputationState | None]:
     if result.event is None:
         raise ValueError("reputation event is required")
 
@@ -244,11 +248,11 @@ async def process_reputation_signal(
         return ReputationIntegrationResult(processed=False)
 
     if repository is None:
-        from src.slices.participant_reputation.infrastructure.reputation_repository import (
-            ParticipantReputationRepository,
+        from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
+            GroupMemberStateRepository,
         )
 
-        repo = ParticipantReputationRepository()
+        repo = GroupMemberStateRepository(telegram_chat_id=command.telegram_chat_id)
     else:
         repo = repository
     event_key = build_reputation_event_key(
@@ -328,11 +332,11 @@ async def process_reaction_reputation_signal(
         return ReputationIntegrationResult(processed=False)
 
     if repository is None:
-        from src.slices.participant_reputation.infrastructure.reputation_repository import (
-            ParticipantReputationRepository,
+        from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
+            GroupMemberStateRepository,
         )
 
-        repo = ParticipantReputationRepository()
+        repo = GroupMemberStateRepository(telegram_chat_id=command.telegram_chat_id)
     else:
         repo = repository
     reaction_signal = normalize_reputation_reaction_emoji(command.emoji)
@@ -419,11 +423,11 @@ async def process_manual_karma_adjustment_signal(
     )
 
     if repository is None:
-        from src.slices.participant_reputation.infrastructure.reputation_repository import (
-            ParticipantReputationRepository,
+        from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
+            GroupMemberStateRepository,
         )
 
-        repo = ParticipantReputationRepository()
+        repo = GroupMemberStateRepository(telegram_chat_id=command.telegram_chat_id)
     else:
         repo = repository
 
@@ -494,11 +498,11 @@ async def process_profanity_penalty_signal(
         target_user_id=target_user_id,
     )
     if repository is None:
-        from src.slices.participant_reputation.infrastructure.reputation_repository import (
-            ParticipantReputationRepository,
+        from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
+            GroupMemberStateRepository,
         )
 
-        repo = ParticipantReputationRepository()
+        repo = GroupMemberStateRepository(telegram_chat_id=command.telegram_chat_id)
     else:
         repo = repository
 
@@ -558,16 +562,19 @@ async def review_message_for_spam(
         is_bot_author = False
         author = replace(author, telegram_user_id=None, username=None, full_name=None)
     if reputation_repository is None:
-        from src.slices.participant_reputation.infrastructure.reputation_repository import (
-            ParticipantReputationRepository,
+        from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
+            GroupMemberStateRepository,
         )
 
-        reputation_repo = ParticipantReputationRepository()
+        reputation_repo = GroupMemberStateRepository(telegram_chat_id=message.chat.id)
     else:
         reputation_repo = reputation_repository
     karma = 0
+    group_member_state: GroupMemberState | None = None
     if author_user_id is not None:
         reputation = await reputation_repo.get_participant_reputation(author_user_id)
+        if isinstance(reputation, GroupMemberState):
+            group_member_state = reputation
         karma = reputation.karma if reputation else 0
     author = replace(author, karma_at_review=karma)
 
@@ -581,6 +588,15 @@ async def review_message_for_spam(
             observed_at=observed_at,
             telegram_user_id=author_user_id,
             recent_messages=recent_messages,
+            member_first_seen_at=(
+                group_member_state.first_seen_at if group_member_state else None
+            ),
+            member_message_count=(
+                group_member_state.message_count if group_member_state else None
+            ),
+            member_was_seen_in_spam=(
+                group_member_state.was_seen_in_spam if group_member_state else None
+            ),
         )
     )
     logger.debug(
@@ -594,6 +610,11 @@ async def review_message_for_spam(
         eligibility.checked,
         eligibility.high_risk_signals,
         len(message_text),
+    )
+    profanity = (
+        assess_deterministic_profanity(message_text)
+        if _should_assess_profanity(author, eligibility)
+        else None
     )
 
     classifier_result: Any | None = None
@@ -630,30 +651,21 @@ async def review_message_for_spam(
                 message_text=message_text,
                 eligibility=eligibility,
                 classifier_result=classifier_result,
+                profanity=profanity,
                 verdict="classifier_failed",
                 recommended_action="none",
                 action_status="failed_provider_error",
             )
-            if review_repository is None:
-                from src.slices.anti_spam.infrastructure.spam_review_repository import (
-                    SpamReviewRepository,
-                )
+            decision = None
+        else:
+            assert classifier_result.output is not None
+            decision = decide_spam_review(
+                eligibility=eligibility,
+                spam_probability=classifier_result.output.spam_probability,
+                karma=karma,
+                thresholds=thresholds,
+            )
 
-                review_repo = SpamReviewRepository()
-            else:
-                review_repo = review_repository
-            saved = await review_repo.save_review(review)
-            event = _spam_review_event(saved, outcome="classifier_failed")
-            _emit(audit_sink, event)
-            return SpamReviewIntegrationResult(review=saved, events=(event,))
-
-        assert classifier_result.output is not None
-        decision = decide_spam_review(
-            eligibility=eligibility,
-            spam_probability=classifier_result.output.spam_probability,
-            karma=karma,
-            thresholds=thresholds,
-        )
     else:
         decision = decide_spam_review(
             eligibility=eligibility,
@@ -662,17 +674,19 @@ async def review_message_for_spam(
             thresholds=thresholds,
         )
 
-    review = _build_spam_review(
-        message=message,
-        created_at=observed_at,
-        author=author,
-        message_text=message_text,
-        eligibility=eligibility,
-        classifier_result=classifier_result,
-        verdict=decision.verdict,
-        recommended_action=decision.recommended_action,
-        action_status=decision.action_status,
-    )
+    if decision is not None:
+        review = _build_spam_review(
+            message=message,
+            created_at=observed_at,
+            author=author,
+            message_text=message_text,
+            eligibility=eligibility,
+            classifier_result=classifier_result,
+            profanity=profanity,
+            verdict=decision.verdict,
+            recommended_action=decision.recommended_action,
+            action_status=decision.action_status,
+        )
 
     events: list[AuditEvent] = []
     stopped_message_flow = False
@@ -685,7 +699,7 @@ async def review_message_for_spam(
     else:
         review_repo = review_repository
 
-    if decision.recommended_action == "warn_and_vote":
+    if decision is not None and decision.recommended_action == "warn_and_vote":
         stopped_message_flow = True
         review, vote_events = await _start_vote_flow(
             bot=bot,
@@ -696,7 +710,7 @@ async def review_message_for_spam(
             audit_sink=audit_sink,
         )
         events.extend(vote_events)
-    elif decision.recommended_action == "delete_and_ban":
+    elif decision is not None and decision.recommended_action == "delete_and_ban":
         review, action_events = await _apply_auto_ban_flow(
             bot=bot,
             message=message,
@@ -712,6 +726,14 @@ async def review_message_for_spam(
         review.recommended_action == "delete_and_ban"
         and review.action_status == "succeeded"
     )
+    if spam_auto_ban_applied and review.author.telegram_user_id is not None:
+        mark_seen_in_spam = getattr(reputation_repo, "mark_seen_in_spam", None)
+        if callable(mark_seen_in_spam):
+            await mark_seen_in_spam(
+                telegram_chat_id=message.chat.id,
+                telegram_user_id=review.author.telegram_user_id,
+                observed_at=observed_at,
+            )
     if moderation_censure_enabled and _is_actionable_profanity(review):
         review, profanity_events = await _apply_profanity_flow(
             bot=bot,
@@ -751,6 +773,13 @@ async def start_manual_report_vote_session(
     if target_message is None:
         return ManualSpamReportVoteResult(vote_session=None, events=())
 
+    if not await _is_eligible_manual_report_vote(
+        report_message=report_message,
+        target_message=target_message,
+        bot=bot,
+    ):
+        return ManualSpamReportVoteResult(vote_session=None, events=())
+
     created_at = now or datetime.now(timezone.utc)
     reporter = _spam_review_author(report_message)
     target_author = _spam_review_author(target_message)
@@ -772,6 +801,46 @@ async def start_manual_report_vote_session(
         vote_session=result.session,
         events=tuple(result.events),
         visible_reply=warning if result.action_status != "failed_provider_error" else None,
+    )
+
+
+async def record_group_member_message(
+    message: Any,
+    *,
+    is_admin: bool = False,
+    observed_at: datetime | None = None,
+    repository: Any | None = None,
+) -> GroupMemberState | None:
+    """Create or update GroupMemberState for one normal user-authored group message."""
+    chat_id = getattr(getattr(message, "chat", None), "id", None)
+    user = getattr(message, "from_user", None)
+    user_id = getattr(user, "id", None)
+    if (
+        not isinstance(chat_id, int)
+        or not isinstance(user_id, int)
+        or user_id < 1
+        or getattr(user, "is_bot", False)
+        or getattr(message, "sender_chat", None) is not None
+    ):
+        return None
+
+    repo = repository
+    if repo is None:
+        from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
+            GroupMemberStateRepository,
+        )
+
+        repo = GroupMemberStateRepository()
+    ensure = getattr(repo, "ensure_group_member_state", None)
+    if not callable(ensure):
+        return None
+    return await ensure(
+        telegram_chat_id=chat_id,
+        telegram_user_id=user_id,
+        observed_at=observed_at or datetime.now(timezone.utc),
+        display_name=_telegram_user_display_name(user),
+        is_admin=is_admin,
+        increment_message_count=True,
     )
 
 
@@ -1028,6 +1097,108 @@ def _spam_review_author(message: Any) -> SpamReviewAuthor:
     )
 
 
+async def _is_eligible_manual_report_vote(
+    *,
+    report_message: Any,
+    target_message: Any,
+    bot: Any,
+) -> bool:
+    report_chat_id = _normal_chat_id(report_message)
+    target_chat_id = _normal_chat_id(target_message)
+    if (
+        report_chat_id is None
+        or target_chat_id is None
+        or report_chat_id != target_chat_id
+    ):
+        return False
+
+    if not _is_supported_group_chat(report_message):
+        return False
+
+    if not _is_eligible_manual_reporter(report_message):
+        return False
+
+    target_user_id = _manual_report_target_user_id(target_message)
+    if target_user_id is None:
+        return False
+
+    target_is_admin = await _lookup_manual_report_target_is_admin(
+        bot=bot,
+        chat_id=report_chat_id,
+        target_user_id=target_user_id,
+    )
+    return target_is_admin is False
+
+
+def _normal_chat_id(message: Any) -> int | None:
+    chat_id = getattr(getattr(message, "chat", None), "id", None)
+    return chat_id if isinstance(chat_id, int) else None
+
+
+def _is_supported_group_chat(message: Any) -> bool:
+    chat_type = getattr(getattr(message, "chat", None), "type", None)
+    return chat_type in {"group", "supergroup"}
+
+
+def _is_eligible_manual_reporter(message: Any) -> bool:
+    actor = getattr(message, "from_user", None)
+    if actor is None:
+        return False
+    if is_group_anonymous_bot_user(actor):
+        return True
+    actor_user_id = getattr(actor, "id", None)
+    return (
+        isinstance(actor_user_id, int)
+        and actor_user_id > 0
+        and not bool(getattr(actor, "is_bot", False))
+    )
+
+
+def _manual_report_target_user_id(message: Any) -> int | None:
+    if getattr(message, "sender_chat", None) is not None:
+        return None
+    author = getattr(message, "from_user", None)
+    author_user_id = getattr(author, "id", None)
+    if (
+        not isinstance(author_user_id, int)
+        or author_user_id < 1
+        or bool(getattr(author, "is_bot", False))
+    ):
+        return None
+    return author_user_id
+
+
+async def _lookup_manual_report_target_is_admin(
+    *,
+    bot: Any,
+    chat_id: int,
+    target_user_id: int,
+) -> bool | None:
+    get_chat_member = getattr(bot, "get_chat_member", None)
+    if not callable(get_chat_member):
+        logger.warning(
+            "Manual report target admin check unavailable chat_id=%s target_user_id=%s",
+            chat_id,
+            target_user_id,
+        )
+        return None
+    try:
+        member_result = get_chat_member(chat_id, target_user_id)
+        member = (
+            await member_result
+            if inspect.isawaitable(member_result)
+            else member_result
+        )
+    except Exception:
+        logger.exception(
+            "Failed to retrieve chat member for manual report target check chat_id=%s target_user_id=%s",
+            chat_id,
+            target_user_id,
+        )
+        return None
+    return status_has_admin_rights(getattr(member, "status", None))
+
+
 def _build_spam_review(
     *,
     message: Any,
@@ -1036,6 +1207,7 @@ def _build_spam_review(
     message_text: str,
     eligibility,
     classifier_result: Any | None,
+    profanity: ProfanityAssessment | None,
     verdict: str,
     recommended_action: str,
     action_status: str | None,
@@ -1046,7 +1218,6 @@ def _build_spam_review(
     category = None
     short_reason = None
     classifier_error = None
-    profanity = None
     if classifier_result is not None:
         classifier_review = SpamClassifierReview(
             provider=classifier_result.classifier_provider,
@@ -1058,14 +1229,6 @@ def _build_spam_review(
             confidence = classifier_result.output.confidence
             category = classifier_result.output.category
             short_reason = classifier_result.output.short_reason
-            profanity_output = getattr(classifier_result.output, "profanity", None)
-            if profanity_output is not None:
-                profanity = ProfanityAssessment(
-                    present=profanity_output.present,
-                    obfuscated=profanity_output.obfuscated,
-                    severity=profanity_output.severity,
-                    confidence=profanity_output.confidence,
-                )
         classifier_error = classifier_result.error_code
     elif eligibility.checked:
         classifier_review = SpamClassifierReview(
@@ -1439,6 +1602,12 @@ async def _apply_profanity_flow(
     reputation_event_key = penalty.event.event_key if penalty.event is not None else None
     if penalty.event is not None:
         events.append(penalty.event.to_payload())
+    await _mark_seen_in_profanity(
+        repository=repository,
+        telegram_chat_id=message.chat.id,
+        telegram_user_id=target_user_id,
+        observed_at=created_at,
+    )
 
     recommended_action = "mute_warn_and_decrement_karma"
     mute_event_key = None
@@ -1536,6 +1705,22 @@ async def _apply_profanity_flow(
     )
 
 
+async def _mark_seen_in_profanity(
+    *,
+    repository: Any,
+    telegram_chat_id: int,
+    telegram_user_id: int,
+    observed_at: datetime,
+) -> None:
+    mark_seen_in_profanity = getattr(repository, "mark_seen_in_profanity", None)
+    if callable(mark_seen_in_profanity):
+        await mark_seen_in_profanity(
+            telegram_chat_id=telegram_chat_id,
+            telegram_user_id=telegram_user_id,
+            observed_at=observed_at,
+        )
+
+
 async def _send_profanity_warning(
     *,
     bot: Any,
@@ -1617,6 +1802,19 @@ def _is_actionable_profanity(review: SpamReview) -> bool:
     )
 
 
+def _should_assess_profanity(
+    author: SpamReviewAuthor,
+    eligibility,
+) -> bool:
+    return (
+        author.telegram_user_id is not None
+        and eligibility.conversation_mode_active
+        and not eligibility.is_admin
+        and not eligibility.is_bot
+        and author.sender_chat_id is None
+    )
+
+
 def _has_successful_auto_ban_warning(events: list[AuditEvent]) -> bool:
     return any(
         event.get("event_type") == "spam_action_attempted"
@@ -1682,6 +1880,25 @@ def _display_name(message: Any) -> str:
     if sender_chat is not None:
         return getattr(sender_chat, "title", None) or str(getattr(sender_chat, "id", "unknown"))
     return "unknown"
+
+
+def _telegram_user_display_name(user: Any) -> str | None:
+    if user is None:
+        return None
+    username = getattr(user, "username", None)
+    normalized_username = None
+    if isinstance(username, str) and username.strip():
+        normalized_username = username.strip()
+        if not normalized_username.startswith("@"):
+            normalized_username = f"@{normalized_username}"
+    full_name = getattr(user, "full_name", None)
+    if isinstance(full_name, str) and full_name.strip():
+        return (
+            f"{full_name.strip()} ({normalized_username})"
+            if normalized_username
+            else full_name.strip()
+        )
+    return normalized_username
 
 
 def _is_bot_author(message: Any) -> bool:
@@ -1797,6 +2014,7 @@ __all__ = [
     "process_profanity_penalty_signal",
     "process_reaction_reputation_signal",
     "process_reputation_signal",
+    "record_group_member_message",
     "reaction_update_adds_reputation_reaction",
     "reaction_update_adds_thumbs_up",
     "recent_observations_from_history",

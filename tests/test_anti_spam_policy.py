@@ -178,6 +178,58 @@ class EligibilityTests(unittest.TestCase):
         self.assertEqual(eligibility.karma_gate, "karma_non_positive")
         self.assertEqual(eligibility.high_risk_signals, ())
 
+    def test_trusted_member_skips_before_karma_and_high_risk_gates(self):
+        eligibility = evaluate_eligibility(
+            AntiSpamDecisionInput(
+                conversation_mode_active=True,
+                is_admin=False,
+                is_bot=False,
+                karma=0,
+                message_text="airdrop https://example.com",
+                observed_at=OBSERVED_AT,
+                telegram_user_id=42,
+                member_first_seen_at=OBSERVED_AT - timedelta(days=3, seconds=1),
+                member_message_count=6,
+                member_was_seen_in_spam=False,
+            )
+        )
+
+        self.assertFalse(eligibility.checked)
+        self.assertEqual(eligibility.karma_gate, "trusted_member_skipped")
+        self.assertEqual(
+            eligibility.high_risk_signals,
+            ("contains_url", "contains_scam_keyword"),
+        )
+
+    def test_trusted_member_skip_requires_all_group_member_state_fields(self):
+        base = dict(
+            conversation_mode_active=True,
+            is_admin=False,
+            is_bot=False,
+            karma=0,
+            message_text="hello",
+            observed_at=OBSERVED_AT,
+            telegram_user_id=42,
+        )
+        cases = (
+            {"member_message_count": 5},
+            {"member_first_seen_at": OBSERVED_AT - timedelta(days=3)},
+            {"member_was_seen_in_spam": True},
+        )
+
+        for overrides in cases:
+            values = {
+                **base,
+                "member_first_seen_at": OBSERVED_AT - timedelta(days=4),
+                "member_message_count": 6,
+                "member_was_seen_in_spam": False,
+                **overrides,
+            }
+            with self.subTest(overrides=overrides):
+                eligibility = evaluate_eligibility(AntiSpamDecisionInput(**values))
+                self.assertTrue(eligibility.checked)
+                self.assertEqual(eligibility.karma_gate, "karma_non_positive")
+
     def test_positive_karma_checks_only_high_risk_messages(self):
         clean = evaluate_eligibility(
             AntiSpamDecisionInput(

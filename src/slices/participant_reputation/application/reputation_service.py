@@ -4,7 +4,11 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Literal, Protocol
 
-from src.contracts import ParticipantReputation, TelegramUserActor
+from src.contracts import (
+    GroupMemberState,
+    GroupMemberStateOwner,
+    ParticipantReputation,
+)
 from src.slices.participant_reputation.domain.reputation_policy import (
     build_manual_karma_adjustment_event_key,
     build_profanity_penalty_event_key,
@@ -105,7 +109,7 @@ class ReputationEvent:
 @dataclass(frozen=True)
 class ReputationProcessingResult:
     event: ReputationEvent | None
-    reputation: ParticipantReputation | None
+    reputation: GroupMemberState | ParticipantReputation | None
 
     @property
     def processed(self) -> bool:
@@ -118,12 +122,12 @@ class ParticipantReputationStore(Protocol):
 
     def get_participant_reputation(
         self, telegram_user_id: int
-    ) -> ParticipantReputation | None:
+    ) -> GroupMemberState | ParticipantReputation | None:
         ...
 
     def save_participant_reputation(
-        self, reputation: ParticipantReputation
-    ) -> ParticipantReputation:
+        self, reputation: GroupMemberState | ParticipantReputation
+    ) -> GroupMemberState | ParticipantReputation:
         ...
 
     def save_reputation_event(self, event: ReputationEvent) -> None:
@@ -523,31 +527,42 @@ def _manual_adjustment_normalized_text(karma_delta: int) -> str:
 
 def _apply_reputation_delta(
     *,
-    existing: ParticipantReputation | None,
+    existing: GroupMemberState | ParticipantReputation | None,
     telegram_user_id: int,
     event: ReputationEvent,
     source: str = "reply_thanks",
-) -> ParticipantReputation:
+) -> GroupMemberState | ParticipantReputation:
     if existing is not None:
-        return replace(
-            existing,
-            karma=existing.karma + event.karma_delta,
-            source=source,
-            updated_at=event.created_at,
-            last_event_id=event.id,
-        )
+        values = {
+            "karma": existing.karma + event.karma_delta,
+            "updated_at": event.created_at,
+            "last_event_id": event.id,
+        }
+        if isinstance(existing, ParticipantReputation):
+            values["source"] = source
+        return replace(existing, **values)
 
-    return ParticipantReputation(
-        id=f"reputation:{telegram_user_id}",
-        reputation_key=f"telegram-user:{telegram_user_id}:reputation",
+    return GroupMemberState(
+        id=f"member-state:{event.telegram_chat_id}:{telegram_user_id}",
+        member_state_key=(
+            f"telegram-group:{event.telegram_chat_id}:"
+            f"user:{telegram_user_id}:member-state"
+        ),
         created_at=event.created_at,
         updated_at=event.created_at,
-        actor=TelegramUserActor(
-            type="telegram_user",
-            telegram_user_id=telegram_user_id,
+        owner=GroupMemberStateOwner(
+            type="telegram_group",
+            telegram_chat_id=event.telegram_chat_id,
         ),
+        telegram_chat_id=event.telegram_chat_id,
         telegram_user_id=telegram_user_id,
+        first_seen_at=event.created_at,
+        message_count=0,
+        was_seen_in_spam=False,
+        was_seen_in_profanity=False,
         karma=event.karma_delta,
-        source=source,
+        knowledge_crumbs=0,
+        is_admin=False,
+        is_privileged=False,
         last_event_id=event.id,
     )

@@ -41,6 +41,7 @@ from src.contracts.events import (
     SpamReviewEvent,
     SpamVoteEvent,
 )
+from src.contracts.group_member_state import GroupMemberState, GroupMemberStateOwner
 from src.contracts.telegram import TelegramGroupOwner
 
 __all__ = [
@@ -48,6 +49,8 @@ __all__ = [
     "Cadence",
     "ConversationSession",
     "GroupControlProfile",
+    "GroupMemberState",
+    "GroupMemberStateOwner",
     "ModerationActionEvent",
     "ParticipantReputation",
     "ParticipantReputationSource",

@@ -4,7 +4,7 @@
 
 `ai-chating-bot` is a Telegram group assistant that helps communities keep useful discussions alive and safer. The current product capability is an AI conversation assistant: admins enable it per group, configure persona and goal, and the bot answers direct calls or speaks proactively after a quiet period.
 
-The spec-layer now also covers a first safety and reputation expansion: global participant karma from reply-based thanks signals, cheap-model spam review for low-karma users, deterministic high-risk escalation for positive-karma users, community voting for uncertain spam decisions, and profanity moderation with a 24-hour mute plus karma penalty.
+The spec-layer now also covers a first safety and reputation expansion: group-local member state and karma from reply-based thanks signals, cheap-model spam review for untrusted and low-karma users, deterministic high-risk escalation for positive-karma users, community voting for uncertain spam decisions, trusted spam-review skip, and deterministic profanity moderation with a 24-hour mute plus karma penalty.
 
 ## Goals
 
@@ -19,11 +19,11 @@ The spec-layer now also covers a first safety and reputation expansion: global p
   - participant relationship and game mechanics;
   - admin configuration and observability.
 - Use cheaper LLM classification for anti-spam decisions without forcing the conversation assistant onto the same model.
-- Reward useful participants through global karma signals based on reply thank-you messages, weighted Telegram reactions, and explicit admin adjustments.
+- Reward useful participants through group-local karma signals based on reply thank-you messages, weighted Telegram reactions, and explicit admin adjustments.
 - Let the community resolve uncertain spam decisions through inline voting before severe actions are applied.
 - Let participants manually report a replied-to message as suspected spam and start the same community voting workflow without counting the report as a vote.
 - Keep public anti-spam messages privacy-conscious by naming the author and probability without quoting the original message.
-- Detect direct and obfuscated profanity during cheap message review and respond with a 24-hour mute, `-1` global karma, and a polite rules reminder without deleting the original message.
+- Detect direct and obfuscated profanity deterministically and respond with a 24-hour mute, `-1` group-local karma, and a polite rules reminder without deleting the original message.
 - Limit repeated participant-to-assistant calls in group chats so one participant cannot turn the group assistant into a long one-on-one dialogue.
 - Avoid premature infrastructure complexity in the MVP.
 
@@ -65,7 +65,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - Admins are the primary operators for configuration, safety controls, and status inspection.
 - The assistant-call cap applies to both direct replies to the bot and messages that invoke the literal assistant name trigger.
 - Captions and surrounding chat text may be used as text context, but they are not evidence of visual-media contents.
-- Participant karma is global by `telegram_user_id`, not group-local.
+- Participant karma is group-local by `(telegram_chat_id, telegram_user_id)` and stored in `GroupMemberState`.
 - Telegram admins and bots are excluded from anti-spam checks.
 - Permanent Telegram `banChatMember` is the intended severe action for confirmed spam.
 - Telegram admins and bots are excluded from profanity moderation actions.
@@ -78,7 +78,7 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 - SQLite and in-memory FSM storage are adequate for the current MVP, but future multi-process deployment could require a deliberate persistence decision.
 - Anti-spam and moderation may create user trust and false-positive risks if decision reasons and admin override paths are not specified early.
 - Game mechanics can distort group behaviour if incentives, abuse prevention, and reset/appeal rules are not specified.
-- Global karma can still be farmed because reply thank-you events remain intentionally simple, although self-reactions, negative-karma reaction actors, and duplicate reaction signals are gated.
+- Group-local karma can still be farmed because reply thank-you events remain intentionally simple, although self-reactions, negative-karma reaction actors, and duplicate reaction signals are gated.
 - Storing audit text increases privacy and operational risk; retention and access discipline are required.
 - Auto-ban for low-karma users can create false-positive harm if model output is malformed or Telegram permissions are missing.
 - Profanity detection can create false-positive trust risk, especially for obfuscated language; a confidence threshold and audit record are required before applying a mute or karma penalty.
@@ -90,9 +90,9 @@ The spec-layer now also covers a first safety and reputation expansion: global p
 | --- | --- | --- | --- |
 | L0-Q1 | resolved | Which 2-3 vertical slices should be treated as the L1 core for the next spec iteration? Answer: `conversation_assistant`, `admin_control`, `anti_spam`. | L1 core schemas and contracts must be limited. Choosing too many slices now will make the spec-layer broad and unstable. |
 | L0-Q2 | resolved | Should the first reputation expansion use Telegram reactions or only reply-based thanks? Answer: reply-based thanks plus supported Telegram reactions. | The rating event source determines Telegram update requirements and idempotency keys. |
-| L0-Q3 | resolved | Should anti-spam inspect every message or only selected users? Answer: inspect every message from non-admin, non-bot users with global karma `<= 0`; inspect positive-karma users only when deterministic high-risk signals fire. | This controls cost, latency, and false-positive exposure. |
+| L0-Q3 | resolved | Should anti-spam inspect every message or only selected users? Answer: inspect every message from non-admin, non-bot users with group-local karma `<= 0` unless the trusted member skip applies; inspect positive-karma users only when deterministic high-risk signals fire unless the trusted member skip applies. | This controls cost, latency, and false-positive exposure. |
 | L0-Q4 | resolved | Should spam voting be required for uncertain decisions and what happens on confirmed spam? Answer: uncertain decisions use inline voting; confirmed spam deletes the message and permanently bans the author. | This defines the observable safety workflow and Telegram permission requirements. |
-| L0-Q5 | resolved | What happens when profanity or obfuscated profanity is detected during spam review? Answer: mute the author for 24 hours, decrement global karma by `-1`, warn politely with the group rules link when configured, and do not delete the original message. | This defines the first concrete moderation action and its interaction with reputation and Telegram permissions. |
+| L0-Q5 | resolved | What happens when profanity or obfuscated profanity is detected deterministically? Answer: mute the author for 24 hours, decrement group-local karma by `-1`, warn politely with the group rules link when configured, and do not delete the original message. | This defines the first concrete moderation action and its interaction with reputation and Telegram permissions. |
 
 ## L1.0 Scope Decision
 
@@ -108,7 +108,7 @@ The first L1 iteration focuses on these vertical slices:
 
 The next specification expansion adds:
 
-- `participant_reputation` as a narrow reputation slice for global karma;
+- `participant_reputation` as a narrow reputation slice now backed by group-local `GroupMemberState` karma, while `ParticipantReputation` remains deprecated legacy state;
 - expanded `anti_spam` for cheap-model spam review, audit, and inline voting.
 
 These capabilities remain gated by conversation mode in the group. Model selection is configuration/environment driven. Anti-spam group commands are `/banreport on|off`, `/banlevel <percent>`, and `/voteforbanlevel <percent>`. Reputation admin commands include `/carma +N` and `/carma -N` when used in reply to the target user's message, plus `/carma +N @username` and `/carma -N @username` when the username is already known locally.
@@ -117,14 +117,34 @@ These capabilities remain gated by conversation mode in the group. Model selecti
 
 The next specification expansion adds narrow `moderation` scope for profanity:
 
-- the cheap anti-spam classifier also returns a structured profanity assessment;
+- the cheap anti-spam classifier may return structured profanity diagnostics when called;
 - group admins may control profanity moderation actions with `/censure on|off`, defaulting to `on`;
-- direct and obfuscated profanity are actionable when the model signal is valid and confident;
+- direct and obfuscated profanity are actionable only when detected by deterministic antimat/profanity moderation;
 - an eligible profanity action mutes the author for 24 hours with Telegram `restrictChatMember`;
-- the same action decrements the author's global karma by `-1`;
+- the same action decrements the author's group-local karma by `-1`;
 - the bot sends a polite public warning and includes the configured group rules URL when present;
 - profanity moderation never deletes the original message;
 - admins and bots remain exempt from the action.
+
+## L1.5 Group Member State Decision
+
+The next specification update makes `GroupMemberState` the canonical current
+member state:
+
+- karma is group-local by `(telegram_chat_id, telegram_user_id)`;
+- `ParticipantReputation` remains only as deprecated legacy state and is not
+  used for new behavior;
+- spam review uses `GroupMemberState.karma`, `first_seen_at`, `message_count`,
+  and `was_seen_in_spam`;
+- the trusted spam-review skip applies when `message_count > 5`,
+  `now - first_seen_at > 3 days`, and `was_seen_in_spam == false`;
+- trusted spam-review skip does not suppress deterministic profanity
+  moderation for otherwise eligible messages;
+- `was_seen_in_spam` becomes true only after confirmed spam;
+- `was_seen_in_profanity` becomes true only after actionable deterministic
+  profanity moderation;
+- `is_privileged` is reserved for a future donor flag and grants no current
+  behavior or elevated permissions.
 
 ## L1.2 Conversation Rate-Limit Decision
 

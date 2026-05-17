@@ -11,6 +11,7 @@ import aiosqlite
 import src.config as config_module
 import src.database.database as database_module
 import src.handlers.conversation.settings as settings_module
+import src.utils.group_display as group_display_module
 from src.handlers.conversation.constants import (
     DEFAULT_INACTIVITY_TIMEOUT,
     DEFAULT_MESSAGE_PERIOD,
@@ -54,6 +55,7 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
             patch.object(config_module, "DATABASE_PATH", self.db_path),
             patch.object(database_module, "DATABASE_PATH", self.db_path),
             patch.object(settings_module, "DATABASE_PATH", self.db_path),
+            patch.object(group_display_module.config, "DATABASE_PATH", self.db_path),
         ]
         for patcher in self.patchers:
             patcher.start()
@@ -257,6 +259,191 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_allowed_client_group_check_fails_closed_without_table(self):
         self.assertFalse(await settings_module.is_client_group_allowed(CHAT_ID))
+
+    async def test_numeric_group_display_name_resolves_from_allowed_group_title(self):
+        await database_module.initialize_db()
+        await settings_module.add_allowed_client_group(
+            CHAT_ID,
+            title="ARDUINO [RU]",
+            username=None,
+            added_by_user_id=USER_ID,
+        )
+
+        self.assertEqual(
+            await group_display_module.resolve_group_display_name(str(CHAT_ID)),
+            "ARDUINO [RU]",
+        )
+
+    async def test_numeric_group_display_name_falls_back_when_group_is_unknown(self):
+        await database_module.initialize_db()
+
+        self.assertEqual(
+            await group_display_module.resolve_group_display_name(str(CHAT_ID)),
+            str(CHAT_ID),
+        )
+
+    async def test_legacy_reputation_copies_once_to_arduino_group_members(self):
+        arduino_chat_id = -1007654321555
+        other_chat_id = -1007654321666
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                CREATE TABLE Groups (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    telegram_chat_id INTEGER UNIQUE NOT NULL
+                );
+                """
+            )
+            await db.execute(
+                """
+                CREATE TABLE Users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    telegram_user_id INTEGER UNIQUE NOT NULL
+                );
+                """
+            )
+            await db.execute(
+                """
+                CREATE TABLE GroupMembers (
+                    user_id INTEGER NOT NULL,
+                    group_id INTEGER NOT NULL,
+                    karma INTEGER DEFAULT 0,
+                    PRIMARY KEY (user_id, group_id)
+                );
+                """
+            )
+            await db.execute(
+                """
+                CREATE TABLE AllowedClientGroups (
+                    telegram_chat_id INTEGER PRIMARY KEY,
+                    title TEXT,
+                    username TEXT,
+                    added_by_user_id INTEGER NOT NULL,
+                    added_at TEXT NOT NULL
+                );
+                """
+            )
+            await db.execute(
+                """
+                CREATE TABLE ParticipantReputations (
+                    id TEXT PRIMARY KEY,
+                    reputation_key TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT,
+                    actor_type TEXT NOT NULL,
+                    actor_telegram_user_id INTEGER NOT NULL,
+                    actor_display_name TEXT,
+                    telegram_user_id INTEGER NOT NULL,
+                    karma INTEGER NOT NULL,
+                    source TEXT NOT NULL,
+                    last_event_id TEXT
+                );
+                """
+            )
+            cursor = await db.execute(
+                "INSERT INTO Groups (telegram_chat_id) VALUES (?)",
+                (arduino_chat_id,),
+            )
+            arduino_group_id = cursor.lastrowid
+            await db.execute(
+                "INSERT INTO Groups (telegram_chat_id) VALUES (?)",
+                (other_chat_id,),
+            )
+            await db.execute(
+                """
+                INSERT INTO AllowedClientGroups (
+                    telegram_chat_id,
+                    title,
+                    username,
+                    added_by_user_id,
+                    added_at
+                )
+                VALUES (?, 'ARDUINO [RU]', NULL, 1, ?),
+                       (?, 'Other Group', NULL, 1, ?)
+                """,
+                (
+                    arduino_chat_id,
+                    CREATED_AT.isoformat(),
+                    other_chat_id,
+                    CREATED_AT.isoformat(),
+                ),
+            )
+            cursor = await db.execute(
+                "INSERT INTO Users (telegram_user_id) VALUES (1002)"
+            )
+            existing_user_id = cursor.lastrowid
+            await db.execute(
+                """
+                INSERT INTO GroupMembers (user_id, group_id, karma)
+                VALUES (?, ?, 99)
+                """,
+                (existing_user_id, arduino_group_id),
+            )
+            for user_id, karma in ((1001, 5), (1002, -3), (1003, 0)):
+                await db.execute(
+                    """
+                    INSERT INTO ParticipantReputations (
+                        id,
+                        reputation_key,
+                        created_at,
+                        updated_at,
+                        actor_type,
+                        actor_telegram_user_id,
+                        actor_display_name,
+                        telegram_user_id,
+                        karma,
+                        source,
+                        last_event_id
+                    )
+                    VALUES (?, ?, ?, ?, 'telegram_user', ?, ?, ?, ?, 'migration', ?)
+                    """,
+                    (
+                        f"reputation:{user_id}",
+                        f"telegram-user:{user_id}:reputation",
+                        CREATED_AT.isoformat(),
+                        CREATED_AT.isoformat(),
+                        user_id,
+                        f"User {user_id}",
+                        user_id,
+                        karma,
+                        f"legacy-event:{user_id}",
+                    ),
+                )
+            await db.commit()
+
+        await database_module.initialize_db()
+        await database_module.initialize_db()
+
+        async with aiosqlite.connect(self.db_path) as db:
+            rows = await (
+                await db.execute(
+                    """
+                    SELECT gm.telegram_chat_id, gm.telegram_user_id, gm.karma
+                    FROM GroupMembers AS gm
+                    ORDER BY gm.telegram_chat_id, gm.telegram_user_id
+                    """
+                )
+            ).fetchall()
+            marker_count = (
+                await (
+                    await db.execute(
+                        """
+                        SELECT COUNT(*)
+                        FROM RuntimeMigrations
+                        WHERE name = 'legacy_participant_reputation_to_arduino_group_members'
+                        """
+                    )
+                ).fetchone()
+            )[0]
+
+        self.assertEqual(
+            rows,
+            [
+                (arduino_chat_id, 1001, 5),
+                (arduino_chat_id, 1002, 99),
+            ],
+        )
+        self.assertEqual(marker_count, 1)
 
     async def test_assistant_call_limit_ignores_calls_older_than_two_hours(self):
         await database_module.initialize_db()
@@ -465,6 +652,9 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "spam_auto_ban_threshold",
                 "moderation_censure_enabled",
                 "moderation_rules_message_url",
+                "daily_quiz_enabled",
+                "daily_quiz_thematic",
+                "daily_quiz_vote_time_minutes",
             }.issubset(settings_columns)
         )
 

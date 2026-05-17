@@ -78,6 +78,13 @@
         "send_missing_permission_warning"
       ]
     },
+    "detection_source": {
+      "type": "string",
+      "enum": [
+        "deterministic_antimat"
+      ],
+      "description": "Authority source for profanity moderation actions. Classifier profanity diagnostics are not a source of authority for moderation actions."
+    },
     "status": {
       "type": "string",
       "enum": [

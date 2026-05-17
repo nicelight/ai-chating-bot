@@ -17,7 +17,14 @@ Required fields:
   "spam_probability": 0.0,
   "confidence": 0.0,
   "category": "normal",
-  "short_reason": "brief reason",
+  "short_reason": "brief reason"
+}
+```
+
+Optional diagnostic fields:
+
+```json
+{
   "profanity": {
     "present": false,
     "obfuscated": false,
@@ -33,8 +40,11 @@ Field rules:
 - `confidence`: number in `0..1`.
 - `category`: one of `normal`, `promo`, `scam`, `flood`, `offtopic`, `unknown`.
 - `short_reason`: non-empty string, at most 240 characters, must not quote the reviewed message text.
-- `profanity.present`: boolean. True means the reviewed text contains direct profanity or obfuscated profanity.
-- `profanity.obfuscated`: boolean. True means the profanity signal depends on masking, spacing, homoglyphs, partial replacement, or similar evasion.
+
+Optional profanity diagnostic rules, when `profanity` is present:
+
+- `profanity.present`: boolean. True means the classifier diagnostic detected direct profanity or obfuscated profanity.
+- `profanity.obfuscated`: boolean. True means the diagnostic depends on masking, spacing, homoglyphs, partial replacement, or similar evasion.
 - `profanity.severity`: one of `none`, `mild`, `strong`, `abusive`.
 - `profanity.confidence`: number in `0..1`.
 
@@ -42,7 +52,13 @@ Optional fields are ignored unless a later spec version promotes them to the con
 
 The same required spam fields are reflected in `spec/schemas/spam-review-core.json` for any review where `eligibility.checked == true` and `verdict != classifier_failed`.
 
-The profanity assessment is also reflected in `spec/schemas/spam-review-core.json` when the classifier provider is `voidai`. Deterministic policy results that skip the model call do not produce a profanity assessment.
+The profanity assessment is also reflected in `spec/schemas/spam-review-core.json` when the classifier provider is `voidai`.
+
+Classifier profanity is diagnostic only. Deterministic antimat/profanity
+moderation is the source of authority for moderation actions. If the classifier
+is not called because spam review is skipped by the trusted member gate,
+deterministic profanity moderation may still run and may still produce
+`SpamReview`, `ModerationActionEvent`, and `ReputationEvent` profanity fields.
 
 ## Failure Handling
 
@@ -54,8 +70,8 @@ Classifier failures must not produce:
 - community voting;
 - message deletion;
 - user ban;
-- profanity mute;
-- profanity karma penalty.
+- profanity mute from classifier output alone;
+- profanity karma penalty from classifier output alone.
 
 Classifier failures may be recorded as `E502_LLM_PROVIDER_ERROR` and `failed_provider_error` in audit.
 
@@ -64,7 +80,10 @@ When the classifier was attempted but no usable model output exists, the audit c
 - create a `SpamReview` with `verdict: classifier_failed`, `recommended_action: none`, `action_status: failed_provider_error`, and `classifier_failure_error_code: E502_LLM_PROVIDER_ERROR`;
 - retain the reviewed message text according to the 90-day audit rule;
 - emit a `SpamReviewEvent` with `outcome: classifier_failed` and `error_code: E502_LLM_PROVIDER_ERROR`;
-- do not create `SpamVoteSession`, do not emit delete/ban `SpamActionEvent`, and do not emit profanity `ModerationActionEvent` or `ReputationEvent`.
+- do not create `SpamVoteSession` and do not emit delete/ban `SpamActionEvent` from the classifier failure.
+
+A classifier failure does not by itself block a separate deterministic
+antimat/profanity moderation decision for the same eligible message.
 
 ## Prompt Safety
 

@@ -10,12 +10,19 @@ import logging
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
+import aiohttp
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import (
+    TelegramNetworkError,
+    TelegramRetryAfter,
+    TelegramServerError,
+)
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.utils.backoff import Backoff, BackoffConfig
 
 # Ensure the project root is on sys.path when the file is executed directly
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -27,6 +34,20 @@ if str(ROOT_DIR) not in sys.path:
 
 logger = logging.getLogger(__name__)
 BOOTSTRAP_PREFIX = "Bootstrap"
+TELEGRAM_RUNTIME_BACKOFF = BackoffConfig(
+    min_delay=2.0,
+    max_delay=60.0,
+    factor=1.6,
+    jitter=0.2,
+)
+TRANSIENT_TELEGRAM_ERRORS = (
+    TelegramNetworkError,
+    TelegramRetryAfter,
+    TelegramServerError,
+    aiohttp.ClientError,
+    asyncio.TimeoutError,
+)
+Sleep = Callable[[float], Awaitable[None]]
 
 from src.config import BOT_TOKEN, DATABASE_PATH, DEBUG
 from src.database.database import initialize_db
@@ -41,8 +62,13 @@ from src.slices.anti_spam.application.spam_vote_lifecycle import (
     ModerationActionResult,
     run_anti_spam_background_jobs,
 )
+from src.slices.daily_quiz.application.jobs import run_daily_quiz_background_jobs
 from src.utils.file_utils import trim_file_lines
-from src.utils.logging_helpers import notify_console
+from src.utils.logging_helpers import (
+    VERBOSE_LOG_FORMAT,
+    make_console_handler,
+    notify_console,
+)
 
 
 class TelegramSpamModerationPort:
@@ -85,39 +111,31 @@ class TelegramSpamModerationPort:
 def setup_logging() -> None:
     """Configure logging to emit to both console and file, with fallback to console-only."""
     log_level = logging.DEBUG if DEBUG else logging.INFO
+    console_handler = make_console_handler(debug=DEBUG)
     try:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
+        file_handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
+        file_handler.setFormatter(logging.Formatter(VERBOSE_LOG_FORMAT))
         logging.basicConfig(
             level=log_level,
-            format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
             handlers=[
-                logging.StreamHandler(),
-                logging.FileHandler(LOG_FILE, encoding="utf-8"),
+                console_handler,
+                file_handler,
             ],
             force=True,
         )
     except Exception:
-        logging.basicConfig(level=log_level, force=True)
+        logging.basicConfig(level=log_level, handlers=[console_handler], force=True)
         logging.exception("Failed to configure file logging at %s", LOG_FILE)
         notify_console("Failed to configure file logging; using console output only.", prefix=BOOTSTRAP_PREFIX)
 
-async def main():
-    """The main function that starts the bot."""
-    setup_logging()
-    try:
-        with LOG_FILE.open("a", encoding="utf-8") as log_file:
-            log_file.write("\n" * 5 + f"Bot boot at {datetime.now().strftime('%Y-%m-%d %H:%M')}\n")
-    except Exception:
-        logger.exception("Failed to write boot banner to log file")
-    logger.info("Starting bot runtime debug=%s database_path=%s", DEBUG, DATABASE_PATH)
-
+async def run_telegram_runtime_once() -> None:
+    """Start one Telegram runtime attempt and clean up per-attempt resources."""
     bot: Optional[Bot] = None
     storage: Optional[MemoryStorage] = None
     anti_spam_background_task: Optional[asyncio.Task[None]] = None
+    daily_quiz_background_task: Optional[asyncio.Task[None]] = None
     try:
-        # Initialize the database
-        await initialize_db()
-
         # Bot and dispatcher setup
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties())
         # bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN)) не работает, когда бот отправляет код. 
@@ -137,15 +155,21 @@ async def main():
             ),
             name="anti-spam-background-jobs",
         )
+        daily_quiz_background_task = asyncio.create_task(
+            run_daily_quiz_background_jobs(bot),
+            name="daily-quiz-background-jobs",
+        )
 
         # Start polling
         await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot)
-    except Exception:
-        logger.exception("Fatal error during bot runtime")
-        notify_console("Bot encountered a fatal error; check logs.", prefix=BOOTSTRAP_PREFIX)
-        raise
     finally:
+        if daily_quiz_background_task is not None:
+            daily_quiz_background_task.cancel()
+            try:
+                await daily_quiz_background_task
+            except asyncio.CancelledError:
+                pass
         if anti_spam_background_task is not None:
             anti_spam_background_task.cancel()
             try:
@@ -157,6 +181,54 @@ async def main():
             if chat_ids:
                 logger.info("Dumping history for chats: %s", chat_ids)
                 await dump_history_to_disk(bot, storage, chat_ids)
+        if bot is not None:
+            await bot.session.close()
+
+
+async def run_telegram_runtime_with_reconnect(
+    run_once: Callable[[], Awaitable[None]] = run_telegram_runtime_once,
+    *,
+    sleep: Sleep = asyncio.sleep,
+    backoff_config: BackoffConfig = TELEGRAM_RUNTIME_BACKOFF,
+) -> None:
+    """Keep the process alive across transient Telegram connectivity failures."""
+    backoff = Backoff(config=backoff_config)
+    while True:
+        try:
+            await run_once()
+        except TRANSIENT_TELEGRAM_ERRORS as exc:
+            delay = next(backoff)
+            logger.warning(
+                "Telegram runtime connection failed; retrying in %.1f seconds error_type=%s",
+                delay,
+                type(exc).__name__,
+                exc_info=True,
+            )
+            await sleep(delay)
+            continue
+        if backoff.counter:
+            logger.info("Telegram runtime stopped after connectivity was restored")
+        return
+
+
+async def main():
+    """The main function that starts the bot."""
+    setup_logging()
+    try:
+        with LOG_FILE.open("a", encoding="utf-8") as log_file:
+            log_file.write("\n" * 5 + f"Bot boot at {datetime.now().strftime('%Y-%m-%d %H:%M')}\n")
+    except Exception:
+        logger.exception("Failed to write boot banner to log file")
+    logger.info("Starting bot runtime debug=%s database_path=%s", DEBUG, DATABASE_PATH)
+
+    try:
+        # Initialize the database once; database/config failures are fatal.
+        await initialize_db()
+        await run_telegram_runtime_with_reconnect()
+    except Exception:
+        logger.exception("Fatal error during bot runtime")
+        notify_console("Bot encountered a fatal error; check logs.", prefix=BOOTSTRAP_PREFIX)
+        raise
 
 if __name__ == "__main__":
     try:

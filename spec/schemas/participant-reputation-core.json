@@ -3,8 +3,9 @@
   "$id": "spec/schemas/participant-reputation-core.json",
   "title": "ParticipantReputation",
   "type": "object",
+  "deprecated": true,
   "x-compatibility": "backward",
-  "description": "Global reputation state for a Telegram participant across all groups.",
+  "description": "Legacy global reputation state retained for backward compatibility and historical data. New canonical behavior must use GroupMemberState keyed by telegram_chat_id and telegram_user_id.",
   "required": [
     "id",
     "reputation_key",
@@ -27,7 +28,7 @@
       "pattern": "^telegram-user:[1-9][0-9]*:reputation$",
       "minLength": 1,
       "maxLength": 128,
-      "description": "Business key for global user reputation."
+      "description": "Legacy business key for global user reputation. It is not used for new canonical karma behavior."
     },
     "created_at": {
       "type": "string",
@@ -65,15 +66,22 @@
     },
     "karma": {
       "type": "integer",
-      "description": "Global karma score changed by supported reputation signals. Positive karma reduces routine anti-spam checks."
+      "description": "Legacy global karma score. New reputation, moderation, anti-spam gates, and quiz awards use GroupMemberState.karma."
+    },
+    "knowledge_crumbs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Legacy global total of daily quiz knowledge crumbs. New quiz awards use GroupMemberState.knowledge_crumbs in the quiz group."
     },
     "source": {
       "type": "string",
       "enum": [
         "reply_thanks",
         "manual_adjustment",
-        "migration"
-      ]
+        "profanity_moderation",
+        "quiz_knowledge"
+      ],
+      "description": "Legacy source marker. New canonical product behavior must not write ParticipantReputation."
     },
     "last_event_id": {
       "type": "string",

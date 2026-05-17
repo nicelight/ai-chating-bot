@@ -9,12 +9,13 @@ L1.0 focuses on three vertical slices:
 | `conversation_assistant` | AI assistant answers direct calls and speaks after useful inactivity windows. | Current product core; must remain traceable. |
 | `admin_control` | Admins configure group behaviour and inspect status. | Operator control surface for current and future slices. |
 | `anti_spam` | Detect spam-like behaviour using deterministic and AI-based signals. | First safety slice; expanded in L1.1 with cheap-model review and community voting. |
-| `participant_reputation` | Track global participant karma from reply-based thanks and supported Telegram reaction signals. | L1.1 narrow reputation slice used by anti-spam gating. |
+| `participant_reputation` | Track group-local participant state and karma from reply-based thanks and supported Telegram reaction signals. | L1.1 narrow reputation slice; canonical current state is `GroupMemberState`. |
+| `daily_quiz` | Ask one daily quiz question and award knowledge crumbs. | Current expansion; learning/reputation sidecar. |
 
 Out of L1.0 scope:
 
 - broad `moderation` beyond the narrow L1.4 profanity rule;
-- broad `participant_game` mechanics beyond global karma;
+- broad `participant_game` mechanics beyond group-local karma and knowledge crumbs;
 - broad observability contracts beyond what is needed to inspect core decisions.
 
 ## Candidate Domain Core
@@ -39,17 +40,19 @@ These entities are confirmed as the first L1.0 core and are described by `spec/s
 
 ## L1.1 Domain Expansion
 
-L1.1 keeps the L1.0 core intact and adds three focused core entities for reputation and the expanded anti-spam workflow:
+L1.1 keeps the L1.0 core intact and adds focused core entities for reputation and the expanded anti-spam workflow:
 
 | Key entity | Owner | Where described |
 | --- | --- | --- |
+| `GroupMemberState` | `participant_reputation` | `spec/schemas/group-member-state-core.json` |
 | `ParticipantReputation` | `participant_reputation` | `spec/schemas/participant-reputation-core.json` |
 | `SpamReview` | `anti_spam` | `spec/schemas/spam-review-core.json` |
 | `SpamVoteSession` | `anti_spam` | `spec/schemas/spam-vote-session-core.json` |
 
 Entity rationale:
 
-- `ParticipantReputation`: captures global karma by `telegram_user_id`; karma gates anti-spam checks and changes through reply thank-you events and supported Telegram reactions.
+- `GroupMemberState`: captures canonical group-local karma, first-seen state, message counts, confirmed spam/profanity markers, and member flags by `(telegram_chat_id, telegram_user_id)`; karma gates anti-spam checks and changes through reply thank-you events, supported Telegram reactions, admin commands, moderation, and quiz awards.
+- `ParticipantReputation`: deprecated legacy global reputation state retained for backward compatibility and historical data; new behavior must not depend on it.
 - `SpamReview`: captures one cheap-model spam review, including message text retained for audit, probability, model name, gating reason, verdict, and applied action.
 - `SpamVoteSession`: captures the community review state for suspicious messages below the auto-ban threshold.
 
@@ -69,7 +72,7 @@ The L1 API surface is `Telegram commands/messages`.
 
 API artifacts under `spec/api/` describe Telegram bot interactions as public product contracts. They do not imply that the bot exposes an HTTP REST server.
 
-Public Telegram commands include `/help`, `/about`, `/statusconv`, `/raiting`, and `/report`. `/about` is a public informational command that links to the source repository and MIT license. Bot-owner users may use `/addclientgroup <group_id>` to authorize one Telegram group for bot operation. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. `/raiting` is a read-only participant reputation command available to normal Telegram users. `/report` is a public group command used in reply to a message that should be reviewed by community spam voting. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, `/banreport`, `/banlevel`, `/voteforbanlevel`, `/censure`, and `/rulesurl`, require a Telegram group admin actor and an allowed client group.
+Public Telegram commands include `/help`, `/about`, `/statusconv`, `/raiting`, and `/report`. `/about` is a public informational command that links to the source repository and MIT license. Bot-owner users may use `/addclientgroup <group_id>` to authorize one Telegram group for bot operation. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. `/raiting` is a read-only participant reputation command available to normal Telegram users. `/report` is a public group command used in reply to a message that should be reviewed by community spam voting. Mutating group-control and moderation commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, `/banreport`, `/banlevel`, `/voteforbanlevel`, `/censure`, `/rulesurl`, `/mute`, `/victorina`, `/ask`, `/victorinathematic`, and `/victorinavotetime`, require a Telegram group admin actor and an allowed client group. `/carma` is an admin-only participant reputation command.
 
 The literal conversation assistant name trigger for L1.0 is `бригадир`.
 
@@ -100,7 +103,7 @@ L1.1 adds explicit policy artifacts:
 - `spec/policies/conversation-assistant-policy.md`;
 - `spec/policies/client-access-policy.md`.
 
-These policies define stable product rules for global karma, cheap-model anti-spam thresholds, deterministic high-risk escalation, community voting, permanent bans, audit retention, conversation assistant media-visibility limits, and owner-controlled client group authorization.
+These policies define stable product rules for group-local karma, cheap-model anti-spam thresholds, deterministic high-risk escalation, community voting, permanent bans, audit retention, conversation assistant media-visibility limits, and owner-controlled client group authorization.
 
 L1.4 adds `spec/policies/moderation-policy.md` for the narrow profanity
 moderation rule that reuses the cheap message review signal but applies
@@ -131,20 +134,34 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 
 - Reputation events are processed only in groups where `/startconv` has enabled conversation mode.
 - Reputation supports reply thank-you messages and Telegram reaction signals.
-- A reply thank-you message increments the original message author's global karma by `+1`.
+- A reply thank-you message increments the original message author's group-local karma by `+1`.
 - A newly added thumbs-up reaction to a known message author changes karma according to actor weight: self-reaction ignored, negative-karma non-admin ignored, zero-karma non-admin ignored, positive non-admin `+1`, non-admin above 50 karma `+2`, admin/group actor `+3`.
 - A newly added thumbs-down reaction to a known message author changes karma according to actor weight: self-reaction ignored, negative-karma non-admin ignored, zero-or-positive non-admin through 50 karma `-1`, non-admin above 50 karma `-2`, admin/group actor `-1`.
 - Reactions sent on behalf of the group count as group-actor reputation reactions and use Telegram's `GroupAnonymousBot` service actor id for idempotency because Telegram does not expose the concrete anonymous admin.
-- Admins may use `/carma +N` and `/carma -N` in reply to a Telegram user-authored message to manually adjust that user's global karma by the signed integer value. Admins may also use `/carma +N @username` and `/carma -N @username` without a reply when the username resolves from local bot data to a known Telegram user id. There is no product-level maximum for `N`.
-- Global karma is keyed by `telegram_user_id`.
-- `/raiting` displays the top 30 global karma participants and the caller's own karma.
+- Admins may use `/carma +N` and `/carma -N` in reply to a Telegram user-authored message to manually adjust that user's group-local karma by the signed integer value. Admins may also use `/carma +N @username` and `/carma -N @username` without a reply when the username resolves from local bot data to a known Telegram user id in the current group. There is no product-level maximum for `N`.
+- Group-local karma is keyed by `(telegram_chat_id, telegram_user_id)` in `GroupMemberState`.
+- `ParticipantReputation` is deprecated legacy state and is not used for new karma, anti-spam, moderation, or quiz behavior.
+- `/raiting` displays the top 30 group-local karma participants and the caller's own karma in the current group.
+- `/raiting` also displays each listed participant's group-local knowledge crumbs next to karma, and displays the caller's own group-local knowledge crumbs.
+- The daily quiz runs once per UTC day per allowed group with conversation mode active. Its send time is randomly planned and stored for the day. Voting lasts 10 minutes.
+- Admins may use `/victorina on|off` to enable or disable the scheduled daily quiz; `/victorina` without an argument toggles the current state. Admins may use `/ask` to start one quiz immediately. Admins may use `/victorinathematic <text>` to set the group thematic hint used for scheduled and manual quiz generation; without text it shows the current hint. Admins may use `/victorinavotetime <minutes>` to set a 1..60 minute group voting window; without minutes it shows the current value.
+- Quiz questions have 5 answer options and exactly one correct answer. If no thematic hint is set, the question may be about any subject. When the quiz closes, the bot publishes the correct answer, the knowledge crumb text, and the usernames or display names of correct voters.
+- A quiz participant may vote once while the quiz is active. Re-voting or changing the selected answer is rejected.
+- If the bot has Telegram pin permissions in the group, it pins the active quiz message and attempts to unpin it when the quiz closes. Pin/unpin failures do not fail the quiz.
+- Correct quiz voters receive 1 group-local knowledge crumb in the group where the quiz runs. Every 10th knowledge crumb grants `+1` group-local karma in that group without consuming the crumb total.
+- Admins may use `/mute` as a reply to a normal user-authored message. `/mute` without an argument means a 1-day mute with no karma change. `/mute Nh` mutes for `N` hours and `/mute Nd` mutes for `N` days, where `N` is a positive integer. Mutes longer than 1 day decrement the target user's group-local karma by the number of muted days, calculated as the ceiling of the total duration in days.
 - Anti-farming is intentionally out of scope except self-reaction rejection, actor-karma reaction gates, admin reaction weights, idempotency for one processed reply event, one processed reaction signal per actor/message/reaction kind, and one processed `/carma` command message.
 - Anti-spam is active only in groups where `/startconv` has enabled conversation mode.
 - Telegram admins and bots are excluded from anti-spam checks.
-- Users with karma `<= 0` have every message checked by the cheap spam classifier.
-- Users with karma `> 0` are checked only when deterministic high-risk signals fire.
+- Users with group-local karma `<= 0` have every message checked by the cheap spam classifier unless the trusted member skip applies.
+- Users with group-local karma `> 0` are checked only when deterministic high-risk signals fire unless the trusted member skip applies.
+- Trusted member skip fully skips spam review when `GroupMemberState.message_count > 5`, `now - GroupMemberState.first_seen_at > 3 days`, and `GroupMemberState.was_seen_in_spam == false`.
+- Trusted member skip does not suppress deterministic profanity moderation for otherwise eligible messages.
+- `GroupMemberState.was_seen_in_spam` becomes `true` only after confirmed spam: automatic delete-and-ban spam or spam vote resolved as spam.
+- `GroupMemberState.was_seen_in_profanity` becomes `true` only after actionable deterministic profanity moderation.
+- `GroupMemberState.is_privileged` is a reserved future donor flag with no current behavior or elevated permissions.
 - Deterministic high-risk signals v1 are: `contains_url`, `contains_telegram_invite`, `repeated_same_text_by_author_within_10_min`, `contains_scam_keyword`, and `mostly_non_cyrillic_latin`.
-- Spam thresholds are group settings: below `/voteforbanlevel` allows the message, from `/voteforbanlevel` through `/banlevel` starts community voting, and above `/banlevel` auto-spams for karma `<= 0`.
+- Spam thresholds are group settings: below `/voteforbanlevel` allows the message, from `/voteforbanlevel` through `/banlevel` starts community voting, and above `/banlevel` auto-spams for group-local karma `<= 0`.
 - `/banlevel` must always be greater than `/voteforbanlevel`.
 - Positive-karma users are never auto-banned from classifier output; suspicious or high-probability results go to voting.
 - `/banreport off` disables the public auto-ban warning for future automatic spam bans in the group; `/banreport on` enables it again.
@@ -187,13 +204,14 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 
 - Profanity moderation is active only in groups where `/startconv` has enabled conversation mode.
 - Telegram admins, bots, anonymous admins, and sender_chat/group-authored messages are excluded from profanity moderation actions.
-- The cheap anti-spam classifier also returns a profanity assessment for text messages it reviews.
+- The cheap anti-spam classifier may return profanity diagnostics for text messages it reviews, but classifier profanity is not the source of authority for moderation action.
 - Profanity includes direct obscene language and obfuscated forms intended to avoid simple keyword detection.
 - Group admins may control profanity moderation actions with `/censure on|off`; absence of the setting means `on`.
-- A profanity action requires censure enabled, `profanity.present: true`, `profanity.severity != none`, and `profanity.confidence >= 0.85`.
+- A profanity action requires censure enabled and actionable deterministic antimat/profanity detection.
 - An eligible profanity action mutes the author for 24 hours with Telegram `restrictChatMember`.
-- The same profanity action decrements the author's global karma by `-1`.
+- The same profanity action decrements the author's group-local karma by `-1`.
 - The original message is not deleted by the profanity action.
 - The bot sends a polite public warning and includes the configured group rules URL when present.
 - Group admins may configure the rules URL with `/rulesurl <url>`.
 - Missing mute permissions are recorded as moderation action failures; they do not delete the message, start spam voting, or ban the author.
+- Admin reply `/mute` is separate from classifier-driven profanity moderation. It applies a Telegram mute to the replied normal user and never deletes the original message. Admins, bots, anonymous admins, and sender_chat/group-authored messages are not valid `/mute` targets.
