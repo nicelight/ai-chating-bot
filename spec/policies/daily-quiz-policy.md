@@ -57,10 +57,17 @@ configured group voting window to vote. A participant may select exactly one
 answer while the quiz is active; changing or replacing the stored answer is not
 allowed.
 
+If the bot has permission to pin messages in the group, it pins the active quiz
+message after publishing it. Missing pin permissions or Telegram pin failures
+must not prevent the quiz from running.
+
 After the configured voting window, the bot closes the quiz, removes the active
 voting keyboard, publishes the correct answer, the knowledge crumb text, and
 the usernames or display names of participants who selected the correct option.
 Those participants receive the award.
+
+When the quiz closes, the bot attempts to unpin that quiz message. Unpin
+failures must not prevent the result message or awards.
 
 ## Knowledge Crumbs And Rating
 

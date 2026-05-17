@@ -37,8 +37,12 @@ class FakeBot:
         self.sent_messages = []
         self.edited_reply_markup = []
         self.edited_texts = []
+        self.pinned_messages = []
+        self.unpinned_messages = []
         self.next_message_id = 700
         self.members = {}
+        self.pin_error = None
+        self.unpin_error = None
 
     async def send_message(self, chat_id, text, **kwargs):
         self.sent_messages.append((chat_id, text, kwargs))
@@ -50,6 +54,16 @@ class FakeBot:
 
     async def edit_message_text(self, **kwargs):
         self.edited_texts.append(kwargs)
+
+    async def pin_chat_message(self, **kwargs):
+        if self.pin_error is not None:
+            raise self.pin_error
+        self.pinned_messages.append(kwargs)
+
+    async def unpin_chat_message(self, **kwargs):
+        if self.unpin_error is not None:
+            raise self.unpin_error
+        self.unpinned_messages.append(kwargs)
 
     async def get_chat_member(self, chat_id, user_id):
         user = self.members.get(
@@ -187,9 +201,42 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Ежедневная викторина", bot.sent_messages[0][1])
         self.assertIn("На голосование есть 7 минут.", bot.sent_messages[0][1])
         self.assertEqual(len(bot.edited_reply_markup), 1)
+        self.assertEqual(
+            bot.pinned_messages,
+            [
+                {
+                    "chat_id": CHAT_ID,
+                    "message_id": 701,
+                    "disable_notification": True,
+                }
+            ],
+        )
         session = await self.repo.get_session(quiz_session_key(CHAT_ID, 701))
         self.assertIsNotNone(session)
         self.assertEqual(session.closes_at, NOW + timedelta(minutes=7))
+
+    async def test_pin_failure_does_not_skip_quiz(self):
+        await self.allow_active_group()
+        await self.repo.ensure_schedule(
+            telegram_chat_id=CHAT_ID,
+            quiz_date=NOW.date().isoformat(),
+            scheduled_at=NOW,
+            created_at=NOW,
+        )
+        bot = FakeBot()
+        bot.pin_error = RuntimeError("not enough rights")
+
+        await run_daily_quiz_once(
+            bot,
+            repository=self.repo,
+            question_generator=AsyncMock(return_value=quiz_question()),
+            now=NOW,
+        )
+
+        self.assertEqual(len(bot.sent_messages), 1)
+        self.assertEqual(bot.pinned_messages, [])
+        session = await self.repo.get_session(quiz_session_key(CHAT_ID, 701))
+        self.assertIsNotNone(session)
 
     async def test_disabled_victorina_group_is_not_scheduled(self):
         await self.allow_active_group(quiz_enabled=False)
@@ -303,6 +350,10 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(bot.edited_texts), 1)
         self.assertIn("Крупицу знаний получили: @winner.", bot.edited_texts[0]["text"])
+        self.assertEqual(
+            bot.unpinned_messages,
+            [{"chat_id": CHAT_ID, "message_id": 701}],
+        )
 
     async def test_question_generator_uses_neutral_prompt_and_five_options(self):
         payload = {

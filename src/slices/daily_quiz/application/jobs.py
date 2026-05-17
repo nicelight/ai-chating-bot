@@ -178,6 +178,11 @@ async def _publish_quiz(
         message_id=quiz_message_id,
         reply_markup=create_quiz_keyboard(session_key, len(question.options)),
     )
+    await _pin_quiz_message(
+        bot,
+        telegram_chat_id=telegram_chat_id,
+        quiz_message_id=quiz_message_id,
+    )
     return await repo.create_session(
         session_key=session_key,
         telegram_chat_id=telegram_chat_id,
@@ -214,6 +219,11 @@ async def _close_quiz(
             session.telegram_chat_id,
             session.quiz_message_id,
         )
+    await _unpin_quiz_message(
+        bot,
+        telegram_chat_id=session.telegram_chat_id,
+        quiz_message_id=session.quiz_message_id,
+    )
 
 
 def _format_quiz_message(
@@ -254,6 +264,47 @@ def _format_closed_quiz_message(
             f"Крупицу знаний получили: {winners_text}.",
         ]
     )
+
+
+async def _pin_quiz_message(
+    bot: Any,
+    *,
+    telegram_chat_id: int,
+    quiz_message_id: int,
+) -> None:
+    try:
+        await bot.pin_chat_message(
+            chat_id=telegram_chat_id,
+            message_id=quiz_message_id,
+            disable_notification=True,
+        )
+    except Exception as exc:
+        logger.info(
+            "Daily quiz message was not pinned chat_id=%s message_id=%s error=%s",
+            telegram_chat_id,
+            quiz_message_id,
+            exc,
+        )
+
+
+async def _unpin_quiz_message(
+    bot: Any,
+    *,
+    telegram_chat_id: int,
+    quiz_message_id: int,
+) -> None:
+    try:
+        await bot.unpin_chat_message(
+            chat_id=telegram_chat_id,
+            message_id=quiz_message_id,
+        )
+    except Exception as exc:
+        logger.info(
+            "Daily quiz message was not unpinned chat_id=%s message_id=%s error=%s",
+            telegram_chat_id,
+            quiz_message_id,
+            exc,
+        )
 
 
 async def _resolve_quiz_winner_names(

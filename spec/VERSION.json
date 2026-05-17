@@ -252,6 +252,11 @@
       "scope": "schemas",
       "type": "update",
       "description": "Extended GroupControlProfile with daily_quiz_vote_time_minutes."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified best-effort pinning for active quiz messages and unpinning on quiz close."
     }
   ],
   "semver_policy": {
