@@ -27,7 +27,12 @@ This document defines the public command interface exposed by the Telegram bot. 
 | `/banreport` | `on` / `off` | Admin | Enable or disable public automatic ban reports. | "Ban report {on|off}." | "Use `/banreport on` or `/banreport off`." |
 | `/banlevel` | `<int>` | Admin | Set the classifier spam percent above which low-karma users are automatically banned. Range: 0-100. Must be greater than `/voteforbanlevel`. | "Ban level updated: {n}%." | "A whole percent from 0 to 100 is required..." / "Ban level must be greater..." |
 | `/voteforbanlevel` | `<int>` | Admin | Set the classifier spam percent at which community voting starts. Range: 0-100. Must be lower than `/banlevel`. | "Vote-for-ban level updated: {n}%." | "A whole percent from 0 to 100 is required..." / "Vote-for-ban level must be lower..." |
-| `/raiting` | None | Any | Show the top 30 global karma participants and the caller's karma. | "Топ кармы: ..." | "Не могу определить пользователя для рейтинга." |
+| `/raiting` | None | Any | Show the top 30 global karma participants, caller karma, and global knowledge crumbs. | "Топ кармы: ..." | "Не могу определить пользователя для рейтинга." |
+| `/mute` | `[Nh|Nd]` | Admin | Mute the replied normal user. No argument means 1 day without karma penalty; mutes longer than 1 day decrement karma by muted days. | "пользователь сможет писать в чат через N дней..." | "Ответьте командой /mute на сообщение пользователя." / "Используйте `/mute`, `/mute 3h` или `/mute 2d`." |
+| `/victorina` | `[on|off]` | Admin | Enable, disable, or toggle scheduled daily quizzes. | "Викторина включена." / "Викторина выключена." | "Используйте `/victorina`, `/victorina on` или `/victorina off`." |
+| `/ask` | None | Admin | Immediately start one quiz poll. | Quiz message is sent. | "Не удалось запустить викторину." |
+| `/victorinathematic` | `[text]` | Admin | Set the quiz thematic hint, or show the current hint when text is omitted. | "Тематика викторины обновлена: ..." / "Текущая тематика викторины: ..." | "Тематика викторины должна быть не длиннее 512 символов." |
+| `/victorinavotetime` | `[minutes]` | Admin | Set the quiz voting window in minutes, or show the current value when minutes are omitted. Range: 1-60. | "Время голосования викторины обновлено: {n} минут." / "Текущее время голосования викторины: {n} минут." | "Используйте `/victorinavotetime 10`, число минут от 1 до 60." |
 | `/statusconv` | None | Any | View current settings. | "Bot is {status}..." | "This command is only available in group chats." |
 | `/help` | None | Any | Show command reference for conversation mode. | "Commands: ..." | (N/A) |
 

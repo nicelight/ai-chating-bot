@@ -23,6 +23,7 @@ from src.slices.anti_spam.application.spam_resolution_actions import (
 from src.slices.anti_spam.application.spam_vote_sessions import (
     resolve_spam_vote_session,
 )
+from src.utils.logging_helpers import log_audit_event
 
 logger = logging.getLogger(__name__)
 
@@ -330,7 +331,7 @@ def _emit(audit_sink: AuditSink | None, event: AuditEvent) -> None:
     if audit_sink is not None:
         audit_sink(event)
     else:
-        logger.info("L1.1 audit event %s", event)
+        log_audit_event(logger, event)
 
 
 class _BotModerationPort:

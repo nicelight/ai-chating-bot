@@ -52,6 +52,9 @@ async def initialize_db():
                 spam_auto_ban_threshold REAL DEFAULT {SPAM_AUTO_BAN_THRESHOLD},
                 moderation_censure_enabled INTEGER NOT NULL DEFAULT 1,
                 moderation_rules_message_url TEXT DEFAULT NULL,
+                daily_quiz_enabled INTEGER NOT NULL DEFAULT 1,
+                daily_quiz_thematic TEXT DEFAULT NULL,
+                daily_quiz_vote_time_minutes INTEGER DEFAULT NULL,
                 last_message_time TIMESTAMP,
                 FOREIGN KEY (group_id) REFERENCES Groups (id)
             );
@@ -99,6 +102,18 @@ async def initialize_db():
             await db.execute(
                 "ALTER TABLE AiConversationSettings ADD COLUMN moderation_rules_message_url TEXT DEFAULT NULL;"
             )
+        if "daily_quiz_enabled" not in settings_columns:
+            await db.execute(
+                "ALTER TABLE AiConversationSettings ADD COLUMN daily_quiz_enabled INTEGER NOT NULL DEFAULT 1;"
+            )
+        if "daily_quiz_thematic" not in settings_columns:
+            await db.execute(
+                "ALTER TABLE AiConversationSettings ADD COLUMN daily_quiz_thematic TEXT DEFAULT NULL;"
+            )
+        if "daily_quiz_vote_time_minutes" not in settings_columns:
+            await db.execute(
+                "ALTER TABLE AiConversationSettings ADD COLUMN daily_quiz_vote_time_minutes INTEGER DEFAULT NULL;"
+            )
 
         # Sync the group activity flag with conversation settings state
         await db.execute(
@@ -123,6 +138,7 @@ async def initialize_db():
                 spam_vote_threshold = COALESCE(spam_vote_threshold, ?),
                 spam_auto_ban_threshold = COALESCE(spam_auto_ban_threshold, ?),
                 moderation_censure_enabled = COALESCE(moderation_censure_enabled, 1),
+                daily_quiz_enabled = COALESCE(daily_quiz_enabled, 1),
                 redirection_group = CASE
                     WHEN LOWER(redirection_group) = '@deaf_gif_bot' THEN NULL
                     ELSE redirection_group
@@ -134,6 +150,7 @@ async def initialize_db():
         await _initialize_conversation_rate_limit_tables(db)
         await _initialize_client_access_tables(db)
         await _initialize_l1_1_tables(db)
+        await _initialize_daily_quiz_tables(db)
 
         await db.commit()
 
@@ -407,5 +424,75 @@ async def _initialize_l1_1_tables(db: aiosqlite.Connection) -> None:
         """
         CREATE UNIQUE INDEX IF NOT EXISTS ux_spam_votes_session_voter
         ON SpamVotes (vote_session_key, voter_telegram_user_id);
+        """
+    )
+
+
+async def _initialize_daily_quiz_tables(db: aiosqlite.Connection) -> None:
+    """Add daily quiz storage."""
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS DailyQuizSchedules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_chat_id INTEGER NOT NULL,
+            quiz_date TEXT NOT NULL,
+            scheduled_at TEXT NOT NULL,
+            status TEXT NOT NULL,
+            quiz_message_id INTEGER,
+            created_at TEXT NOT NULL,
+            UNIQUE (telegram_chat_id, quiz_date)
+        );
+        """
+    )
+    await db.execute(
+        """
+        CREATE INDEX IF NOT EXISTS ix_daily_quiz_schedules_due
+        ON DailyQuizSchedules (status, scheduled_at);
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS DailyQuizSessions (
+            session_key TEXT PRIMARY KEY,
+            telegram_chat_id INTEGER NOT NULL,
+            quiz_message_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            closes_at TEXT NOT NULL,
+            closed_at TEXT,
+            status TEXT NOT NULL,
+            question TEXT NOT NULL,
+            options_json TEXT NOT NULL,
+            correct_option_index INTEGER NOT NULL,
+            knowledge_text TEXT NOT NULL
+        );
+        """
+    )
+    await db.execute(
+        """
+        CREATE INDEX IF NOT EXISTS ix_daily_quiz_sessions_expired
+        ON DailyQuizSessions (status, closes_at);
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS DailyQuizVotes (
+            session_key TEXT NOT NULL,
+            voter_telegram_user_id INTEGER NOT NULL,
+            choice_index INTEGER NOT NULL,
+            voted_at TEXT NOT NULL,
+            PRIMARY KEY (session_key, voter_telegram_user_id),
+            FOREIGN KEY (session_key)
+                REFERENCES DailyQuizSessions (session_key)
+                ON DELETE CASCADE
+        );
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS KnowledgeCrumbs (
+            telegram_user_id INTEGER PRIMARY KEY,
+            crumbs INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
         """
     )

@@ -12,8 +12,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY src /app/src
 
-RUN mkdir -p /app/logs && chown -R appuser:appuser /app
+RUN mkdir -p /app/logs /data && chown -R appuser:appuser /app /data
 USER appuser
 
 CMD ["python", "-m", "src.main"]
-

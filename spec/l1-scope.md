@@ -10,6 +10,7 @@ L1.0 focuses on three vertical slices:
 | `admin_control` | Admins configure group behaviour and inspect status. | Operator control surface for current and future slices. |
 | `anti_spam` | Detect spam-like behaviour using deterministic and AI-based signals. | First safety slice; expanded in L1.1 with cheap-model review and community voting. |
 | `participant_reputation` | Track global participant karma from reply-based thanks and supported Telegram reaction signals. | L1.1 narrow reputation slice used by anti-spam gating. |
+| `daily_quiz` | Ask one daily quiz question and award knowledge crumbs. | Current expansion; learning/reputation sidecar. |
 
 Out of L1.0 scope:
 
@@ -69,7 +70,7 @@ The L1 API surface is `Telegram commands/messages`.
 
 API artifacts under `spec/api/` describe Telegram bot interactions as public product contracts. They do not imply that the bot exposes an HTTP REST server.
 
-Public Telegram commands include `/help`, `/about`, `/statusconv`, `/raiting`, and `/report`. `/about` is a public informational command that links to the source repository and MIT license. Bot-owner users may use `/addclientgroup <group_id>` to authorize one Telegram group for bot operation. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. `/raiting` is a read-only participant reputation command available to normal Telegram users. `/report` is a public group command used in reply to a message that should be reviewed by community spam voting. Mutating group-control commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, `/banreport`, `/banlevel`, `/voteforbanlevel`, `/censure`, and `/rulesurl`, require a Telegram group admin actor and an allowed client group.
+Public Telegram commands include `/help`, `/about`, `/statusconv`, `/raiting`, and `/report`. `/about` is a public informational command that links to the source repository and MIT license. Bot-owner users may use `/addclientgroup <group_id>` to authorize one Telegram group for bot operation. `/statusconv` is a read/status command available to non-admin actors in group and supergroup chats. `/raiting` is a read-only participant reputation command available to normal Telegram users. `/report` is a public group command used in reply to a message that should be reviewed by community spam voting. Mutating group-control and moderation commands, including `/startconv`, `/stopconv`, `/role`, `/goal`, `/periodmsg`, `/stillsec`, `/repliescap`, `/redirgroup`, `/redirectgroup`, `/banreport`, `/banlevel`, `/voteforbanlevel`, `/censure`, `/rulesurl`, `/mute`, `/victorina`, `/ask`, `/victorinathematic`, and `/victorinavotetime`, require a Telegram group admin actor and an allowed client group. `/carma` is an admin-only participant reputation command.
 
 The literal conversation assistant name trigger for L1.0 is `бригадир`.
 
@@ -138,6 +139,14 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - Admins may use `/carma +N` and `/carma -N` in reply to a Telegram user-authored message to manually adjust that user's global karma by the signed integer value. Admins may also use `/carma +N @username` and `/carma -N @username` without a reply when the username resolves from local bot data to a known Telegram user id. There is no product-level maximum for `N`.
 - Global karma is keyed by `telegram_user_id`.
 - `/raiting` displays the top 30 global karma participants and the caller's own karma.
+- `/raiting` also displays each listed participant's global knowledge crumbs next to karma, and displays the caller's own knowledge crumbs.
+- The daily quiz runs once per UTC day per allowed group with conversation mode active. Its send time is randomly planned and stored for the day. Voting lasts 10 minutes.
+- Admins may use `/victorina on|off` to enable or disable the scheduled daily quiz; `/victorina` without an argument toggles the current state. Admins may use `/ask` to start one quiz immediately. Admins may use `/victorinathematic <text>` to set the group thematic hint used for scheduled and manual quiz generation; without text it shows the current hint. Admins may use `/victorinavotetime <minutes>` to set a 1..60 minute group voting window; without minutes it shows the current value.
+- Quiz questions have 5 answer options and exactly one correct answer. If no thematic hint is set, the question may be about any subject. When the quiz closes, the bot publishes the correct answer, the knowledge crumb text, and the usernames or display names of correct voters.
+- A quiz participant may vote once while the quiz is active. Re-voting or changing the selected answer is rejected.
+- If the bot has Telegram pin permissions in the group, it pins the active quiz message and attempts to unpin it when the quiz closes. Pin/unpin failures do not fail the quiz.
+- Correct quiz voters receive 1 global knowledge crumb. Every 10th knowledge crumb grants `+1` global karma without consuming the crumb total.
+- Admins may use `/mute` as a reply to a normal user-authored message. `/mute` without an argument means a 1-day mute with no karma change. `/mute Nh` mutes for `N` hours and `/mute Nd` mutes for `N` days, where `N` is a positive integer. Mutes longer than 1 day decrement the target user's global karma by the number of muted days, calculated as the ceiling of the total duration in days.
 - Anti-farming is intentionally out of scope except self-reaction rejection, actor-karma reaction gates, admin reaction weights, idempotency for one processed reply event, one processed reaction signal per actor/message/reaction kind, and one processed `/carma` command message.
 - Anti-spam is active only in groups where `/startconv` has enabled conversation mode.
 - Telegram admins and bots are excluded from anti-spam checks.
@@ -197,3 +206,4 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - The bot sends a polite public warning and includes the configured group rules URL when present.
 - Group admins may configure the rules URL with `/rulesurl <url>`.
 - Missing mute permissions are recorded as moderation action failures; they do not delete the message, start spam voting, or ban the author.
+- Admin reply `/mute` is separate from classifier-driven profanity moderation. It applies a Telegram mute to the replied normal user and never deletes the original message. Admins, bots, anonymous admins, and sender_chat/group-authored messages are not valid `/mute` targets.

@@ -16,6 +16,7 @@ DEFAULT_CONTROLLED_SLICES = (
     "anti_spam",
     "participant_reputation",
     "moderation",
+    "daily_quiz",
 )
 DEFAULT_ACCEPTED_ADMIN_ROLES = ("creator", "administrator")
 
@@ -84,6 +85,19 @@ def group_control_profile_from_current_settings(
         moderation_censure_enabled=_optional_bool(
             _read(settings, "moderation_censure_enabled", True),
             "moderation_censure_enabled",
+        ),
+        daily_quiz_enabled=_optional_bool(
+            _read(settings, "daily_quiz_enabled", True),
+            "daily_quiz_enabled",
+        ),
+        daily_quiz_thematic=_optional_text(
+            _read(settings, "daily_quiz_thematic"),
+            "daily_quiz_thematic",
+            max_length=512,
+        ),
+        daily_quiz_vote_time_minutes=_optional_int(
+            _read(settings, "daily_quiz_vote_time_minutes"),
+            "daily_quiz_vote_time_minutes",
         ),
     )
 
@@ -165,6 +179,19 @@ def _optional_rules_url(value: Any) -> str | None:
     normalized = value.strip()
     if not 1 <= len(normalized) <= 512:
         raise ValueError("moderation_rules_message_url must be between 1 and 512 chars")
+    return normalized
+
+
+def _optional_text(value: Any, field_name: str, *, max_length: int) -> str | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+    normalized = value.strip()
+    if not normalized:
+        return None
+    if len(normalized) > max_length:
+        raise ValueError(f"{field_name} must be at most {max_length} chars")
     return normalized
 
 

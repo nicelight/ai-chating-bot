@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Telegram Bot Interaction Contract
-  version: 0.4.0
+  version: 0.6.0
   description: >
     L1 API contract for observable Telegram commands, messages, and callbacks.
     This document describes bot interactions, not an HTTP server exposed by the runtime.
@@ -16,6 +16,7 @@ x-owned-slices:
   - anti_spam
   - participant_reputation
   - moderation
+  - daily_quiz
 
 paths:
   /telegram/commands/public:
@@ -224,6 +225,36 @@ paths:
               schema:
                 $ref: "#/components/schemas/SpamVoteCallbackResult"
 
+  /telegram/callbacks/daily-quiz:
+    post:
+      operationId: handleDailyQuizCallback
+      summary: Handle an inline keyboard vote for a daily quiz session.
+      x-telegram-interaction: callback
+      x-allowed-client-group-required: true
+      x-idempotent: false
+      x-idempotency-note: >
+        A participant has at most one stored answer per quiz session. Repeating
+        or changing an answer is rejected after the first accepted vote.
+      x-voter-uniqueness-key: quiz_session_key + voter.telegram_user_id
+      x-error-codes:
+        - E400_INVALID_INPUT
+        - E403_CLIENT_GROUP_NOT_ALLOWED
+        - E409_VOTE_CLOSED
+        - E503_TELEGRAM_PROVIDER_ERROR
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DailyQuizCallback"
+      responses:
+        "200":
+          description: Quiz answer accepted or updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailyQuizCallbackResult"
+
 components:
   schemas:
     TelegramActor:
@@ -421,6 +452,15 @@ components:
                   - reply_target
               - required:
                   - target_username
+        - if:
+            properties:
+              command:
+                const: mute
+            required:
+              - command
+          then:
+            required:
+              - reply_target
       properties:
         command:
           type: string
@@ -440,6 +480,11 @@ components:
             - censure
             - rulesurl
             - carma
+            - mute
+            - victorina
+            - ask
+            - victorinathematic
+            - victorinavotetime
         telegram_chat_id:
           type: integer
         actor:
@@ -458,9 +503,20 @@ components:
             `+5` or `-5`; an optional second token may be a Telegram username
             such as `@username`. There is no product-level maximum for the
             absolute value.
+            For /mute this may be absent, `Nh`, or `Nd`; absent means `1d`,
+            and N must be a positive integer.
+            For /victorina this may be absent, `on`, or `off`; absent toggles
+            the current scheduled quiz state.
+            For /victorinathematic this may be absent to show the current
+            thematic hint, or a text value up to 512 characters to update it.
+            For /victorinavotetime this may be absent to show the current
+            voting window, or a whole minute value from 1 to 60 to update it.
+            /ask ignores argument_text and starts one quiz immediately.
         reply_target:
           $ref: "#/components/schemas/KarmaAdjustmentTarget"
-          description: Required when command is carma without a username.
+          description: >
+            Required when command is carma without a username. Required for
+            /mute and must identify the replied-to normal user to restrict.
         target_username:
           type: string
           pattern: "^@[A-Za-z0-9_]{5,32}$"
@@ -485,7 +541,9 @@ components:
             The replied-to message author whose karma is adjusted. /carma
             accepts only Telegram user-authored messages and rejects bot,
             sender_chat, and group-authored messages. Target admin status does
-            not reject the command.
+            not reject the command. /mute also accepts only Telegram
+            user-authored messages, and rejects bots, admins, sender_chat, and
+            group-authored messages.
 
     AdminControlCommandResult:
       type: object
@@ -508,13 +566,18 @@ components:
             Telegram-visible command response. For /banreport off, this is the
             admin confirmation only; future automatic spam bans may complete
             without a public ban report.
+            For /mute with a karma penalty, this includes the muted day count
+            and updated participant rating.
+            For /victorina, /victorinathematic, and /victorinavotetime, this is
+            the admin confirmation or current setting. /ask may produce the quiz
+            message itself and no extra confirmation.
         group_control_profile:
           $ref: "../schemas/group-control-profile-core.json"
         conversation_session:
           $ref: "../schemas/conversation-session-core.json"
         participant_reputation:
           $ref: "../schemas/participant-reputation-core.json"
-          description: Present when /carma changes a participant's global karma.
+          description: Present when /carma or /mute changes a participant's global karma.
 
     OwnerControlCommand:
       type: object
@@ -799,3 +862,35 @@ components:
             - rejected
         vote_session:
           $ref: "../schemas/spam-vote-session-core.json"
+
+    DailyQuizCallback:
+      type: object
+      required:
+        - quiz_session_key
+        - voter
+        - choice_index
+      additionalProperties: false
+      properties:
+        quiz_session_key:
+          type: string
+          pattern: "^telegram-group:-?[0-9]+:quiz-message:[1-9][0-9]*:daily-quiz$"
+        voter:
+          $ref: "#/components/schemas/TelegramUserActor"
+        choice_index:
+          type: integer
+          minimum: 0
+          maximum: 4
+
+    DailyQuizCallbackResult:
+      type: object
+      required:
+        - outcome
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum:
+            - answer_accepted
+            - rejected
+        participant_reputation:
+          $ref: "../schemas/participant-reputation-core.json"

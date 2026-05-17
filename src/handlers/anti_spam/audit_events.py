@@ -8,6 +8,7 @@ from typing import Callable, Literal, Protocol
 
 from src.contracts import SpamReview
 from src.infrastructure.telegram.moderation import TelegramModerationResult
+from src.utils.logging_helpers import log_audit_event
 
 logger = logging.getLogger(__name__)
 
@@ -22,13 +23,7 @@ class MessageLike(Protocol):
 
 class NoopAuditSink:
     def __call__(self, event: AuditEvent) -> None:
-        if (
-            event.get("event_type") == "spam_review_completed"
-            and event.get("outcome") == "skipped"
-        ):
-            logger.debug("L1.1 audit event %s", event)
-            return
-        logger.info("L1.1 audit event %s", event)
+        log_audit_event(logger, event)
 
 
 def emit(audit_sink: AuditSink | None, event: AuditEvent) -> None:

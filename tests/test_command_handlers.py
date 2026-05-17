@@ -93,6 +93,11 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                 "/raiting",
                 "/report",
                 "/carma",
+                "/mute",
+                "/ask",
+                "/victorina",
+                "/victorinathematic",
+                "/victorinavotetime",
                 "/startconv",
                 "/stopconv",
                 "/role",
@@ -132,6 +137,11 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
             "/raiting",
             "/report",
             "/carma",
+            "/mute",
+            "/ask",
+            "/victorina",
+            "/victorinathematic",
+            "/victorinavotetime",
             "/statusconv",
             "/help",
             "/about",
@@ -164,6 +174,14 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
             "/carma +N, /carma -N или /carma +N @username - изменить карму пользователя.",
             message.answers[0],
         )
+        self.assertIn(
+            "/mute, /mute 3h или /mute 2d - временно запретить писать пользователю ответом на его сообщение.",
+            message.answers[0],
+        )
+        self.assertIn("/ask - сразу запустить один вопрос викторины.", message.answers[0])
+        self.assertIn("/victorina on", message.answers[0])
+        self.assertIn("/victorinathematic [текст]", message.answers[0])
+        self.assertIn("/victorinavotetime [минуты]", message.answers[0])
 
     async def test_about_is_public(self):
         message = FakeMessage("/about", chat_type="private")
@@ -303,6 +321,15 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                 "get_role_and_goal",
                 AsyncMock(return_value=("Moderator", "Keep chat useful")),
             ) as get_role_goal,
+            patch.object(
+                commands,
+                "DailyQuizRepository",
+                return_value=SimpleNamespace(
+                    get_group_quiz_settings=AsyncMock(
+                        return_value=(False, "power supplies", 12)
+                    )
+                ),
+            ),
             patch.object(commands, "is_user_admin", AsyncMock()) as is_user_admin,
         ):
             await commands.cmd_status_conversation(message)
@@ -322,6 +349,9 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                     "Redirection group: @target_group\n"
                     "Ban report: off\n"
                     "Censure: off\n"
+                    "Victorina: off\n"
+                    "Victorina thematic: power supplies\n"
+                    "Victorina vote time: 12 minutes\n"
                     "Rules URL: https://t.me/group/123\n"
                     "Vote for ban level: 20%.\n"
                     "Auto-ban level: 80%.\n"
@@ -377,25 +407,32 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
                 )
             ),
         )
+        quiz_repo = SimpleNamespace(
+            get_knowledge_crumbs=AsyncMock(return_value={101: 7, 200: 2})
+        )
         bot = SimpleNamespace(
             get_chat_member=AsyncMock(side_effect=get_chat_member)
         )
 
-        with patch.object(commands, "ParticipantReputationRepository", return_value=repo):
+        with (
+            patch.object(commands, "ParticipantReputationRepository", return_value=repo),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
             await commands.cmd_raiting(message, bot)
 
         repo.list_top_participant_reputations.assert_awaited_once_with(limit=30)
         repo.get_participant_reputation.assert_awaited_once_with(200)
+        quiz_repo.get_knowledge_crumbs.assert_awaited_once_with({101, 200})
         self.assertEqual(bot.get_chat_member.await_count, 2)
         self.assertEqual(
             message.answers,
             [
                 (
                     "Топ кармы:\n"
-                    "1. Alice Smith (@alice) — 9\n"
-                    "2. Current User — 4\n"
+                    "1. Alice Smith (@alice) — 9 кармы, 7 крупиц знаний\n"
+                    "2. Current User — 4 кармы, 2 крупиц знаний\n"
                     "\n"
-                    "Ваша карма: 4."
+                    "Ваша карма: 4. Крупицы знаний: 2."
                 )
             ],
         )
@@ -413,7 +450,7 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
 
         self.assertEqual(
             message.answers,
-            ["Топ кармы:\nПока пусто.\n\nВаша карма: 0."],
+            ["Топ кармы:\nПока пусто.\n\nВаша карма: 0. Крупицы знаний: 0."],
         )
 
     async def test_raiting_requires_normal_user(self):
@@ -912,6 +949,437 @@ class CarmaCommandTests(AllowedClientGroupTestCase):
 
                 process_adjustment.assert_not_called()
                 self.assertEqual(message.answers, [expected_answer])
+
+
+class MuteCommandTests(AllowedClientGroupTestCase):
+    def make_reply(self, *, is_bot=False, sender_chat=None, author_id=42):
+        return SimpleNamespace(
+            message_id=55,
+            text="target",
+            caption=None,
+            chat=SimpleNamespace(id=GROUP_CHAT_ID, title="Group", type="supergroup"),
+            from_user=SimpleNamespace(
+                id=author_id,
+                username="target",
+                full_name="Target User",
+                is_bot=is_bot,
+            ),
+            sender_chat=sender_chat,
+        )
+
+    async def test_mute_defaults_to_one_day_without_karma_penalty(self):
+        message = FakeMessage(
+            "/mute",
+            message_id=90,
+            reply_to_message=self.make_reply(),
+        )
+        bot = object()
+        mute_result = SimpleNamespace(succeeded=True, status="ok")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(
+                commands,
+                "mute_chat_member_until",
+                AsyncMock(return_value=mute_result),
+            ) as mute_until,
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_mute(message, bot)
+
+        self.assertEqual(mute_until.await_count, 1)
+        args = mute_until.await_args.args
+        self.assertEqual(args[:3], (bot, GROUP_CHAT_ID, 42))
+        self.assertIsNotNone(args[3].tzinfo)
+        process_adjustment.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["пользователь сможет писать в чат через 1 день."],
+        )
+
+    async def test_mute_longer_than_one_day_applies_karma_penalty_after_success(self):
+        message = FakeMessage(
+            "/mute 2d",
+            message_id=90,
+            reply_to_message=self.make_reply(),
+        )
+        bot = object()
+        mute_result = SimpleNamespace(succeeded=True, status="ok")
+        karma_result = SimpleNamespace(
+            processed=True,
+            event=SimpleNamespace(karma_delta=-2),
+            reputation=SimpleNamespace(karma=-8),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(
+                commands,
+                "mute_chat_member_until",
+                AsyncMock(return_value=mute_result),
+            ) as mute_until,
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(return_value=karma_result),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_mute(message, bot)
+
+        self.assertEqual(mute_until.await_args.args[:3], (bot, GROUP_CHAT_ID, 42))
+        process_adjustment.assert_awaited_once_with(
+            telegram_chat_id=GROUP_CHAT_ID,
+            command_message_id=90,
+            actor_user_id=USER_ID,
+            target_user_id=42,
+            replied_message_id=55,
+            karma_delta=-2,
+        )
+        self.assertEqual(
+            message.answers,
+            [
+                "пользователь сможет писать в чат через 2 дня. Теперь его рейтинг -8"
+            ],
+        )
+
+    async def test_mute_25_hours_penalizes_two_days(self):
+        message = FakeMessage(
+            "/mute 25h",
+            message_id=91,
+            reply_to_message=self.make_reply(),
+        )
+        karma_result = SimpleNamespace(
+            processed=True,
+            event=SimpleNamespace(karma_delta=-2),
+            reputation=SimpleNamespace(karma=3),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(
+                commands,
+                "mute_chat_member_until",
+                AsyncMock(return_value=SimpleNamespace(succeeded=True, status="ok")),
+            ),
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(return_value=karma_result),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_mute(message, object())
+
+        self.assertEqual(process_adjustment.await_args.kwargs["karma_delta"], -2)
+        self.assertEqual(
+            message.answers,
+            [
+                "пользователь сможет писать в чат через 2 дня. Теперь его рейтинг 3"
+            ],
+        )
+
+    async def test_mute_applies_no_karma_penalty_when_telegram_mute_fails(self):
+        message = FakeMessage(
+            "/mute 2d",
+            reply_to_message=self.make_reply(),
+        )
+        mute_result = SimpleNamespace(
+            succeeded=False,
+            status="failed_missing_permissions",
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(
+                commands,
+                "mute_chat_member_until",
+                AsyncMock(return_value=mute_result),
+            ),
+            patch.object(
+                commands,
+                "process_manual_karma_adjustment_signal",
+                AsyncMock(),
+            ) as process_adjustment,
+        ):
+            await commands.cmd_mute(message, object())
+
+        process_adjustment.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["Не удалось замутить пользователя: у бота нет прав."],
+        )
+
+    async def test_mute_rejects_non_admin(self):
+        message = FakeMessage("/mute", reply_to_message=self.make_reply())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=False)),
+            patch.object(commands, "mute_chat_member_until", AsyncMock()) as mute_until,
+        ):
+            await commands.cmd_mute(message, object())
+
+        mute_until.assert_not_called()
+        self.assertEqual(message.answers, [ADMIN_ONLY_MESSAGE])
+
+    async def test_mute_rejects_invalid_duration(self):
+        for text in ("/mute 0h", "/mute -1d", "/mute 1w", "/mute 1.5h", "/mute 1h extra"):
+            with self.subTest(text=text):
+                message = FakeMessage(text, reply_to_message=self.make_reply())
+                with (
+                    patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+                    patch.object(commands, "mute_chat_member_until", AsyncMock()) as mute_until,
+                ):
+                    await commands.cmd_mute(message, object())
+
+                mute_until.assert_not_called()
+                self.assertEqual(
+                    message.answers,
+                    ["Используйте `/mute`, `/mute 3h` или `/mute 2d`."],
+                )
+
+    async def test_mute_requires_reply_to_normal_user_message(self):
+        cases = (
+            (None, "Ответьте командой /mute на сообщение пользователя."),
+            (
+                self.make_reply(sender_chat=SimpleNamespace(id=GROUP_CHAT_ID)),
+                "Мутить можно только пользователей.",
+            ),
+            (self.make_reply(is_bot=True), "Мутить можно только пользователей."),
+        )
+
+        for reply, expected_answer in cases:
+            with self.subTest(reply=reply):
+                message = FakeMessage("/mute", reply_to_message=reply)
+                with (
+                    patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+                    patch.object(commands, "mute_chat_member_until", AsyncMock()) as mute_until,
+                ):
+                    await commands.cmd_mute(message, object())
+
+                mute_until.assert_not_called()
+                self.assertEqual(message.answers, [expected_answer])
+
+    async def test_mute_rejects_admin_target(self):
+        message = FakeMessage("/mute", reply_to_message=self.make_reply())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "mute_chat_member_until", AsyncMock()) as mute_until,
+        ):
+            await commands.cmd_mute(message, object())
+
+        mute_until.assert_not_called()
+        self.assertEqual(message.answers, ["Администраторов мутить нельзя."])
+
+
+class QuizAdminCommandTests(AllowedClientGroupTestCase):
+    async def test_victorina_toggles_current_state_without_argument(self):
+        message = FakeMessage("/victorina")
+        quiz_repo = SimpleNamespace(
+            get_group_quiz_settings=AsyncMock(return_value=(True, None, 10)),
+            set_group_quiz_enabled=AsyncMock(),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina(message, object())
+
+        quiz_repo.set_group_quiz_enabled.assert_awaited_once_with(
+            group_id=GROUP_ID,
+            enabled=False,
+        )
+        self.assertEqual(message.answers, ["Викторина выключена."])
+
+    async def test_victorina_accepts_on_off_arguments(self):
+        cases = (
+            ("/victorina on", True, "Викторина включена."),
+            ("/victorina off", False, "Викторина выключена."),
+        )
+        for text, enabled, expected_answer in cases:
+            with self.subTest(text=text):
+                message = FakeMessage(text)
+                quiz_repo = SimpleNamespace(
+                    get_group_quiz_settings=AsyncMock(
+                        return_value=(not enabled, None, 10)
+                    ),
+                    set_group_quiz_enabled=AsyncMock(),
+                )
+                with (
+                    patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+                    patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+                    patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+                ):
+                    await commands.cmd_set_victorina(message, object())
+
+                quiz_repo.set_group_quiz_enabled.assert_awaited_once_with(
+                    group_id=GROUP_ID,
+                    enabled=enabled,
+                )
+                self.assertEqual(message.answers, [expected_answer])
+
+    async def test_victorina_rejects_invalid_argument_and_non_admin(self):
+        invalid = FakeMessage("/victorina maybe")
+        non_admin = FakeMessage("/victorina off")
+        quiz_repo = SimpleNamespace(
+            get_group_quiz_settings=AsyncMock(),
+            set_group_quiz_enabled=AsyncMock(),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina(invalid, object())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=False)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina(non_admin, object())
+
+        quiz_repo.set_group_quiz_enabled.assert_not_called()
+        self.assertEqual(
+            invalid.answers,
+            ["Используйте `/victorina`, `/victorina on` или `/victorina off`."],
+        )
+        self.assertEqual(non_admin.answers, [ADMIN_ONLY_MESSAGE])
+
+    async def test_ask_starts_one_quiz_immediately(self):
+        message = FakeMessage("/ask")
+        bot = object()
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "send_daily_quiz_now", AsyncMock()) as send_quiz,
+        ):
+            await commands.cmd_ask_quiz(message, bot)
+
+        send_quiz.assert_awaited_once_with(bot, telegram_chat_id=GROUP_CHAT_ID)
+        self.assertEqual(message.answers, [])
+
+    async def test_ask_reports_start_failure(self):
+        message = FakeMessage("/ask")
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(
+                commands,
+                "send_daily_quiz_now",
+                AsyncMock(side_effect=RuntimeError("provider failed")),
+            ),
+        ):
+            await commands.cmd_ask_quiz(message, object())
+
+        self.assertEqual(message.answers, ["Не удалось запустить викторину."])
+
+    async def test_victorinathematic_sets_and_shows_current_value(self):
+        show_message = FakeMessage("/victorinathematic")
+        set_message = FakeMessage("/victorinathematic импульсные блоки питания")
+        quiz_repo = SimpleNamespace(
+            get_group_quiz_settings=AsyncMock(return_value=(True, "АЦП и шум", 10)),
+            set_group_quiz_thematic=AsyncMock(),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_thematic(show_message, object())
+            await commands.cmd_set_victorina_thematic(set_message, object())
+
+        quiz_repo.set_group_quiz_thematic.assert_awaited_once_with(
+            group_id=GROUP_ID,
+            thematic="импульсные блоки питания",
+        )
+        self.assertEqual(
+            show_message.answers,
+            ["Текущая тематика викторины: АЦП и шум."],
+        )
+        self.assertEqual(
+            set_message.answers,
+            ["Тематика викторины обновлена: импульсные блоки питания"],
+        )
+
+    async def test_victorinathematic_rejects_too_long_text(self):
+        message = FakeMessage("/victorinathematic " + "x" * 513)
+        quiz_repo = SimpleNamespace(set_group_quiz_thematic=AsyncMock())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_thematic(message, object())
+
+        quiz_repo.set_group_quiz_thematic.assert_not_called()
+        self.assertEqual(
+            message.answers,
+            ["Тематика викторины должна быть не длиннее 512 символов."],
+        )
+
+    async def test_victorinavotetime_sets_and_shows_current_value(self):
+        show_message = FakeMessage("/victorinavotetime")
+        set_message = FakeMessage("/victorinavotetime 15")
+        quiz_repo = SimpleNamespace(
+            get_group_quiz_settings=AsyncMock(return_value=(True, None, 8)),
+            set_group_quiz_vote_time_minutes=AsyncMock(),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_vote_time(show_message, object())
+            await commands.cmd_set_victorina_vote_time(set_message, object())
+
+        quiz_repo.set_group_quiz_vote_time_minutes.assert_awaited_once_with(
+            group_id=GROUP_ID,
+            vote_time_minutes=15,
+        )
+        self.assertEqual(
+            show_message.answers,
+            ["Текущее время голосования викторины: 8 минут."],
+        )
+        self.assertEqual(
+            set_message.answers,
+            ["Время голосования викторины обновлено: 15 минут."],
+        )
+
+    async def test_victorinavotetime_rejects_invalid_value_and_non_admin(self):
+        invalid = FakeMessage("/victorinavotetime 0")
+        non_admin = FakeMessage("/victorinavotetime 15")
+        quiz_repo = SimpleNamespace(set_group_quiz_vote_time_minutes=AsyncMock())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_vote_time(invalid, object())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=False)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_vote_time(non_admin, object())
+
+        quiz_repo.set_group_quiz_vote_time_minutes.assert_not_called()
+        self.assertEqual(
+            invalid.answers,
+            ["Используйте `/victorinavotetime 10`, число минут от 1 до 60."],
+        )
+        self.assertEqual(non_admin.answers, [ADMIN_ONLY_MESSAGE])
 
 
 class AdminCommandPermissionTests(AllowedClientGroupTestCase):

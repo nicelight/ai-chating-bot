@@ -18,6 +18,8 @@ The v1 rating sources are:
 - a newly added Telegram thumbs-down reaction to a known message author;
 - an admin `/carma +N` or `/carma -N` command sent in reply to the target user's message;
 - an admin `/carma +N @username` or `/carma -N @username` command when the username can be resolved to a locally known Telegram user id;
+- an admin `/mute` reply command whose duration is longer than 1 day;
+- a correct daily quiz vote that reaches a 10-crumb boundary;
 - a profanity moderation penalty defined by `spec/policies/moderation-policy.md`.
 
 ## Thank-You Dictionary
@@ -60,6 +62,15 @@ An admin `/carma -N` command decrements the target user's global karma by `N`.
 
 A profanity moderation penalty decrements the target user's global karma by `1`.
 
+An admin `/mute` reply command decrements the target user's global karma only
+when the mute duration is longer than 1 day. The decrement equals the number of
+muted days, calculated as the ceiling of the total duration in days. `/mute`
+without arguments is treated as `/mute 1d` and does not change karma.
+
+Daily quiz knowledge crumbs are global by `telegram_user_id`. Each correct quiz
+vote grants 1 crumb. Every 10th crumb increments global karma by `+1`; crumbs
+remain stored as a total counter.
+
 `/carma +N` and `/carma -N` without a username require a reply to the target user's message.
 
 `/carma +N @username` and `/carma -N @username` do not require a reply, but must resolve `@username` from local bot data to a Telegram user id. Telegram Bot API username search is not a product requirement; if the username is unknown locally, the command must be rejected with guidance to use the reply form.
@@ -81,7 +92,7 @@ reaction signals. Telegram does not expose the concrete anonymous admin behind
 that reaction, so the group reaction uses Telegram's `GroupAnonymousBot` service
 actor id for idempotency and audit event actor fields.
 
-Anti-farming limits are intentionally out of scope in v1. The required guard is idempotency: the same Telegram reply message must not produce more than one karma increment, the same user's or group actor's same reaction signal to the same Telegram message must not produce more than one karma change, and the same `/carma` command message must not produce more than one manual adjustment.
+Anti-farming limits are intentionally out of scope in v1. The required guard is idempotency: the same Telegram reply message must not produce more than one karma increment, the same user's or group actor's same reaction signal to the same Telegram message must not produce more than one karma change, and the same `/carma` command message must not produce more than one manual adjustment. The same `/mute` command message must not produce more than one mute-related karma decrement.
 
 Spam and not-spam decisions do not change karma. Profanity moderation is a
 separate moderation signal and may decrement karma even when the spam verdict is
@@ -90,5 +101,6 @@ allowed, starts voting, or later resolves separately.
 ## Public Rating
 
 The public `/raiting` command shows the 30 participants with the highest global karma and the caller's own current karma.
+For each displayed participant, `/raiting` also shows global knowledge crumbs.
 
 The command is read-only and does not require admin rights.
