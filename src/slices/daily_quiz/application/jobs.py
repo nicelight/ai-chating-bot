@@ -38,19 +38,25 @@ async def run_daily_quiz_once(
 
     await _ensure_today_schedules(repo, current_time, random_source)
     for schedule in await repo.list_due_schedules(current_time):
+        claimed_schedule = await repo.claim_schedule_for_sending(
+            schedule.id,
+            now=current_time,
+        )
+        if claimed_schedule is None:
+            continue
         try:
             _enabled, thematic, vote_time_minutes = await repo.get_group_quiz_settings(
-                schedule.telegram_chat_id
+                claimed_schedule.telegram_chat_id
             )
             question = await question_generator(
-                group_name=str(schedule.telegram_chat_id),
+                group_name=str(claimed_schedule.telegram_chat_id),
                 thematic=thematic,
             )
             await _send_scheduled_quiz(
                 bot,
                 repo=repo,
-                telegram_chat_id=schedule.telegram_chat_id,
-                schedule_id=schedule.id,
+                telegram_chat_id=claimed_schedule.telegram_chat_id,
+                schedule_id=claimed_schedule.id,
                 question=question,
                 vote_time_minutes=vote_time_minutes,
                 now=current_time,
@@ -58,10 +64,10 @@ async def run_daily_quiz_once(
         except Exception:
             logger.exception(
                 "Failed to send daily quiz chat_id=%s schedule_id=%s",
-                schedule.telegram_chat_id,
-                schedule.id,
+                claimed_schedule.telegram_chat_id,
+                claimed_schedule.id,
             )
-            await repo.mark_schedule_skipped(schedule.id)
+            await repo.mark_schedule_skipped(claimed_schedule.id)
 
     for session in await repo.list_expired_sessions(current_time):
         await _close_quiz(bot, repo=repo, session=session, now=current_time)

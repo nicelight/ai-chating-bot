@@ -1329,7 +1329,7 @@ class QuizAdminCommandTests(AllowedClientGroupTestCase):
 
     async def test_victorinavotetime_sets_and_shows_current_value(self):
         show_message = FakeMessage("/victorinavotetime")
-        set_message = FakeMessage("/victorinavotetime 15")
+        set_message = FakeMessage("/victorinavotetime 300")
         quiz_repo = SimpleNamespace(
             get_group_quiz_settings=AsyncMock(return_value=(True, None, 8)),
             set_group_quiz_vote_time_minutes=AsyncMock(),
@@ -1345,7 +1345,7 @@ class QuizAdminCommandTests(AllowedClientGroupTestCase):
 
         quiz_repo.set_group_quiz_vote_time_minutes.assert_awaited_once_with(
             group_id=GROUP_ID,
-            vote_time_minutes=15,
+            vote_time_minutes=300,
         )
         self.assertEqual(
             show_message.answers,
@@ -1353,7 +1353,7 @@ class QuizAdminCommandTests(AllowedClientGroupTestCase):
         )
         self.assertEqual(
             set_message.answers,
-            ["Время голосования викторины обновлено: 15 минут."],
+            ["Время голосования викторины обновлено: 300 минут."],
         )
 
     async def test_victorinavotetime_rejects_invalid_value_and_non_admin(self):
@@ -1376,7 +1376,7 @@ class QuizAdminCommandTests(AllowedClientGroupTestCase):
         quiz_repo.set_group_quiz_vote_time_minutes.assert_not_called()
         self.assertEqual(
             invalid.answers,
-            ["Используйте `/victorinavotetime 10`, число минут от 1 до 60."],
+            ["Используйте `/victorinavotetime 10`, число минут от 1 до 300."],
         )
         self.assertEqual(non_admin.answers, [ADMIN_ONLY_MESSAGE])
 

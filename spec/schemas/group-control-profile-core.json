@@ -164,7 +164,7 @@
     "daily_quiz_vote_time_minutes": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 60,
+      "maximum": 300,
       "description": "Configured voting window for quiz sessions in minutes. Absence means the runtime default is used."
     }
   }

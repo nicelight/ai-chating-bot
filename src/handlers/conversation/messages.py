@@ -87,9 +87,9 @@ REDIRECT_REPLY_MESSAGE_TEMPLATE = (
     "где я буду Вашим покорным слугой сколь душе заблагорассудится :)"
 )
 CAP_NO_REDIRECT_REPLY_MESSAGE = "об этом можем поговорить завтра"
-VISUAL_MEDIA_NOT_VISIBLE_REPLY = (
-    "Я не могу видеть изображения, видео, стикеры или GIF в Telegram-чате. "
-    "Опишите, что на медиа, текстом — тогда помогу."
+VISUAL_MEDIA_DIRECT_REPLY = (
+    "Если хочешь, чтобы я распознавал твои изображения, "
+    "можно задонатить на эту привелегию"
 )
 
 
@@ -160,11 +160,11 @@ def _has_attached_visual_media(message: Message) -> bool:
     )
 
 
-async def _reply_attached_visual_media_not_visible(bot: Bot, message: Message) -> None:
+async def _reply_attached_visual_media_direct_reply(bot: Bot, message: Message) -> None:
     await send_text_in_chunks(
         bot,
         message.chat.id,
-        VISUAL_MEDIA_NOT_VISIBLE_REPLY,
+        VISUAL_MEDIA_DIRECT_REPLY,
         reply_to_message_id=message.message_id,
     )
 
@@ -567,7 +567,7 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             return
 
         if _has_attached_visual_media(message):
-            await _reply_attached_visual_media_not_visible(bot, message)
+            await _reply_attached_visual_media_direct_reply(bot, message)
             return
 
         data = await _get_chat_data(state, bot, message.chat.id)
@@ -904,7 +904,11 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
             return
 
         if _has_attached_visual_media(message):
-            await _reply_attached_visual_media_not_visible(bot, message)
+            logger.info(
+                "Ignoring visual media group message chat_id=%s msg_id=%s",
+                message.chat.id,
+                message.message_id,
+            )
             return
 
         observed_at = datetime.now(timezone.utc)

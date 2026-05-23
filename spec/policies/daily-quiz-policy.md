@@ -18,7 +18,7 @@ Group admins may start one quiz immediately with `/ask`. Manual `/ask` starts a
 quiz even when scheduled quizzes are disabled.
 
 Group admins may set the voting window with `/victorinavotetime <minutes>`.
-The value is stored per group and must be an integer from 1 to 60. If the
+The value is stored per group and must be an integer from 1 to 300. If the
 command has no argument, the bot replies with the current voting window.
 
 Each eligible group gets at most one quiz per UTC calendar day. The bot plans

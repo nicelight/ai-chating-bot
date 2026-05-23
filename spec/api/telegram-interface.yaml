@@ -517,7 +517,7 @@ components:
             For /victorinathematic this may be absent to show the current
             thematic hint, or a text value up to 512 characters to update it.
             For /victorinavotetime this may be absent to show the current
-            voting window, or a whole minute value from 1 to 60 to update it.
+            voting window, or a whole minute value from 1 to 300 to update it.
             /ask ignores argument_text and starts one quiz immediately.
         reply_target:
           $ref: "#/components/schemas/KarmaAdjustmentTarget"
@@ -681,6 +681,7 @@ components:
           type: string
           minLength: 1
           maxLength: 4096
+          description: For visual media sent as a direct reply to the bot, this is exactly `Если хочешь, чтобы я распознавал твои изображения, можно задонатить на эту привелегию`.
         lockout_until:
           type: string
           format: date-time

@@ -150,26 +150,58 @@ class DailyQuizRepository:
         created_at: datetime,
     ) -> DailyQuizSchedule:
         async with aiosqlite.connect(self.database_path) as db:
-            await db.execute(
-                """
-                INSERT OR IGNORE INTO DailyQuizSchedules (
-                    telegram_chat_id,
-                    quiz_date,
-                    scheduled_at,
-                    status,
-                    created_at
+            try:
+                await db.execute("BEGIN IMMEDIATE")
+                cursor = await db.execute(
+                    """
+                    SELECT id, telegram_chat_id, quiz_date, scheduled_at, status,
+                           quiz_message_id, created_at
+                    FROM DailyQuizSchedules
+                    WHERE telegram_chat_id = ? AND quiz_date = ?
+                    ORDER BY scheduled_at, id
+                    LIMIT 1
+                    """,
+                    (telegram_chat_id, quiz_date),
                 )
-                VALUES (?, ?, ?, 'planned', ?)
-                """,
-                (
-                    telegram_chat_id,
-                    quiz_date,
-                    _format_datetime(scheduled_at),
-                    _format_datetime(created_at),
-                ),
-            )
-            await db.commit()
-        schedule = await self.get_schedule(telegram_chat_id, quiz_date)
+                row = await cursor.fetchone()
+                if row is not None:
+                    await db.commit()
+                    return _schedule_from_row(row)
+
+                cursor = await db.execute(
+                    """
+                    INSERT INTO DailyQuizSchedules (
+                        telegram_chat_id,
+                        quiz_date,
+                        scheduled_at,
+                        status,
+                        created_at
+                    )
+                    VALUES (?, ?, ?, 'planned', ?)
+                    """,
+                    (
+                        telegram_chat_id,
+                        quiz_date,
+                        _format_datetime(scheduled_at),
+                        _format_datetime(created_at),
+                    ),
+                )
+                schedule_id = int(cursor.lastrowid)
+                cursor = await db.execute(
+                    """
+                    SELECT id, telegram_chat_id, quiz_date, scheduled_at, status,
+                           quiz_message_id, created_at
+                    FROM DailyQuizSchedules
+                    WHERE id = ?
+                    """,
+                    (schedule_id,),
+                )
+                row = await cursor.fetchone()
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+        schedule = _schedule_from_row(row) if row else None
         if schedule is None:
             raise RuntimeError("daily quiz schedule was not saved")
         return schedule
@@ -210,12 +242,113 @@ class DailyQuizRepository:
                   AND DailyQuizSchedules.scheduled_at <= ?
                   AND COALESCE(s.daily_quiz_enabled, 1) = 1
                 ORDER BY DailyQuizSchedules.scheduled_at,
-                         DailyQuizSchedules.telegram_chat_id
+                         DailyQuizSchedules.telegram_chat_id,
+                         DailyQuizSchedules.id
                 """,
                 (_format_datetime(now),),
             )
             rows = await cursor.fetchall()
         return [_schedule_from_row(row) for row in rows]
+
+    async def claim_schedule_for_sending(
+        self,
+        schedule_id: int,
+        *,
+        now: datetime,
+    ) -> DailyQuizSchedule | None:
+        async with aiosqlite.connect(self.database_path) as db:
+            try:
+                await db.execute("BEGIN IMMEDIATE")
+                cursor = await db.execute(
+                    """
+                    SELECT id, telegram_chat_id, quiz_date, scheduled_at, status,
+                           quiz_message_id, created_at
+                    FROM DailyQuizSchedules
+                    WHERE id = ?
+                    """,
+                    (schedule_id,),
+                )
+                row = await cursor.fetchone()
+                if row is None:
+                    await db.rollback()
+                    return None
+
+                schedule = _schedule_from_row(row)
+                if schedule.status != "planned" or schedule.scheduled_at > now:
+                    await db.rollback()
+                    return None
+
+                cursor = await db.execute(
+                    """
+                    SELECT id
+                    FROM DailyQuizSchedules
+                    WHERE telegram_chat_id = ?
+                      AND quiz_date = ?
+                      AND id <> ?
+                      AND status IN ('sending', 'sent', 'skipped')
+                    LIMIT 1
+                    """,
+                    (schedule.telegram_chat_id, schedule.quiz_date, schedule.id),
+                )
+                if await cursor.fetchone() is not None:
+                    await db.execute(
+                        """
+                        UPDATE DailyQuizSchedules
+                        SET status = 'skipped'
+                        WHERE id = ?
+                        """,
+                        (schedule.id,),
+                    )
+                    await db.commit()
+                    return None
+
+                scheduled_at = _format_datetime(schedule.scheduled_at)
+                cursor = await db.execute(
+                    """
+                    SELECT id
+                    FROM DailyQuizSchedules
+                    WHERE telegram_chat_id = ?
+                      AND quiz_date = ?
+                      AND status = 'planned'
+                      AND (
+                          scheduled_at < ?
+                          OR (scheduled_at = ? AND id < ?)
+                      )
+                    LIMIT 1
+                    """,
+                    (
+                        schedule.telegram_chat_id,
+                        schedule.quiz_date,
+                        scheduled_at,
+                        scheduled_at,
+                        schedule.id,
+                    ),
+                )
+                if await cursor.fetchone() is not None:
+                    await db.execute(
+                        """
+                        UPDATE DailyQuizSchedules
+                        SET status = 'skipped'
+                        WHERE id = ?
+                        """,
+                        (schedule.id,),
+                    )
+                    await db.commit()
+                    return None
+
+                await db.execute(
+                    """
+                    UPDATE DailyQuizSchedules
+                    SET status = 'sending'
+                    WHERE id = ?
+                    """,
+                    (schedule.id,),
+                )
+                await db.commit()
+                return schedule
+            except Exception:
+                await db.rollback()
+                raise
 
     async def mark_schedule_sent(
         self,
@@ -609,8 +742,8 @@ def _coerce_vote_time_minutes(value: object) -> int:
         minutes = int(value)
     except (TypeError, ValueError) as exc:
         raise ValueError("daily quiz vote time must be an integer") from exc
-    if not 1 <= minutes <= 60:
-        raise ValueError("daily quiz vote time must be between 1 and 60 minutes")
+    if not 1 <= minutes <= 300:
+        raise ValueError("daily quiz vote time must be between 1 and 300 minutes")
     return minutes
 
 

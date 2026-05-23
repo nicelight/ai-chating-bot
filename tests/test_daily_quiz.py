@@ -215,6 +215,78 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(session)
         self.assertEqual(session.closes_at, NOW + timedelta(minutes=7))
 
+    async def test_run_once_sends_one_quiz_for_duplicate_legacy_schedules(self):
+        await self.allow_active_group()
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("DROP TABLE DailyQuizSchedules")
+            await db.execute(
+                """
+                CREATE TABLE DailyQuizSchedules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    telegram_chat_id INTEGER NOT NULL,
+                    quiz_date TEXT NOT NULL,
+                    scheduled_at TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    quiz_message_id INTEGER,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            for minutes_ago in (2, 1):
+                await db.execute(
+                    """
+                    INSERT INTO DailyQuizSchedules (
+                        telegram_chat_id,
+                        quiz_date,
+                        scheduled_at,
+                        status,
+                        created_at
+                    )
+                    VALUES (?, ?, ?, 'planned', ?)
+                    """,
+                    (
+                        CHAT_ID,
+                        NOW.date().isoformat(),
+                        (NOW - timedelta(minutes=minutes_ago)).isoformat(),
+                        NOW.isoformat(),
+                    ),
+                )
+            await db.commit()
+        bot = FakeBot()
+        question_generator = AsyncMock(return_value=quiz_question())
+
+        await run_daily_quiz_once(
+            bot,
+            repository=self.repo,
+            question_generator=question_generator,
+            now=NOW,
+        )
+
+        self.assertEqual(len(bot.sent_messages), 1)
+        question_generator.assert_awaited_once()
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT status, COUNT(*)
+                FROM DailyQuizSchedules
+                WHERE telegram_chat_id = ? AND quiz_date = ?
+                GROUP BY status
+                """,
+                (CHAT_ID, NOW.date().isoformat()),
+            )
+            statuses = {str(row[0]): int(row[1]) for row in await cursor.fetchall()}
+            cursor = await db.execute(
+                """
+                SELECT COUNT(*)
+                FROM DailyQuizSessions
+                WHERE telegram_chat_id = ?
+                """,
+                (CHAT_ID,),
+            )
+            session_count = int((await cursor.fetchone())[0])
+        self.assertEqual(statuses, {"sent": 1, "skipped": 1})
+        self.assertEqual(session_count, 1)
+
     async def test_pin_failure_does_not_skip_quiz(self):
         await self.allow_active_group()
         await self.repo.ensure_schedule(

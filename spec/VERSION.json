@@ -1,6 +1,6 @@
 {
-  "version": "0.10.0",
-  "released_at": "2026-05-17",
+  "version": "0.11.0",
+  "released_at": "2026-05-23",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
   "supersedes": [
@@ -287,6 +287,26 @@
       "scope": "policies",
       "type": "update",
       "description": "Specified best-effort pinning for active quiz messages and unpinning on quiz close."
+    },
+    {
+      "scope": "api",
+      "type": "update",
+      "description": "Expanded /victorinavotetime accepted voting window from 1..60 minutes to 1..300 minutes."
+    },
+    {
+      "scope": "schemas",
+      "type": "update",
+      "description": "Expanded GroupControlProfile.daily_quiz_vote_time_minutes maximum from 60 to 300."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified visual media handling: normal group media is ignored, while media sent as a direct reply to the bot receives a deterministic donation prompt."
+    },
+    {
+      "scope": "api",
+      "type": "update",
+      "description": "Documented the visible reply used for visual media sent as a direct reply to the bot."
     }
   ],
   "semver_policy": {

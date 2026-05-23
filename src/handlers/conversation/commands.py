@@ -908,19 +908,19 @@ async def cmd_set_victorina_vote_time(message: Message, bot: Bot) -> None:
     parts = payload.split()
     if len(parts) != 1:
         await message.answer(
-            "Используйте `/victorinavotetime 10`, число минут от 1 до 60."
+            "Используйте `/victorinavotetime 10`, число минут от 1 до 300."
         )
         return
     try:
         vote_time_minutes = int(parts[0])
     except ValueError:
         await message.answer(
-            "Используйте `/victorinavotetime 10`, число минут от 1 до 60."
+            "Используйте `/victorinavotetime 10`, число минут от 1 до 300."
         )
         return
-    if not 1 <= vote_time_minutes <= 60:
+    if not 1 <= vote_time_minutes <= 300:
         await message.answer(
-            "Используйте `/victorinavotetime 10`, число минут от 1 до 60."
+            "Используйте `/victorinavotetime 10`, число минут от 1 до 300."
         )
         return
 

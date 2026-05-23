@@ -157,6 +157,6 @@ class GroupControlProfile:
             raise ValueError("daily_quiz_vote_time_minutes must be an integer")
         if (
             self.daily_quiz_vote_time_minutes is not None
-            and not 1 <= self.daily_quiz_vote_time_minutes <= 60
+            and not 1 <= self.daily_quiz_vote_time_minutes <= 300
         ):
-            raise ValueError("daily_quiz_vote_time_minutes must be between 1 and 60")
+            raise ValueError("daily_quiz_vote_time_minutes must be between 1 and 300")

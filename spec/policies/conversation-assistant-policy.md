@@ -20,6 +20,14 @@ When the user asks the assistant to judge or describe visual media, the
 assistant must state that it cannot see the image or visual media in chat and
 ask the user to describe the relevant content in text.
 
+Visual media sent as a normal group message is ignored by the conversation
+assistant and must not receive a visible assistant reply only because media is
+attached.
+
+Visual media sent as a direct reply to a message authored by the bot receives
+this deterministic visible reply instead of a model-generated response:
+`Если хочешь, чтобы я распознавал твои изображения, можно задонатить на эту привелегию`
+
 Captions, surrounding chat text, reactions, usernames, and file metadata may be
 used as text context, but they must not be treated as evidence of the visual
 media contents.

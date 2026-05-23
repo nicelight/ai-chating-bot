@@ -250,7 +250,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         send_chunks.assert_not_awaited()
         update_counter.assert_not_awaited()
 
-    async def test_attached_visual_media_direct_reply_gets_deterministic_refusal(self):
+    async def test_attached_visual_media_direct_reply_gets_donation_prompt(self):
         bot = FakeBot()
         state = FakeState()
         message = make_direct_reply_message(text="", photo=[object()])
@@ -277,7 +277,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         send_chunks.assert_awaited_once_with(
             bot,
             CHAT_ID,
-            messages.VISUAL_MEDIA_NOT_VISIBLE_REPLY,
+            messages.VISUAL_MEDIA_DIRECT_REPLY,
             reply_to_message_id=55,
         )
 
@@ -590,7 +590,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         send_chunks.assert_not_awaited()
         update_counter.assert_not_awaited()
 
-    async def test_attached_visual_media_group_message_gets_deterministic_refusal(self):
+    async def test_attached_visual_media_group_message_is_ignored(self):
         bot = FakeBot()
         state = FakeState()
         message = make_group_text_message(message_id=93, photo=[object()])
@@ -615,12 +615,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         spam_review.assert_not_awaited()
         record_call.assert_not_awaited()
         request_llm.assert_not_awaited()
-        send_chunks.assert_awaited_once_with(
-            bot,
-            CHAT_ID,
-            messages.VISUAL_MEDIA_NOT_VISIBLE_REPLY,
-            reply_to_message_id=93,
-        )
+        send_chunks.assert_not_awaited()
 
     async def test_group_reply_thumbs_up_confirms_reputation_and_stops_flow(self):
         bot = FakeBot()

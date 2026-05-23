@@ -82,7 +82,7 @@ L1.2 extends the conversation assistant Telegram message contract with a partici
 
 L1.3 adds `/report` as a manual anti-spam escalation command. `/report` starts the standard spam vote session for the replied-to message. The report initiator's vote is not counted automatically; the initiator may vote later through the same inline voting buttons as other eligible participants.
 
-The conversation assistant is a text-only Telegram participant. It must not claim visual access to images, stickers, GIFs, videos, or other visual media, and must ask the user to describe visual media in text when asked to judge or describe it.
+The conversation assistant is a text-only Telegram participant. It must not claim visual access to images, stickers, GIFs, videos, or other visual media, and must ask the user to describe visual media in text when asked to judge or describe it. Visual media sent as a normal group message is ignored. Visual media sent as a direct reply to a bot-authored message receives the deterministic reply `Если хочешь, чтобы я распознавал твои изображения, можно задонатить на эту привелегию`.
 
 ## Policy Decision
 
@@ -144,7 +144,7 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - `/raiting` displays the top 30 group-local karma participants and the caller's own karma in the current group.
 - `/raiting` also displays each listed participant's group-local knowledge crumbs next to karma, and displays the caller's own group-local knowledge crumbs.
 - The daily quiz runs once per UTC day per allowed group with conversation mode active. Its send time is randomly planned and stored for the day. Voting lasts 10 minutes.
-- Admins may use `/victorina on|off` to enable or disable the scheduled daily quiz; `/victorina` without an argument toggles the current state. Admins may use `/ask` to start one quiz immediately. Admins may use `/victorinathematic <text>` to set the group thematic hint used for scheduled and manual quiz generation; without text it shows the current hint. Admins may use `/victorinavotetime <minutes>` to set a 1..60 minute group voting window; without minutes it shows the current value.
+- Admins may use `/victorina on|off` to enable or disable the scheduled daily quiz; `/victorina` without an argument toggles the current state. Admins may use `/ask` to start one quiz immediately. Admins may use `/victorinathematic <text>` to set the group thematic hint used for scheduled and manual quiz generation; without text it shows the current hint. Admins may use `/victorinavotetime <minutes>` to set a 1..300 minute group voting window; without minutes it shows the current value.
 - Quiz questions have 5 answer options and exactly one correct answer. If no thematic hint is set, the question may be about any subject. When the quiz closes, the bot publishes the correct answer, the knowledge crumb text, and the usernames or display names of correct voters.
 - A quiz participant may vote once while the quiz is active. Re-voting or changing the selected answer is rejected.
 - If the bot has Telegram pin permissions in the group, it pins the active quiz message and attempts to unpin it when the quiz closes. Pin/unpin failures do not fail the quiz.
