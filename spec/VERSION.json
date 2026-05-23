@@ -310,6 +310,11 @@
     },
     {
       "scope": "api",
+      "type": "update",
+      "description": "Updated the visual-media direct-reply donation prompt to include @ustoelectro as the contact."
+    },
+    {
+      "scope": "api",
       "type": "add",
       "description": "Added admin /victorinapin command for controlling active quiz message pinning."
     },

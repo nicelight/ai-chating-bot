@@ -274,6 +274,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         spam_review.assert_not_awaited()
         record_call.assert_not_awaited()
         request_llm.assert_not_awaited()
+        self.assertIn("@ustoelectro", messages.VISUAL_MEDIA_DIRECT_REPLY)
         send_chunks.assert_awaited_once_with(
             bot,
             CHAT_ID,

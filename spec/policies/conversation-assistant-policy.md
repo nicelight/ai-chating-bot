@@ -26,7 +26,7 @@ attached.
 
 Visual media sent as a direct reply to a message authored by the bot receives
 this deterministic visible reply instead of a model-generated response:
-`Если хочешь, чтобы я распознавал твои изображения, можно задонатить на эту привелегию`
+`Если хочешь, чтобы я распознавал твои изображения, можно задонатить на эту привелегию. За вопросами к @ustoelectro`
 
 Captions, surrounding chat text, reactions, usernames, and file metadata may be
 used as text context, but they must not be treated as evidence of the visual

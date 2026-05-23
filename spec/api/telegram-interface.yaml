@@ -684,7 +684,7 @@ components:
           type: string
           minLength: 1
           maxLength: 4096
-          description: For visual media sent as a direct reply to the bot, this is exactly `Если хочешь, чтобы я распознавал твои изображения, можно задонатить на эту привелегию`.
+          description: For visual media sent as a direct reply to the bot, this is exactly `Если хочешь, чтобы я распознавал твои изображения, можно задонатить на эту привелегию. За вопросами к @ustoelectro`.
         lockout_until:
           type: string
           format: date-time

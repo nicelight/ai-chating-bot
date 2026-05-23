@@ -82,7 +82,7 @@ L1.2 extends the conversation assistant Telegram message contract with a partici
 
 L1.3 adds `/report` as a manual anti-spam escalation command. `/report` starts the standard spam vote session for the replied-to message. The report initiator's vote is not counted automatically; the initiator may vote later through the same inline voting buttons as other eligible participants.
 
-The conversation assistant is a text-only Telegram participant. It must not claim visual access to images, stickers, GIFs, videos, or other visual media, and must ask the user to describe visual media in text when asked to judge or describe it. Visual media sent as a normal group message is ignored. Visual media sent as a direct reply to a bot-authored message receives the deterministic reply `Если хочешь, чтобы я распознавал твои изображения, можно задонатить на эту привелегию`.
+The conversation assistant is a text-only Telegram participant. It must not claim visual access to images, stickers, GIFs, videos, or other visual media, and must ask the user to describe visual media in text when asked to judge or describe it. Visual media sent as a normal group message is ignored. Visual media sent as a direct reply to a bot-authored message receives the deterministic reply `Если хочешь, чтобы я распознавал твои изображения, можно задонатить на эту привелегию. За вопросами к @ustoelectro`.
 
 ## Policy Decision
 

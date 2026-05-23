@@ -89,7 +89,7 @@ REDIRECT_REPLY_MESSAGE_TEMPLATE = (
 CAP_NO_REDIRECT_REPLY_MESSAGE = "об этом можем поговорить завтра"
 VISUAL_MEDIA_DIRECT_REPLY = (
     "Если хочешь, чтобы я распознавал твои изображения, "
-    "можно задонатить на эту привелегию"
+    "можно задонатить на эту привелегию. За вопросами к @ustoelectro"
 )
 
 
