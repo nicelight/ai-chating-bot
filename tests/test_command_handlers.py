@@ -98,6 +98,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                 "/victorina",
                 "/victorinathematic",
                 "/victorinavotetime",
+                "/victorinapin",
                 "/startconv",
                 "/stopconv",
                 "/role",
@@ -142,6 +143,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
             "/victorina",
             "/victorinathematic",
             "/victorinavotetime",
+            "/victorinapin",
             "/statusconv",
             "/help",
             "/about",
@@ -182,6 +184,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
         self.assertIn("/victorina on", message.answers[0])
         self.assertIn("/victorinathematic [текст]", message.answers[0])
         self.assertIn("/victorinavotetime [минуты]", message.answers[0])
+        self.assertIn("/victorinapin [on|off]", message.answers[0])
 
     async def test_about_is_public(self):
         message = FakeMessage("/about", chat_type="private")
@@ -327,7 +330,8 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                 return_value=SimpleNamespace(
                     get_group_quiz_settings=AsyncMock(
                         return_value=(False, "power supplies", 12)
-                    )
+                    ),
+                    get_group_quiz_pin_enabled=AsyncMock(return_value=False),
                 ),
             ),
             patch.object(commands, "is_user_admin", AsyncMock()) as is_user_admin,
@@ -352,6 +356,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                     "Victorina: off\n"
                     "Victorina thematic: power supplies\n"
                     "Victorina vote time: 12 minutes\n"
+                    "Victorina pin: off\n"
                     "Rules URL: https://t.me/group/123\n"
                     "Vote for ban level: 20%.\n"
                     "Auto-ban level: 80%.\n"
@@ -1377,6 +1382,53 @@ class QuizAdminCommandTests(AllowedClientGroupTestCase):
         self.assertEqual(
             invalid.answers,
             ["Используйте `/victorinavotetime 10`, число минут от 1 до 300."],
+        )
+        self.assertEqual(non_admin.answers, [ADMIN_ONLY_MESSAGE])
+
+    async def test_victorinapin_sets_and_shows_current_value(self):
+        show_message = FakeMessage("/victorinapin")
+        set_message = FakeMessage("/victorinapin off")
+        quiz_repo = SimpleNamespace(
+            get_group_quiz_pin_enabled=AsyncMock(return_value=True),
+            set_group_quiz_pin_enabled=AsyncMock(),
+        )
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_pin(show_message, object())
+            await commands.cmd_set_victorina_pin(set_message, object())
+
+        quiz_repo.set_group_quiz_pin_enabled.assert_awaited_once_with(
+            group_id=GROUP_ID,
+            enabled=False,
+        )
+        self.assertEqual(show_message.answers, ["Закрепление викторины: on."])
+        self.assertEqual(set_message.answers, ["Закрепление викторины выключено."])
+
+    async def test_victorinapin_rejects_invalid_value_and_non_admin(self):
+        invalid = FakeMessage("/victorinapin maybe")
+        non_admin = FakeMessage("/victorinapin on")
+        quiz_repo = SimpleNamespace(set_group_quiz_pin_enabled=AsyncMock())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_pin(invalid, object())
+
+        with (
+            patch.object(commands, "is_user_admin", AsyncMock(return_value=False)),
+            patch.object(commands, "DailyQuizRepository", return_value=quiz_repo),
+        ):
+            await commands.cmd_set_victorina_pin(non_admin, object())
+
+        quiz_repo.set_group_quiz_pin_enabled.assert_not_called()
+        self.assertEqual(
+            invalid.answers,
+            ["Используйте `/victorinapin on` или `/victorinapin off`."],
         )
         self.assertEqual(non_admin.answers, [ADMIN_ONLY_MESSAGE])
 

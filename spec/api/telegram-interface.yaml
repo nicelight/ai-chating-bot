@@ -492,6 +492,7 @@ components:
             - ask
             - victorinathematic
             - victorinavotetime
+            - victorinapin
         telegram_chat_id:
           type: integer
         actor:
@@ -518,6 +519,8 @@ components:
             thematic hint, or a text value up to 512 characters to update it.
             For /victorinavotetime this may be absent to show the current
             voting window, or a whole minute value from 1 to 300 to update it.
+            For /victorinapin this may be absent to show the current quiz
+            pinning setting, or exactly `on` or `off`.
             /ask ignores argument_text and starts one quiz immediately.
         reply_target:
           $ref: "#/components/schemas/KarmaAdjustmentTarget"
@@ -575,9 +578,9 @@ components:
             without a public ban report.
             For /mute with a karma penalty, this includes the muted day count
             and updated participant rating.
-            For /victorina, /victorinathematic, and /victorinavotetime, this is
-            the admin confirmation or current setting. /ask may produce the quiz
-            message itself and no extra confirmation.
+            For /victorina, /victorinathematic, /victorinavotetime, and
+            /victorinapin, this is the admin confirmation or current setting.
+            /ask may produce the quiz message itself and no extra confirmation.
         group_control_profile:
           $ref: "../schemas/group-control-profile-core.json"
         conversation_session:

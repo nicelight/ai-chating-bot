@@ -127,6 +127,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         quiz_enabled=True,
         thematic=None,
         vote_time_minutes=None,
+        pin_enabled=True,
     ):
         async with aiosqlite.connect(self.db_path) as db:
             cursor = await db.execute(
@@ -141,11 +142,18 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
                     is_active,
                     daily_quiz_enabled,
                     daily_quiz_thematic,
-                    daily_quiz_vote_time_minutes
+                    daily_quiz_vote_time_minutes,
+                    daily_quiz_pin_enabled
                 )
-                VALUES (?, 1, ?, ?, ?)
+                VALUES (?, 1, ?, ?, ?, ?)
                 """,
-                (group_id, 1 if quiz_enabled else 0, thematic, vote_time_minutes),
+                (
+                    group_id,
+                    1 if quiz_enabled else 0,
+                    thematic,
+                    vote_time_minutes,
+                    1 if pin_enabled else 0,
+                ),
             )
             await db.execute(
                 """
@@ -297,6 +305,28 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         )
         bot = FakeBot()
         bot.pin_error = RuntimeError("not enough rights")
+
+        await run_daily_quiz_once(
+            bot,
+            repository=self.repo,
+            question_generator=AsyncMock(return_value=quiz_question()),
+            now=NOW,
+        )
+
+        self.assertEqual(len(bot.sent_messages), 1)
+        self.assertEqual(bot.pinned_messages, [])
+        session = await self.repo.get_session(quiz_session_key(CHAT_ID, 701))
+        self.assertIsNotNone(session)
+
+    async def test_pin_disabled_does_not_pin_quiz(self):
+        await self.allow_active_group(pin_enabled=False)
+        await self.repo.ensure_schedule(
+            telegram_chat_id=CHAT_ID,
+            quiz_date=NOW.date().isoformat(),
+            scheduled_at=NOW,
+            created_at=NOW,
+        )
+        bot = FakeBot()
 
         await run_daily_quiz_once(
             bot,

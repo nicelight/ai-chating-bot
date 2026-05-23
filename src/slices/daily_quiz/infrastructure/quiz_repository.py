@@ -82,6 +82,27 @@ class DailyQuizRepository:
         vote_time = _coerce_vote_time_minutes(row[2])
         return bool(int(row[0])), thematic, vote_time
 
+    async def get_group_quiz_pin_enabled(self, telegram_chat_id: int) -> bool:
+        try:
+            async with aiosqlite.connect(self.database_path) as db:
+                cursor = await db.execute(
+                    """
+                    SELECT COALESCE(s.daily_quiz_pin_enabled, 1)
+                    FROM Groups g
+                    JOIN AiConversationSettings s ON s.group_id = g.id
+                    WHERE g.telegram_chat_id = ?
+                    """,
+                    (telegram_chat_id,),
+                )
+                row = await cursor.fetchone()
+        except aiosqlite.OperationalError as exc:
+            if "no such table" in str(exc) or "no such column" in str(exc):
+                return True
+            raise
+        if row is None:
+            return True
+        return bool(int(row[0]))
+
     async def set_group_quiz_enabled(
         self,
         *,
@@ -138,6 +159,24 @@ class DailyQuizRepository:
                     daily_quiz_vote_time_minutes = excluded.daily_quiz_vote_time_minutes
                 """,
                 (group_id, vote_time),
+            )
+            await db.commit()
+
+    async def set_group_quiz_pin_enabled(
+        self,
+        *,
+        group_id: int,
+        enabled: bool,
+    ) -> None:
+        async with aiosqlite.connect(self.database_path) as db:
+            await db.execute(
+                """
+                INSERT INTO AiConversationSettings (group_id, daily_quiz_pin_enabled)
+                VALUES (?, ?)
+                ON CONFLICT(group_id) DO UPDATE SET
+                    daily_quiz_pin_enabled = excluded.daily_quiz_pin_enabled
+                """,
+                (group_id, 1 if enabled else 0),
             )
             await db.commit()
 

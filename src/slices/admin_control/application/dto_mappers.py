@@ -99,6 +99,10 @@ def group_control_profile_from_current_settings(
             _read(settings, "daily_quiz_vote_time_minutes"),
             "daily_quiz_vote_time_minutes",
         ),
+        daily_quiz_pin_enabled=_optional_bool(
+            _read(settings, "daily_quiz_pin_enabled", True),
+            "daily_quiz_pin_enabled",
+        ),
     )
 
 

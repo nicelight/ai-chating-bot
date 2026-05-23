@@ -48,6 +48,9 @@ async def run_daily_quiz_once(
             _enabled, thematic, vote_time_minutes = await repo.get_group_quiz_settings(
                 claimed_schedule.telegram_chat_id
             )
+            pin_enabled = await repo.get_group_quiz_pin_enabled(
+                claimed_schedule.telegram_chat_id
+            )
             question = await question_generator(
                 group_name=str(claimed_schedule.telegram_chat_id),
                 thematic=thematic,
@@ -59,6 +62,7 @@ async def run_daily_quiz_once(
                 schedule_id=claimed_schedule.id,
                 question=question,
                 vote_time_minutes=vote_time_minutes,
+                pin_enabled=pin_enabled,
                 now=current_time,
             )
         except Exception:
@@ -104,6 +108,7 @@ async def send_daily_quiz_now(
     _enabled, thematic, vote_time_minutes = await repo.get_group_quiz_settings(
         telegram_chat_id
     )
+    pin_enabled = await repo.get_group_quiz_pin_enabled(telegram_chat_id)
     question = await question_generator(
         group_name=str(telegram_chat_id),
         thematic=thematic,
@@ -114,6 +119,7 @@ async def send_daily_quiz_now(
         telegram_chat_id=telegram_chat_id,
         question=question,
         vote_time_minutes=vote_time_minutes,
+        pin_enabled=pin_enabled,
         now=current_time,
     )
 
@@ -153,6 +159,7 @@ async def _send_scheduled_quiz(
     schedule_id: int,
     question: DailyQuizQuestion,
     vote_time_minutes: int,
+    pin_enabled: bool,
     now: datetime,
 ) -> None:
     session = await _publish_quiz(
@@ -161,6 +168,7 @@ async def _send_scheduled_quiz(
         telegram_chat_id=telegram_chat_id,
         question=question,
         vote_time_minutes=vote_time_minutes,
+        pin_enabled=pin_enabled,
         now=now,
     )
     await repo.mark_schedule_sent(schedule_id, quiz_message_id=session.quiz_message_id)
@@ -173,6 +181,7 @@ async def _publish_quiz(
     telegram_chat_id: int,
     question: DailyQuizQuestion,
     vote_time_minutes: int,
+    pin_enabled: bool,
     now: datetime,
 ) -> DailyQuizSession:
     text = _format_quiz_message(question, vote_time_minutes=vote_time_minutes)
@@ -184,11 +193,12 @@ async def _publish_quiz(
         message_id=quiz_message_id,
         reply_markup=create_quiz_keyboard(session_key, len(question.options)),
     )
-    await _pin_quiz_message(
-        bot,
-        telegram_chat_id=telegram_chat_id,
-        quiz_message_id=quiz_message_id,
-    )
+    if pin_enabled:
+        await _pin_quiz_message(
+            bot,
+            telegram_chat_id=telegram_chat_id,
+            quiz_message_id=quiz_message_id,
+        )
     return await repo.create_session(
         session_key=session_key,
         telegram_chat_id=telegram_chat_id,

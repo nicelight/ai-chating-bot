@@ -655,6 +655,7 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "daily_quiz_enabled",
                 "daily_quiz_thematic",
                 "daily_quiz_vote_time_minutes",
+                "daily_quiz_pin_enabled",
             }.issubset(settings_columns)
         )
 

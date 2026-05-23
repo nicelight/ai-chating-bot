@@ -116,12 +116,14 @@ class GroupControlProfileValidationTests(unittest.TestCase):
             redirection_group="@Group_Name_123",
             moderation_censure_enabled=False,
             daily_quiz_vote_time_minutes=300,
+            daily_quiz_pin_enabled=False,
         )
 
         self.assertEqual(profile.replies_cap, 20)
         self.assertEqual(profile.redirection_group, "@Group_Name_123")
         self.assertIs(profile.moderation_censure_enabled, False)
         self.assertEqual(profile.daily_quiz_vote_time_minutes, 300)
+        self.assertIs(profile.daily_quiz_pin_enabled, False)
 
     def test_rejects_invalid_replies_cap(self):
         for replies_cap in (1, 21):
@@ -146,6 +148,12 @@ class GroupControlProfileValidationTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     make_group_control_profile(daily_quiz_vote_time_minutes=value)
+
+    def test_rejects_invalid_daily_quiz_pin_enabled(self):
+        for value in ("on", 1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    make_group_control_profile(daily_quiz_pin_enabled=value)
 
     def test_rejects_invalid_id(self):
         for profile_id in ("", "bad id", "a" * 129):

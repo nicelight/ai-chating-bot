@@ -77,6 +77,7 @@ class GroupControlProfile:
     daily_quiz_enabled: bool | None = None
     daily_quiz_thematic: str | None = None
     daily_quiz_vote_time_minutes: int | None = None
+    daily_quiz_pin_enabled: bool | None = None
 
     def __post_init__(self) -> None:
         validate_identifier("id", self.id, max_length=128)
@@ -160,3 +161,8 @@ class GroupControlProfile:
             and not 1 <= self.daily_quiz_vote_time_minutes <= 300
         ):
             raise ValueError("daily_quiz_vote_time_minutes must be between 1 and 300")
+        if (
+            self.daily_quiz_pin_enabled is not None
+            and type(self.daily_quiz_pin_enabled) is not bool
+        ):
+            raise ValueError("daily_quiz_pin_enabled must be a boolean")

@@ -166,6 +166,10 @@
       "minimum": 1,
       "maximum": 300,
       "description": "Configured voting window for quiz sessions in minutes. Absence means the runtime default is used."
+    },
+    "daily_quiz_pin_enabled": {
+      "type": "boolean",
+      "description": "Whether active quiz messages should be pinned after publishing. Absence means enabled for backward compatibility."
     }
   }
 }

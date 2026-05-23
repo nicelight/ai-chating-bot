@@ -307,6 +307,21 @@
       "scope": "api",
       "type": "update",
       "description": "Documented the visible reply used for visual media sent as a direct reply to the bot."
+    },
+    {
+      "scope": "api",
+      "type": "add",
+      "description": "Added admin /victorinapin command for controlling active quiz message pinning."
+    },
+    {
+      "scope": "schemas",
+      "type": "update",
+      "description": "Extended GroupControlProfile with daily_quiz_pin_enabled."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Specified that quiz pinning is group-configurable and defaults to enabled."
     }
   ],
   "semver_policy": {

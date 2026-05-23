@@ -21,6 +21,11 @@ Group admins may set the voting window with `/victorinavotetime <minutes>`.
 The value is stored per group and must be an integer from 1 to 300. If the
 command has no argument, the bot replies with the current voting window.
 
+Group admins may enable or disable pinning active quiz messages with
+`/victorinapin on|off`. If the command has no argument, the bot replies with
+the current pinning setting. Absence of the setting means active quiz messages
+are pinned for backward compatibility.
+
 Each eligible group gets at most one quiz per UTC calendar day. The bot plans
 the send time when the daily background job first sees that day for the group.
 The planned time is random within the remaining part of that day and is stored
@@ -57,9 +62,11 @@ configured group voting window to vote. A participant may select exactly one
 answer while the quiz is active; changing or replacing the stored answer is not
 allowed.
 
-If the bot has permission to pin messages in the group, it pins the active quiz
-message after publishing it. Missing pin permissions or Telegram pin failures
-must not prevent the quiz from running.
+When quiz pinning is enabled and the bot has permission to pin messages in the
+group, it pins the active quiz message after publishing it. When quiz pinning
+is disabled, publishing the quiz must not attempt to pin the message. Missing
+pin permissions or Telegram pin failures must not prevent the quiz from
+running.
 
 After the configured voting window, the bot closes the quiz, removes the active
 voting keyboard, publishes the correct answer, the knowledge crumb text, and

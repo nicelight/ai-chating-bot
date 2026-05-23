@@ -516,14 +516,19 @@ async def cmd_status_conversation(message: Message) -> None:
     redirection_group_display = settings["redirection_group"] or "not configured"
     ban_report_display = "on" if settings["auto_ban_report_enabled"] else "off"
     censure_display = "on" if settings.get("moderation_censure_enabled", True) else "off"
+    quiz_repository = DailyQuizRepository()
     (
         quiz_enabled,
         quiz_thematic,
         quiz_vote_time_minutes,
-    ) = await DailyQuizRepository().get_group_quiz_settings(
+    ) = await quiz_repository.get_group_quiz_settings(
+        message.chat.id
+    )
+    quiz_pin_enabled = await quiz_repository.get_group_quiz_pin_enabled(
         message.chat.id
     )
     quiz_display = "on" if quiz_enabled else "off"
+    quiz_pin_display = "on" if quiz_pin_enabled else "off"
     quiz_thematic_display = quiz_thematic or "not configured"
     rules_url_display = settings.get("moderation_rules_message_url") or "not configured"
     vote_threshold_display = _threshold_percent(_settings_vote_threshold(settings))
@@ -541,6 +546,7 @@ async def cmd_status_conversation(message: Message) -> None:
             f"Victorina: {quiz_display}\n"
             f"Victorina thematic: {quiz_thematic_display}\n"
             f"Victorina vote time: {quiz_vote_time_minutes} minutes\n"
+            f"Victorina pin: {quiz_pin_display}\n"
             f"Rules URL: {rules_url_display}\n"
             f"Vote for ban level: {vote_threshold_display}%.\n"
             f"Auto-ban level: {auto_ban_threshold_display}%.\n"
@@ -934,6 +940,44 @@ async def cmd_set_victorina_vote_time(message: Message, bot: Bot) -> None:
     )
 
 
+@router.message(Command("victorinapin"))
+async def cmd_set_victorina_pin(message: Message, bot: Bot) -> None:
+    """Show or update active quiz message pinning."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+
+    repository = DailyQuizRepository()
+    payload = _command_payload(message.text)
+    if not payload:
+        pin_enabled = await repository.get_group_quiz_pin_enabled(message.chat.id)
+        await message.answer(
+            f"Закрепление викторины: {'on' if pin_enabled else 'off'}."
+        )
+        return
+
+    parts = payload.split()
+    if len(parts) != 1 or parts[0].lower() not in {"on", "off"}:
+        await message.answer("Используйте `/victorinapin on` или `/victorinapin off`.")
+        return
+
+    pin_enabled = parts[0].lower() == "on"
+    group_id = await get_or_create_group(message.chat.id)
+    await repository.set_group_quiz_pin_enabled(
+        group_id=group_id,
+        enabled=pin_enabled,
+    )
+    await message.answer(
+        f"Закрепление викторины {'включено' if pin_enabled else 'выключено'}."
+    )
+
+
 @router.message(Command("repliescap"))
 async def cmd_set_replies_cap(message: Message, bot: Bot) -> None:
     """Configure per-user assistant-call cap before redirect/fallback appears."""
@@ -1241,6 +1285,7 @@ async def cmd_help(message: Message) -> None:
             "/victorina, /victorina on или /victorina off - переключить ежедневную викторину.\n"
             "/victorinathematic [текст] - задать или посмотреть тематику вопросов викторины.\n"
             "/victorinavotetime [минуты] - задать или посмотреть время голосования викторины.\n"
+            "/victorinapin [on|off] - включить или выключить закрепление викторины.\n"
             "/startconv - включить разговорный режим.\n"
             "/stopconv - выключить разговорный режим.\n"
             "/role <текст> - задать роль и стиль бота.\n"
