@@ -152,7 +152,9 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - Admins may use `/mute` as a reply to a normal user-authored message. `/mute` without an argument means a 1-day mute with no karma change. `/mute Nh` mutes for `N` hours and `/mute Nd` mutes for `N` days, where `N` is a positive integer. Mutes longer than 1 day decrement the target user's group-local karma by the number of muted days, calculated as the ceiling of the total duration in days.
 - Anti-farming is intentionally out of scope except self-reaction rejection, actor-karma reaction gates, admin reaction weights, idempotency for one processed reply event, one processed reaction signal per actor/message/reaction kind, and one processed `/carma` command message.
 - Anti-spam is active only in groups where `/startconv` has enabled conversation mode.
-- Telegram admins and bots are excluded from anti-spam checks.
+- Telegram admins are excluded from anti-spam checks; Telegram bot accounts
+  that author normal group messages are checked for spam under the same rules
+  as ordinary user accounts.
 - Users with group-local karma `<= 0` have every message checked by the cheap spam classifier unless the trusted member skip applies.
 - Users with group-local karma `> 0` are checked only when deterministic high-risk signals fire unless the trusted member skip applies.
 - Trusted member skip fully skips spam review when `GroupMemberState.message_count > 5`, `now - GroupMemberState.first_seen_at > 3 days`, and `GroupMemberState.was_seen_in_spam == false`.

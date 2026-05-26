@@ -66,7 +66,9 @@ The spec-layer now also covers a first safety and reputation expansion: group-lo
 - The assistant-call cap applies to both direct replies to the bot and messages that invoke the literal assistant name trigger.
 - Captions and surrounding chat text may be used as text context, but they are not evidence of visual-media contents.
 - Participant karma is group-local by `(telegram_chat_id, telegram_user_id)` and stored in `GroupMemberState`.
-- Telegram admins and bots are excluded from anti-spam checks.
+- Telegram admins are excluded from anti-spam checks; Telegram bot accounts
+  that author normal group messages are checked for spam under the same rules
+  as ordinary user accounts.
 - Permanent Telegram `banChatMember` is the intended severe action for confirmed spam.
 - Telegram admins and bots are excluded from profanity moderation actions.
 - Profanity moderation uses Telegram `restrictChatMember` for a 24-hour mute and does not delete the original message.

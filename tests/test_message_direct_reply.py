@@ -222,7 +222,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         update_counter.assert_not_awaited()
         self.assertEqual(state.storage.get_chat_data(bot, CHAT_ID), {})
 
-    async def test_bot_authored_direct_reply_is_ignored(self):
+    async def test_bot_authored_direct_reply_is_reviewed_for_spam(self):
         bot = FakeBot()
         state = FakeState()
         message = make_direct_reply_message(is_bot=True)
@@ -234,8 +234,18 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "get_conversation_settings",
                 AsyncMock(return_value=active_settings()),
             ),
-            patch.object(messages, "process_reputation_signal", AsyncMock()) as reputation_signal,
-            patch.object(messages, "review_message_for_spam", AsyncMock()) as spam_review,
+            patch.object(messages, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(messages, "record_group_member_message", AsyncMock()) as record_member,
+            patch.object(
+                messages,
+                "process_reputation_signal",
+                AsyncMock(return_value=SimpleNamespace(processed=False)),
+            ) as reputation_signal,
+            patch.object(
+                messages,
+                "review_message_for_spam",
+                AsyncMock(return_value=spam_result(stopped=True)),
+            ) as spam_review,
             patch.object(messages, "record_assistant_call", AsyncMock()) as record_call,
             patch.object(messages, "_request_llm_response", AsyncMock()) as request_llm,
             patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
@@ -243,8 +253,9 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         ):
             await messages.handle_reply_to_bot(message, state, bot)
 
-        reputation_signal.assert_not_awaited()
-        spam_review.assert_not_awaited()
+        record_member.assert_awaited_once()
+        reputation_signal.assert_awaited_once()
+        spam_review.assert_awaited_once()
         record_call.assert_not_awaited()
         request_llm.assert_not_awaited()
         send_chunks.assert_not_awaited()
@@ -562,7 +573,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         record_call.assert_awaited_once()
         request_llm.assert_awaited_once()
 
-    async def test_bot_authored_name_trigger_is_ignored(self):
+    async def test_bot_authored_name_trigger_is_reviewed_for_spam(self):
         bot = FakeBot()
         state = FakeState()
         message = make_group_text_message(message_id=92, is_bot=True)
@@ -575,8 +586,18 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=active_settings()),
             ),
             patch.object(messages, "remember_telegram_user", AsyncMock()),
-            patch.object(messages, "process_reputation_signal", AsyncMock()) as reputation_signal,
-            patch.object(messages, "review_message_for_spam", AsyncMock()) as spam_review,
+            patch.object(messages, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(messages, "record_group_member_message", AsyncMock()) as record_member,
+            patch.object(
+                messages,
+                "process_reputation_signal",
+                AsyncMock(return_value=SimpleNamespace(processed=False)),
+            ) as reputation_signal,
+            patch.object(
+                messages,
+                "review_message_for_spam",
+                AsyncMock(return_value=spam_result(stopped=True)),
+            ) as spam_review,
             patch.object(messages, "record_assistant_call", AsyncMock()) as record_call,
             patch.object(messages, "_request_llm_response", AsyncMock()) as request_llm,
             patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
@@ -584,8 +605,9 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         ):
             await messages.handle_group_messages(message, state, bot)
 
-        reputation_signal.assert_not_awaited()
-        spam_review.assert_not_awaited()
+        record_member.assert_awaited_once()
+        reputation_signal.assert_awaited_once()
+        spam_review.assert_awaited_once()
         record_call.assert_not_awaited()
         request_llm.assert_not_awaited()
         send_chunks.assert_not_awaited()

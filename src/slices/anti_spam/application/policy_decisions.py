@@ -107,8 +107,6 @@ def evaluate_eligibility(input_data: AntiSpamDecisionInput) -> SpamReviewEligibi
         return _eligibility(input_data, "conversation_inactive", False, signals)
     if input_data.is_admin:
         return _eligibility(input_data, "admin_exempt", False, signals)
-    if input_data.is_bot:
-        return _eligibility(input_data, "bot_exempt", False, signals)
     if input_data.telegram_user_id is None:
         return _eligibility(input_data, "non_user_author_exempt", False, signals)
     if _trusted_member_skip_matches(input_data):

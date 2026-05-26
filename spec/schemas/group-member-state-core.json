@@ -4,7 +4,7 @@
   "title": "GroupMemberState",
   "type": "object",
   "x-compatibility": "backward",
-  "description": "Canonical group-local member state keyed by telegram_chat_id and telegram_user_id. This state owns current karma, message counters, spam/profanity markers, and member flags for one Telegram group.",
+  "description": "Canonical group-local member state keyed by telegram_chat_id and telegram_user_id. This state owns current karma, message counters, spam/profanity markers, and member flags for one Telegram group. Telegram bot accounts may have member state for anti-spam purposes.",
   "required": [
     "id",
     "member_state_key",
@@ -84,12 +84,12 @@
     "first_seen_at": {
       "type": "string",
       "format": "date-time",
-      "description": "First time this Telegram user was observed as a normal member in this group."
+      "description": "First time this Telegram account was observed as a normal member in this group."
     },
     "message_count": {
       "type": "integer",
       "minimum": 0,
-      "description": "Count of normal user-authored group messages observed for this member. The trusted spam-skip gate requires message_count > 5."
+      "description": "Count of normal group messages authored by this member account. The trusted spam-skip gate requires message_count > 5."
     },
     "was_seen_in_spam": {
       "type": "boolean",

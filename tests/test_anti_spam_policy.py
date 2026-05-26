@@ -103,7 +103,7 @@ class HighRiskSignalTests(unittest.TestCase):
 
 
 class EligibilityTests(unittest.TestCase):
-    def test_inactive_group_admin_bot_and_non_user_authors_are_skipped(self):
+    def test_inactive_group_admin_and_non_user_authors_are_skipped(self):
         cases = (
             (
                 AntiSpamDecisionInput(
@@ -133,18 +133,6 @@ class EligibilityTests(unittest.TestCase):
                 AntiSpamDecisionInput(
                     conversation_mode_active=True,
                     is_admin=False,
-                    is_bot=True,
-                    karma=0,
-                    message_text="https://example.com",
-                    observed_at=OBSERVED_AT,
-                    telegram_user_id=42,
-                ),
-                "bot_exempt",
-            ),
-            (
-                AntiSpamDecisionInput(
-                    conversation_mode_active=True,
-                    is_admin=False,
                     is_bot=False,
                     karma=0,
                     message_text="https://example.com",
@@ -160,6 +148,23 @@ class EligibilityTests(unittest.TestCase):
                 eligibility = evaluate_eligibility(input_data)
                 self.assertFalse(eligibility.checked)
                 self.assertEqual(eligibility.karma_gate, expected_gate)
+
+    def test_bot_authors_are_checked_like_user_authors(self):
+        eligibility = evaluate_eligibility(
+            AntiSpamDecisionInput(
+                conversation_mode_active=True,
+                is_admin=False,
+                is_bot=True,
+                karma=0,
+                message_text="https://example.com",
+                observed_at=OBSERVED_AT,
+                telegram_user_id=42,
+            )
+        )
+
+        self.assertTrue(eligibility.checked)
+        self.assertEqual(eligibility.karma_gate, "karma_non_positive")
+        self.assertEqual(eligibility.high_risk_signals, ("contains_url",))
 
     def test_non_positive_karma_checks_every_text_message(self):
         eligibility = evaluate_eligibility(

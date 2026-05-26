@@ -630,7 +630,6 @@ async def cmd_report(message: Message, bot: Bot) -> None:
         target_author is None
         or not isinstance(target_user_id, int)
         or target_user_id < 1
-        or getattr(target_author, "is_bot", False)
     ):
         await message.answer("На это сообщение нельзя пожаловаться.")
         return

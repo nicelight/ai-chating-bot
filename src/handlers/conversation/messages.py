@@ -140,15 +140,6 @@ def _is_no_reply_response(text: str) -> bool:
     return is_no_reply_response(text)
 
 
-def _is_ordinary_bot_message(message: Message) -> bool:
-    user = getattr(message, "from_user", None)
-    return bool(
-        user is not None
-        and getattr(user, "is_bot", False)
-        and getattr(message, "sender_chat", None) is None
-    )
-
-
 def _has_attached_visual_media(message: Message) -> bool:
     for attr in ("photo", "video", "animation", "sticker", "video_note"):
         if getattr(message, attr, None):
@@ -558,14 +549,6 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
         if not settings["is_active"]:
             return
 
-        if _is_ordinary_bot_message(message):
-            logger.info(
-                "Ignoring bot-authored direct reply chat_id=%s msg_id=%s",
-                message.chat.id,
-                message.message_id,
-            )
-            return
-
         if _has_attached_visual_media(message):
             await _reply_attached_visual_media_direct_reply(bot, message)
             return
@@ -893,14 +876,6 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
             and message.reply_to_message.from_user.id == bot.id
         ):
             logger.info("Direct reply detected; handled in dedicated handler chat_id=%s", message.chat.id)
-            return
-
-        if _is_ordinary_bot_message(message):
-            logger.info(
-                "Ignoring bot-authored group message chat_id=%s msg_id=%s",
-                message.chat.id,
-                message.message_id,
-            )
             return
 
         if _has_attached_visual_media(message):

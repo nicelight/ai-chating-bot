@@ -186,7 +186,7 @@
         "member_state_key": {
           "type": "string",
           "pattern": "^telegram-group:-?[0-9]+:user:[1-9][0-9]*:member-state$",
-          "description": "GroupMemberState business key for the normal Telegram user author when one exists."
+          "description": "GroupMemberState business key for the normal Telegram account author when one exists."
         },
         "karma_at_review": {
           "type": "integer",
@@ -228,11 +228,10 @@
             "positive_karma_skipped",
             "trusted_member_skipped",
             "admin_exempt",
-            "bot_exempt",
             "non_user_author_exempt",
             "conversation_inactive"
           ],
-          "description": "Member/group-local spam-review gate. trusted_member_skipped means spam review was fully skipped because GroupMemberState has message_count > 5, first_seen_at older than 3 days, and was_seen_in_spam == false."
+          "description": "Member/group-local spam-review gate. Bot authors are represented by eligibility.is_bot but are not exempt from spam review. trusted_member_skipped means spam review was fully skipped because GroupMemberState has message_count > 5, first_seen_at older than 3 days, and was_seen_in_spam == false."
         },
         "member_first_seen_at": {
           "type": "string",

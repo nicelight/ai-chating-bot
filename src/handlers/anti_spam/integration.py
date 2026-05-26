@@ -819,7 +819,6 @@ async def record_group_member_message(
         not isinstance(chat_id, int)
         or not isinstance(user_id, int)
         or user_id < 1
-        or getattr(user, "is_bot", False)
         or getattr(message, "sender_chat", None) is not None
     ):
         return None
@@ -1162,7 +1161,6 @@ def _manual_report_target_user_id(message: Any) -> int | None:
     if (
         not isinstance(author_user_id, int)
         or author_user_id < 1
-        or bool(getattr(author, "is_bot", False))
     ):
         return None
     return author_user_id

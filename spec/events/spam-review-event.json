@@ -116,11 +116,10 @@
         "positive_karma_skipped",
         "trusted_member_skipped",
         "admin_exempt",
-        "bot_exempt",
         "non_user_author_exempt",
         "conversation_inactive"
       ],
-      "description": "Diagnostic member/group-local eligibility gate value used when deciding whether to run spam review. trusted_member_skipped means spam review was fully skipped because the author had message_count > 5, first_seen_at older than 3 days, and was_seen_in_spam == false in GroupMemberState."
+      "description": "Diagnostic member/group-local eligibility gate value used when deciding whether to run spam review. Bot authors are represented by eligibility.is_bot in SpamReview but are not exempt from spam review. trusted_member_skipped means spam review was fully skipped because the author had message_count > 5, first_seen_at older than 3 days, and was_seen_in_spam == false in GroupMemberState."
     },
     "high_risk_signals": {
       "type": "array",

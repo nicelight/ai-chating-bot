@@ -520,17 +520,12 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
             ["Ответьте командой /report на сообщение, которое нужно проверить."],
         )
 
-    async def test_report_rejects_bot_and_sender_chat_targets(self):
+    async def test_report_rejects_sender_chat_targets(self):
         cases = (
             SimpleNamespace(
                 message_id=55,
                 sender_chat=SimpleNamespace(id=GROUP_CHAT_ID),
                 from_user=None,
-            ),
-            SimpleNamespace(
-                message_id=55,
-                sender_chat=None,
-                from_user=SimpleNamespace(id=101, is_bot=True),
             ),
         )
         for replied in cases:
@@ -553,6 +548,30 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
 
                 start_vote.assert_not_called()
                 self.assertEqual(message.answers, ["На это сообщение нельзя пожаловаться."])
+
+    async def test_report_allows_bot_target(self):
+        replied = SimpleNamespace(
+            message_id=55,
+            sender_chat=None,
+            from_user=SimpleNamespace(id=101, is_bot=True),
+        )
+        message = FakeMessage("/report", reply_to_message=replied)
+        bot = SimpleNamespace()
+
+        with (
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"is_active": True}),
+            ),
+            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
+            patch.object(commands, "start_manual_report_vote_session", AsyncMock()) as start_vote,
+        ):
+            await commands.cmd_report(message, bot)
+
+        start_vote.assert_awaited_once_with(message, bot)
+        self.assertEqual(message.answers, [])
 
     async def test_report_rejects_admin_target(self):
         replied = SimpleNamespace(
@@ -731,7 +750,6 @@ class ReportCommandTests(AllowedClientGroupTestCase):
 
     async def test_report_rejects_ineligible_report_targets(self):
         cases = [
-            self.make_reply(is_bot=True),
             self.make_reply(sender_chat=SimpleNamespace(id=GROUP_CHAT_ID, title="Group")),
             SimpleNamespace(
                 message_id=55,
@@ -763,6 +781,30 @@ class ReportCommandTests(AllowedClientGroupTestCase):
 
                 start_vote.assert_not_called()
                 self.assertEqual(message.answers, ["На это сообщение нельзя пожаловаться."])
+
+    async def test_report_allows_bot_report_targets(self):
+        message = FakeMessage("/report", reply_to_message=self.make_reply(is_bot=True))
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+        )
+
+        with (
+            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
+            patch.object(
+                commands,
+                "get_conversation_settings",
+                AsyncMock(return_value={"is_active": True}),
+            ),
+            patch.object(
+                commands,
+                "start_manual_report_vote_session",
+                AsyncMock(),
+            ) as start_vote,
+        ):
+            await commands.cmd_report(message, bot)
+
+        start_vote.assert_awaited_once_with(message, bot)
+        self.assertEqual(message.answers, [])
 
     async def test_report_rejects_admin_targets(self):
         message = FakeMessage("/report", reply_to_message=self.make_reply())

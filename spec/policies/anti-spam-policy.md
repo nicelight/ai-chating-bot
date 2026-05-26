@@ -8,7 +8,13 @@ This policy defines cheap-model spam review, deterministic high-risk escalation,
 
 Anti-spam runs only in Telegram groups where conversation mode is active through `/startconv`.
 
-Telegram admins and bots are excluded from anti-spam checks.
+Telegram admins are excluded from anti-spam checks.
+
+Telegram bot accounts that author normal group messages are eligible for
+anti-spam checks and actions under the same karma, trusted-member, classifier,
+voting, delete, and ban rules as normal Telegram user accounts. The runtime
+must keep bot authorship visible in audit eligibility fields, but `is_bot` must
+not by itself skip spam review.
 
 Messages without a normal Telegram user author, such as anonymous admin messages or channel-style `sender_chat` posts, are not eligible for anti-spam actions in v1. They may be recorded as skipped with a non-user-author reason, but they must not start voting or trigger bans.
 
@@ -110,7 +116,7 @@ permissions.
 `GroupAnonymousBot` actor when an anonymous admin sends the command on behalf of
 the group. Other bot actors must be rejected as report initiators.
 
-`/report` may report only messages authored by normal Telegram users. Messages authored by Telegram admins, bots, anonymous admins, or channel-style group/sender_chat actors must be rejected and must not start voting.
+`/report` may report only messages authored by Telegram user accounts, including bot accounts. Messages authored by Telegram admins, anonymous admins, or channel-style group/sender_chat actors must be rejected and must not start voting.
 
 The report command does not run the cheap spam classifier and does not use or display a spam probability.
 

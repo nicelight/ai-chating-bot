@@ -931,6 +931,32 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Вероятность", warning)
         self.assertIn("vote_started", [event.get("outcome") for event in result.events])
 
+    async def test_manual_report_allows_bot_target(self):
+        target = make_message(text="bot-authored spam", is_bot=True)
+        report_message = make_message(
+            text="/report",
+            message_id=90,
+            author_id=7,
+            reply_to_message=target,
+        )
+        report_message.from_user = SimpleNamespace(
+            id=7,
+            full_name="Reporter User",
+            username="reporter",
+            is_bot=False,
+        )
+        vote_repo = FakeVoteRepository()
+
+        result = await start_manual_report_vote_session(
+            report_message,
+            FakeBot(),
+            vote_repository=vote_repo,
+            now=NOW,
+        )
+
+        self.assertEqual(len(vote_repo.sessions), 1)
+        self.assertEqual(result.vote_session.author.telegram_user_id, AUTHOR_ID)
+
     async def test_manual_report_from_group_anonymous_bot_names_group(self):
         target = make_message(text="normal user message")
         report_message = make_message(
@@ -1016,11 +1042,10 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 text="channel message",
                 sender_chat=SimpleNamespace(id=CHAT_ID, title="Group"),
             ),
-            make_message(text="bot message", is_bot=True),
             make_message(text="missing author"),
             make_message(text="invalid author", author_id=0),
         ]
-        cases[2].from_user = None
+        cases[1].from_user = None
 
         for target in cases:
             with self.subTest(target=target):
@@ -1136,29 +1161,41 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("spam_action_attempted", [event.get("event_type") for event in events])
         self.assertIn("failed_provider_error", [event.get("status") for event in events])
 
-    async def test_admins_and_bots_are_exempt_from_classifier(self):
-        for is_admin, is_bot, expected_gate in (
-            (True, False, "admin_exempt"),
-            (False, True, "bot_exempt"),
-        ):
-            with self.subTest(expected_gate=expected_gate):
-                classifier = AsyncMock(return_value=classifier_result(0.9))
-                review_repo = FakeReviewRepository()
+    async def test_admins_are_exempt_from_classifier(self):
+        classifier = AsyncMock(return_value=classifier_result(0.9))
 
-                result = await review_message_for_spam(
-                    make_message(text="spam text", is_bot=is_bot),
-                    FakeBot(),
-                    conversation_mode_active=True,
-                    reputation_repository=FakeReputationRepository(karma=0),
-                    review_repository=review_repo,
-                    classifier=classifier,
-                    is_admin=is_admin,
-                    now=NOW,
-                )
+        result = await review_message_for_spam(
+            make_message(text="spam text"),
+            FakeBot(),
+            conversation_mode_active=True,
+            reputation_repository=FakeReputationRepository(karma=0),
+            review_repository=FakeReviewRepository(),
+            classifier=classifier,
+            is_admin=True,
+            now=NOW,
+        )
 
-                classifier.assert_not_awaited()
-                self.assertEqual(result.review.verdict, "skipped")
-                self.assertEqual(result.review.eligibility.karma_gate, expected_gate)
+        classifier.assert_not_awaited()
+        self.assertEqual(result.review.verdict, "skipped")
+        self.assertEqual(result.review.eligibility.karma_gate, "admin_exempt")
+
+    async def test_bot_authors_are_classified_like_user_authors(self):
+        classifier = AsyncMock(return_value=classifier_result(0.1))
+
+        result = await review_message_for_spam(
+            make_message(text="spam text", is_bot=True),
+            FakeBot(),
+            conversation_mode_active=True,
+            reputation_repository=FakeReputationRepository(karma=0),
+            review_repository=FakeReviewRepository(),
+            classifier=classifier,
+            now=NOW,
+        )
+
+        classifier.assert_awaited_once()
+        self.assertEqual(result.review.verdict, "allow")
+        self.assertEqual(result.review.eligibility.karma_gate, "karma_non_positive")
+        self.assertTrue(result.review.eligibility.is_bot)
 
     async def test_positive_karma_ru_private_message_job_scam_is_classified(self):
         message = make_message(text="подработка 2700 в день, пишите в лс")
