@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
@@ -95,9 +96,9 @@ async def load_history_from_disk(
         bulk_register(restored_chat_ids)
 
 
-def _read_history_file(file_path: Path) -> list[dict[str, str]]:
+def _read_history_file(file_path: Path) -> list[dict[str, object]]:
     """Return validated entries from a JSONL file or raise ValueError when invalid."""
-    entries: list[dict[str, str]] = []
+    entries: list[dict[str, object]] = []
     with file_path.open("r", encoding="utf-8") as handle:
         for line_number, line in enumerate(handle, start=1):
             stripped = line.strip()
@@ -116,5 +117,20 @@ def _read_history_file(file_path: Path) -> list[dict[str, str]]:
             if not isinstance(role, str) or not isinstance(content, str):
                 raise ValueError(f"Missing or invalid role/content at line {line_number}")
 
-            entries.append({"role": role, "content": content})
+            entry: dict[str, object] = {"role": role, "content": content}
+            for field in ("message_id", "author_id"):
+                value = payload.get(field)
+                if type(value) is int:
+                    entry[field] = value
+            if isinstance(payload.get("raw_text"), str):
+                entry["raw_text"] = payload["raw_text"]
+            observed_at = payload.get("observed_at")
+            if isinstance(observed_at, str):
+                try:
+                    datetime.fromisoformat(observed_at)
+                except ValueError:
+                    pass
+                else:
+                    entry["observed_at"] = observed_at
+            entries.append(entry)
     return entries

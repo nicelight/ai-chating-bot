@@ -1,6 +1,6 @@
 {
-  "version": "0.11.0",
-  "released_at": "2026-05-23",
+  "version": "0.12.2",
+  "released_at": "2026-11-18",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
   "supersedes": [
@@ -8,6 +8,26 @@
   ],
   "conflict_policy": "When legacy/reference files under spec/docs/ or spec/contracts/ conflict with canonical artifacts indexed by spec/README.md, the canonical artifacts win.",
   "changes": [
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "User-authorized KISS recovery delegates process restarts to Docker, skips stale quiz schedules, and serializes spam-vote operations within the single bot process."
+    },
+    {
+      "scope": "policies",
+      "type": "update",
+      "description": "Clarified current activation checks for pending inactivity replies and scheduled quizzes, and recovery of quiz background iterations from transient SQLite busy/locked errors."
+    },
+    {
+      "scope": "integration",
+      "type": "update",
+      "description": "User-requested native OpenAI migration: gpt-6.2-sol for conversation, gpt-6-luna for anti-spam, independent model configuration, and openai audit provider with historical voidai compatibility."
+    },
+    {
+      "scope": "policies",
+      "type": "add",
+      "description": "Suspend only paid AI requests after provider billing/quota failure until process restart; preserve non-AI bot operation. No account reserve, hard spend limit, or automatic credit purchase is introduced."
+    },
     {
       "scope": "schemas",
       "type": "add",

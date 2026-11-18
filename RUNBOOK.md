@@ -1,7 +1,46 @@
 # Production Docker Runbook
 
-Хендофф по первому деплою, проверке, последующим обновлениям и аварийному
-откату Telegram-бота **Бригадир** на production-сервере.
+Деплой и эксплуатация Telegram-бота **Бригадир**.
+
+## 0. Production target
+
+| Поле | Значение |
+| --- | --- |
+| SSH | `ssh igorprod` (вход под `root`) |
+| Hostname | `dbmart-alma9-DSLR.com` |
+| Каталог приложения | `/opt/ai-chating-bot` |
+| Владелец файлов / deploy user | `aibottg`, входит в группу `docker` |
+| Compose file | `/opt/ai-chating-bot/docker-compose.yml` |
+| Compose project / service | `ai-chating-bot` / `bot` |
+| Container / image | `ai-chating-bot` / `ai-chating-bot-bot` |
+| Container user / restart policy | `aibottg` / `unless-stopped` |
+| DB volume | `ai-chating-bot_bot_data` → `/data` |
+| DB path в контейнере | `/data/db.sqlite3` |
+| Logs volume | `ai-chating-bot_bot_logs` → `/app/logs` |
+| Env file | `/opt/ai-chating-bot/.env`, owner `aibottg`, mode `0600` |
+| Backups | `/opt/ai-chating-bot/backups/` |
+
+Подключение и рабочий каталог для команд ниже:
+
+```bash
+ssh igorprod
+runuser -u aibottg -- /bin/bash
+cd /opt/ai-chating-bot
+```
+
+Проверка перед обновлением:
+
+```bash
+git status --short
+git log -1 --format='%h %cs %s'
+docker compose ps
+docker compose config --quiet
+```
+
+`igorprod` — SSH alias рабочей машины. На другой машине требуется соответствующий
+SSH config. Git-команды выполнять под `aibottg`, владельцем checkout.
+Сервер общий: Docker-операции ограничивать этим Compose project и сервисом `bot`.
+Серверный `.env` хранится отдельно от кода; не перезаписывать его локальной копией.
 
 ## 1. Контекст
 
@@ -10,7 +49,7 @@ Runtime:
 - Python 3.10+ в Docker-образе `python:3.11-slim`;
 - `aiogram` polling, без входящего HTTP-порта;
 - SQLite через `aiosqlite`;
-- VoidAI-compatible chat completions;
+- Native OpenAI chat completions;
 - layered monolith, vertical slices в `src/slices/`.
 
 Деплойные файлы:
@@ -32,7 +71,7 @@ Persisted state:
 
 Пользователи:
 
-- host deploy user на production: `aibottg`;
+- SSH-вход через `igorprod`: `root`; файловые/Git-операции: `aibottg`;
 - runtime user внутри Docker-контейнера: `aibottg`;
 - Docker/Compose не должны управлять чужими контейнерами, volumes, networks или
   published ports других приложений.
@@ -50,7 +89,7 @@ pytest
 Проверить, что деплойные файлы валидны:
 
 ```bash
-docker compose config
+docker compose config --quiet
 ```
 
 Проверить, что в репозиторий не попадает `.env`:
@@ -66,18 +105,21 @@ git check-ignore .env
 
 - Linux host с outbound HTTPS `TCP/443`;
 - доступ к `api.telegram.org`;
-- доступ к VoidAI endpoint;
+- доступ к OpenAI endpoint;
 - Docker Engine;
 - Docker Compose plugin, проверяется командой `docker compose version`;
 - доступ к репозиторию или возможность скопировать проект.
 
-Рекомендуемый каталог:
+Подтверждённый deploy-каталог на `igorprod`:
 
 ```bash
 /opt/ai-chating-bot
 ```
 
 ## 4. Первый деплой
+
+Только для нового хоста. На `igorprod` checkout, пользователь и volumes уже созданы;
+для обновления использовать раздел 7.
 
 Создать каталог и положить туда проект:
 
@@ -107,7 +149,7 @@ chmod 600 .env
 
 ```env
 BOT_TOKEN=telegram_bot_token
-VOIDAI_API_KEY=voidai_api_key
+OPENAI_API_KEY=openai_api_key
 BOT_OWNER_USER_IDS=5281851429,242849534
 ```
 
@@ -131,7 +173,7 @@ docker compose up -d --build
 
 ```bash
 docker compose ps
-docker compose logs -f --tail=200 bot
+docker compose logs --tail=100 bot
 ```
 
 Ожидаемое поведение первого старта:
@@ -178,7 +220,7 @@ docker compose ps
 Логи:
 
 ```bash
-docker compose logs -f --tail=200 bot
+docker compose logs --tail=100 bot
 ```
 
 Перезапуск без пересборки:
@@ -220,22 +262,28 @@ ls -la /app/logs
 cd /opt/ai-chating-bot
 ```
 
+Перед обновлением проверить `git status --short`. Если checkout содержит правки,
+сохранить и сопоставить их с релизом до `git pull` или копирования файлов.
+
 Зафиксировать текущую версию:
 
 ```bash
-git rev-parse --short HEAD
+git status --short
+git rev-parse HEAD
 docker compose ps
 ```
 
-Сделать остановку и backup SQLite перед изменениями:
+Сделать backup данных перед обновлением:
 
 ```bash
-mkdir -p backups
+backup_dir="./backups/$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$backup_dir"
 docker compose stop bot
-docker compose cp bot:/data/db.sqlite3 "./backups/db.sqlite3.$(date -u +%Y%m%dT%H%M%SZ)"
+docker compose cp bot:/data "$backup_dir/data"
+test -s "$backup_dir/data/db.sqlite3"
 ```
 
-Получить новую версию:
+Получить новую версию (только для чистого checkout):
 
 ```bash
 git pull --ff-only
@@ -244,7 +292,7 @@ git pull --ff-only
 Проверить конфигурацию:
 
 ```bash
-docker compose config
+docker compose config --quiet
 ```
 
 Пересобрать и запустить:
@@ -257,7 +305,7 @@ docker compose up -d --build bot
 
 ```bash
 docker compose ps
-docker compose logs -f --tail=200 bot
+docker compose logs --tail=100 bot
 ```
 
 Acceptance для обновления:
@@ -275,46 +323,24 @@ Acceptance для обновления:
 
 ```bash
 cd /opt/ai-chating-bot
-docker compose config
+docker compose config --quiet
 docker compose up -d --build bot
-docker compose logs -f --tail=200 bot
+docker compose logs --tail=100 bot
 ```
 
-Перед копированием убедиться, что `.env`, `backups/`, локальные базы и логи не
-попадают в архив или rsync.
+Использовать список файлов релиза. До копирования сделать backup по разделу 7 и
+сравнить одноимённые серверные файлы. Исключить `.env*`, `.git/`, `.venv/`,
+`backups/`, `logs/`, `data/`, `*.sqlite3*`, `__pycache__/`. Не использовать `--delete`.
 
-## 9. Откат
-
-Откат к предыдущему commit:
-
-```bash
-cd /opt/ai-chating-bot
-docker compose stop bot
-git log --oneline -5
-git checkout <previous_good_commit>
-docker compose up -d --build bot
-docker compose logs -f --tail=200 bot
-```
-
-Если нужно откатить SQLite из backup:
-
-```bash
-docker compose stop bot
-docker compose cp ./backups/<backup-file> bot:/data/db.sqlite3
-docker compose run --rm --user root --entrypoint sh bot -c "chown aibottg:aibottg /data/db.sqlite3"
-docker compose up -d bot
-docker compose logs -f --tail=200 bot
-```
-
-После аварийного отката вернуть рабочую ветку в нормальное состояние:
-
-```bash
-git switch <production_branch>
-```
 
 ## 10. Debug checklist
 
 Контейнер не стартует или перезапускается:
+
+При ошибке запуска бот завершает процесс; Docker с `restart: unless-stopped`
+запускает его заново. Внутри работающего polling сетевые сбои обрабатывает
+aiogram. При прямом запуске Python без supervisor автоматического перезапуска
+нет. После перезапуска возможны пропущенные сообщения.
 
 ```bash
 docker compose ps
@@ -323,17 +349,17 @@ docker compose logs --tail=200 bot
 
 Частые причины:
 
-- нет `BOT_TOKEN` или `VOIDAI_API_KEY`;
+- нет `BOT_TOKEN` или `OPENAI_API_KEY`;
 - `.env` содержит неверный формат;
 - `DATABASE_PATH` изменен на несуществующий путь;
-- сервер не имеет outbound HTTPS к Telegram или VoidAI;
+- сервер не имеет outbound HTTPS к Telegram или OpenAI;
 - у бота нет нужных Telegram admin rights.
 
-Проблемы VoidAI:
+Проблемы OpenAI:
 
-- проверить `VOIDAI_API_KEY`, `VOIDAI_MODEL`, `VOIDAI_SPAM_MODEL`, `QUIZ_MODEL`;
+- проверить `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_SPAM_MODEL`, `QUIZ_MODEL`;
 - смотреть `bot.log` и `final_prompt.md` внутри `/app/logs`;
-- при provider errors проверить статус и тело ответа в логах.
+- при provider errors проверить статус HTTP и безопасные метаданные в логах.
 
 Проблемы с контекстом после рестарта:
 
@@ -347,16 +373,16 @@ docker compose logs --tail=200 bot
 
 ```env
 BOT_TOKEN=telegram_bot_token
-VOIDAI_API_KEY=voidai_api_key
+OPENAI_API_KEY=openai_api_key
 ```
 
 Рекомендуемые:
 
 ```env
 BOT_OWNER_USER_IDS=5281851429,242849534
-VOIDAI_MODEL=gpt-4o-mini
-VOIDAI_SPAM_MODEL=gpt-4o-mini
-QUIZ_MODEL=gpt-4o-mini
+OPENAI_MODEL=gpt-6.2-sol
+OPENAI_SPAM_MODEL=gpt-6-luna
+QUIZ_MODEL=gpt-6.2-sol
 COUNT_NEW_MSG=5
 INACTIVE_TIME_SEC=30
 DEBUG=false
@@ -379,11 +405,51 @@ QUIZ_VOTE_DURATION_MINUTES=10
 QUIZ_CHECK_INTERVAL_SECONDS=60
 ```
 
-## 12. Связанные spec-layer артефакты
+## 12. Переход с VoidAI на OpenAI
+
+1. Создать project API key в API-организации, на которую начислены кредиты.
+2. В существующем `.env` заменить настройки провайдера, сохранив Telegram token,
+   пути и остальные настройки:
+
+   ```env
+   OPENAI_API_KEY=your_openai_project_key
+   OPENAI_MODEL=gpt-6.2-sol
+   OPENAI_SPAM_MODEL=gpt-6-luna
+   ```
+
+3. Удалить устаревшие `VOIDAI_API_KEY`, `VOIDAI_MODEL`, `VOIDAI_SPAM_MODEL`.
+   Они больше не используются и не заменяют OpenAI credentials.
+4. Удалить старый `QUIZ_MODEL`, чтобы викторина наследовала основную модель, либо
+   явно задать доступную OpenAI-модель. Пустые model-настройки используют defaults.
+5. Пересобрать и перезапустить бот по обычной процедуре обновления выше.
+
+Нативный endpoint: `https://api.openai.com/v1/chat/completions`.
+Новые записи аудита содержат provider `openai`; исторические `voidai` читаются
+без изменения базы. Само редактирование кода не переключает запущенный сервер.
+
+### Кредиты и остановка AI
+
+В API Platform Billing оставить **Auto-reload OFF**, если автоматическая покупка
+кредитов не нужна. Бот не настраивает автопополнение и не покупает кредиты.
+Бесплатные кредиты расходуются раньше купленных; их срок действия виден в
+**Credit grants**.
+
+При HTTP 429 с billing/quota-кодом (`credit_balance_exhausted`,
+`organization_spend_limit_exceeded`, `project_spend_limit_exceeded`,
+`organization_usage_limit_exceeded`, `insufficient_quota`) бот останавливает
+последующие AI-запросы до перезапуска процесса. При обычном rate limit или
+временной сетевой ошибке постоянная блокировка не включается. Остаются команды,
+карма, обычная модерация и завершение уже начатых викторин/голосований.
+
+Для восстановления сначала проверить кредиты и ограничения в API Platform,
+затем перезапустить бот. Остановка реагирует на ответ провайдера; это не контроль
+остатка кошелька и не гарантия строго нулевого перерасхода при задержке биллинга.
+
+## 13. Связанные spec-layer артефакты
 
 - `spec/README.md` - индекс spec-layer и ссылки на runbook;
 - `spec/architecture.md` - архитектурная модель;
 - `spec/l1-scope.md` - L1 scope;
 - `spec/api/telegram-interface.yaml` - Telegram interface;
-- `spec/policies/runtime-resilience-policy.md` - retry/reconnect поведение;
+- `spec/policies/runtime-resilience-policy.md` - восстановление polling и перезапуск процесса через Docker;
 - `spec/policies/observability-policy.md` - logging/observability правила.

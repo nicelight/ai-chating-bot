@@ -5,6 +5,9 @@ description: >
   spec artifacts only; it does not describe runtime control flow.
 
 allowed_edges:
+  - from: spec/policies/llm-provider-policy.md
+    to: spec/schemas/spam-review-core.json
+    type: constrains
   - "schema -> schema"
   - "api -> schema"
   - "event -> schema"
@@ -13,6 +16,8 @@ allowed_edges:
   - "api -> errors"
 
 nodes:
+  - type: policy
+    path: spec/policies/llm-provider-policy.md
   - type: api
     path: spec/api/telegram-interface.yaml
   - type: schema

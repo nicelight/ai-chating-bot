@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 import aiosqlite
 
 os.environ.setdefault("BOT_TOKEN", "test-bot-token")
-os.environ.setdefault("VOIDAI_API_KEY", "test-voidai-key")
+os.environ.setdefault("OPENAI_API_KEY", "test-openai-key")
 
 import src.config as config_module
 import src.database.database as database_module
@@ -18,7 +18,7 @@ import src.slices.daily_quiz.application.question_generator as question_generato
 import src.slices.daily_quiz.infrastructure.quiz_repository as quiz_repo_module
 from src.database.database import initialize_db
 from src.handlers.daily_quiz.callbacks import process_daily_quiz_callback
-from src.infrastructure.voidai_api import VoidAIProviderError
+from src.infrastructure.openai_api import OpenAIProviderError
 from src.infrastructure.telegram.quiz import make_quiz_callback_data, quiz_session_key
 from src.slices.daily_quiz.application.jobs import run_daily_quiz_once, send_daily_quiz_now
 from src.slices.daily_quiz.application.question_generator import (
@@ -511,7 +511,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             "get_chat_completion",
             AsyncMock(return_value=json.dumps(payload)),
         ):
-            with self.assertRaises(VoidAIProviderError):
+            with self.assertRaises(OpenAIProviderError):
                 await generate_daily_quiz_question()
 
 

@@ -41,12 +41,12 @@ class L11ConfigTestCase(unittest.TestCase):
         config = self.import_config(
             {
                 "BOT_TOKEN": "bot-token",
-                "VOIDAI_API_KEY": "voidai-key",
-                "VOIDAI_MODEL": "conversation-model",
+                "OPENAI_API_KEY": "openai-key",
+                "OPENAI_MODEL": "conversation-model",
             }
         )
 
-        self.assertEqual(config.VOIDAI_SPAM_MODEL, "conversation-model")
+        self.assertEqual(config.OPENAI_SPAM_MODEL, "gpt-6-luna")
         self.assertEqual(config.SPAM_VOTE_THRESHOLD, 0.4)
         self.assertEqual(config.SPAM_AUTO_BAN_THRESHOLD, 0.8)
         self.assertEqual(config.SPAM_VOTE_TIMEOUT_MINUTES, 120)
@@ -62,20 +62,58 @@ class L11ConfigTestCase(unittest.TestCase):
         config = self.import_config(
             {
                 "BOT_TOKEN": "bot-token",
-                "VOIDAI_API_KEY": "voidai-key",
-                "VOIDAI_MODEL": "conversation-model",
-                "VOIDAI_SPAM_MODEL": "spam-model",
+                "OPENAI_API_KEY": "openai-key",
+                "OPENAI_MODEL": "conversation-model",
+                "OPENAI_SPAM_MODEL": "spam-model",
             }
         )
 
-        self.assertEqual(config.VOIDAI_MODEL, "conversation-model")
-        self.assertEqual(config.VOIDAI_SPAM_MODEL, "spam-model")
+        self.assertEqual(config.OPENAI_MODEL, "conversation-model")
+        self.assertEqual(config.OPENAI_SPAM_MODEL, "spam-model")
+
+    def test_model_defaults_and_blank_settings(self):
+        for model_settings in ({}, {"OPENAI_MODEL": " ", "OPENAI_SPAM_MODEL": "", "QUIZ_MODEL": "\t"}):
+            with self.subTest(model_settings=model_settings):
+                config = self.import_config({
+                    "BOT_TOKEN": "bot-token",
+                    "OPENAI_API_KEY": "openai-key",
+                    **model_settings,
+                })
+                self.assertEqual(config.OPENAI_MODEL, "gpt-6.2-sol")
+                self.assertEqual(config.OPENAI_SPAM_MODEL, "gpt-6-luna")
+                self.assertEqual(config.QUIZ_MODEL, "gpt-6.2-sol")
+
+    def test_quiz_model_inherits_main_or_uses_explicit_override(self):
+        for quiz_setting, expected in ((None, "custom-main"), (" ", "custom-main"), (" custom-quiz ", "custom-quiz")):
+            with self.subTest(quiz_setting=quiz_setting):
+                env = {"BOT_TOKEN": "bot-token", "OPENAI_API_KEY": "openai-key", "OPENAI_MODEL": " custom-main "}
+                if quiz_setting is not None:
+                    env["QUIZ_MODEL"] = quiz_setting
+                config = self.import_config(env)
+                self.assertEqual(config.OPENAI_MODEL, "custom-main")
+                self.assertEqual(config.QUIZ_MODEL, expected)
+                self.assertEqual(config.OPENAI_SPAM_MODEL, "gpt-6-luna")
+
+    def test_legacy_credentials_and_blank_openai_key_are_not_accepted(self):
+        for extra in ({}, {"OPENAI_API_KEY": " \t "}):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "OPENAI_API_KEY"):
+                self.import_config({"BOT_TOKEN": "bot-token", "VOIDAI_API_KEY": "legacy-key", **extra})
+
+    def test_legacy_model_settings_do_not_override_openai_defaults(self):
+        config = self.import_config({
+            "BOT_TOKEN": "bot-token",
+            "OPENAI_API_KEY": "openai-key",
+            "VOIDAI_MODEL": "legacy-main",
+            "VOIDAI_SPAM_MODEL": "legacy-spam",
+        })
+        self.assertEqual(config.OPENAI_MODEL, "gpt-6.2-sol")
+        self.assertEqual(config.OPENAI_SPAM_MODEL, "gpt-6-luna")
 
     def test_spam_vote_timeout_can_be_configured(self):
         config = self.import_config(
             {
                 "BOT_TOKEN": "bot-token",
-                "VOIDAI_API_KEY": "voidai-key",
+                "OPENAI_API_KEY": "openai-key",
                 "SPAM_VOTE_TIMEOUT_MINUTES": "15",
                 "SPAM_VOTE_CHECK_INTERVAL_SECONDS": "5",
             }
@@ -90,7 +128,7 @@ class L11ConfigTestCase(unittest.TestCase):
         config = self.import_config(
             {
                 "BOT_TOKEN": "bot-token",
-                "VOIDAI_API_KEY": "voidai-key",
+                "OPENAI_API_KEY": "openai-key",
                 "DEBUG": "true",
             }
         )
@@ -100,9 +138,9 @@ class L11ConfigTestCase(unittest.TestCase):
     def test_required_credentials_remain_required(self):
         with self.assertRaisesRegex(
             ValueError,
-            "BOT_TOKEN and VOIDAI_API_KEY must be set",
+            "BOT_TOKEN and OPENAI_API_KEY must be set",
         ):
-            self.import_config({"VOIDAI_MODEL": "conversation-model"})
+            self.import_config({"OPENAI_MODEL": "conversation-model"})
 
 
 if __name__ == "__main__":

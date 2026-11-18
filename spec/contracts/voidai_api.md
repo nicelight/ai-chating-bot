@@ -1,5 +1,8 @@
 # VoidAI External Service Contract
 
+> Historical VoidAI reference. The active native OpenAI integration is specified in
+> `spec/policies/llm-provider-policy.md`; use `RUNBOOK.md` for current configuration.
+
 > Reference notice: this file describes the upstream VoidAI-compatible provider integration used by the implementation. It is not the canonical public product API. The canonical L1 product API is `spec/api/telegram-interface.yaml`; canonical L1 schemas are in `spec/schemas/`; shared errors are in `spec/errors/errors.yaml`. If this file conflicts with canonical L1 artifacts, the canonical artifacts win.
 
 **Version**: 1.0

@@ -9,7 +9,7 @@ from unittest.mock import patch
 import aiosqlite
 
 os.environ.setdefault("BOT_TOKEN", "test-bot-token")
-os.environ.setdefault("VOIDAI_API_KEY", "test-voidai-key")
+os.environ.setdefault("OPENAI_API_KEY", "test-openai-key")
 
 import src.config as config_module
 import src.database.database as database_module
@@ -150,6 +150,21 @@ class L11DbCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(deleted_after_retention, 1)
         self.assertIsNone(await repository.get_review(REVIEW_KEY))
+
+    async def test_spam_review_repository_preserves_openai_and_historical_voidai(self):
+        await database_module.initialize_db()
+        repository = review_module.SpamReviewRepository()
+        for provider, model in (("voidai", "historical-model"), ("openai", "gpt-6-luna")):
+            with self.subTest(provider=provider):
+                review = replace(
+                    make_spam_review(),
+                    classifier=SpamClassifierReview(
+                        provider=provider, model=model, fallback_to_primary_model=False,
+                    ),
+                )
+                await repository.save_review(review)
+                loaded = await repository.get_review(REVIEW_KEY)
+                self.assertEqual(loaded.classifier, review.classifier)
 
     async def test_spam_vote_session_repository_votes_close_and_expire(self):
         await database_module.initialize_db()

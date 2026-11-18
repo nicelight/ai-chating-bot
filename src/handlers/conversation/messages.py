@@ -40,7 +40,7 @@ from src.slices.conversation_assistant.application.message_flow import (
     plan_name_trigger,
 )
 from src.services.prompt_builder import PromptPayload, build_prompt
-from src.services.voidai_api import get_llm_response
+from src.services.openai_api import get_llm_response
 from src.utils.logging_helpers import notify_console
 
 from .chat_state import (
@@ -448,6 +448,10 @@ async def conversation_processing_task(
                 history=inactivity_plan.relevant_history,
                 mode=inactivity_plan.prompt_mode,
             )
+            request_settings = await get_conversation_settings(group_id)
+            if not request_settings["is_active"] or not await is_client_group_allowed(chat_id):
+                logger.info("Conversation disabled or group access revoked, aborting request chat_id=%s", chat_id)
+                return
             response = await _request_llm_response(
                 bot=bot,
                 chat_id=chat_id,
@@ -467,6 +471,9 @@ async def conversation_processing_task(
                 return
 
             latest_settings = await get_conversation_settings(group_id)
+            if not latest_settings["is_active"] or not await is_client_group_allowed(chat_id):
+                logger.info("Conversation disabled or group access revoked, aborting send chat_id=%s", chat_id)
+                return
             latest_msg_time = latest_settings["last_message_time"]
             if latest_msg_time and latest_msg_time > last_msg_time:
                 logger.info("New activity arrived during LLM response, aborting send chat_id=%s", chat_id)

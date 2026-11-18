@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("BOT_TOKEN", "test-bot-token")
-os.environ.setdefault("VOIDAI_API_KEY", "test-voidai-key")
+os.environ.setdefault("OPENAI_API_KEY", "test-openai-key")
 
 import src.config as config_module
 import src.database.database as database_module

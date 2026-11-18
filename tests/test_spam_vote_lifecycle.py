@@ -2,6 +2,7 @@ import asyncio
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from src.contracts import (
     SpamReviewAuthor,
@@ -183,6 +184,14 @@ def make_spam_votes():
 
 
 class SpamVoteLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        patcher = patch(
+            "src.slices.participant_reputation.infrastructure.group_member_state_repository.GroupMemberStateRepository",
+            autospec=True,
+        )
+        self.member_repository = patcher.start().return_value
+        self.addCleanup(patcher.stop)
+
     async def test_expired_active_session_deletes_only_voting_message(self):
         session = make_session(expires_at=NOW - timedelta(seconds=1))
         repo = MemoryVoteRepository(session)
@@ -204,6 +213,7 @@ class SpamVoteLifecycleTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(moderation.banned_members, [])
         self.assertEqual(moderation.sent_messages, [])
+        self.member_repository.mark_seen_in_spam.assert_not_awaited()
 
     async def test_pending_spam_resolution_deletes_messages_and_bans_author(self):
         session = make_closed_session(
@@ -221,6 +231,11 @@ class SpamVoteLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         saved = repo.sessions[SESSION_KEY]
         self.assertEqual(saved.resolution_action_status, "succeeded")
+        self.member_repository.mark_seen_in_spam.assert_awaited_once_with(
+            telegram_chat_id=CHAT_ID,
+            telegram_user_id=USER_ID,
+            observed_at=NOW,
+        )
         self.assertEqual(
             moderation.deleted_messages,
             [
@@ -270,6 +285,7 @@ class SpamVoteLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(moderation.banned_members, [])
         self.assertEqual(moderation.sent_messages[0][0][0], CHAT_ID)
         self.assertIn("приношу извинения", moderation.sent_messages[0][0][1])
+        self.member_repository.mark_seen_in_spam.assert_not_awaited()
         self.assertEqual(
             moderation.sent_messages[0][1],
             {"reply_to_message_id": MESSAGE_ID},
@@ -332,6 +348,7 @@ class SpamVoteLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         saved = repo.sessions[SESSION_KEY]
         self.assertEqual(saved.resolution_action_status, "failed_missing_permissions")
+        self.member_repository.mark_seen_in_spam.assert_awaited_once()
         self.assertEqual(saved.failure_error_code, "E503_TELEGRAM_PERMISSION_MISSING")
         self.assertEqual(len(moderation.deleted_messages), 2)
         self.assertEqual(len(moderation.banned_members), 1)

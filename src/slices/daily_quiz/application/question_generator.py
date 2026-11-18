@@ -6,7 +6,7 @@ import json
 import logging
 
 from src.config import QUIZ_MODEL
-from src.infrastructure.voidai_api import VoidAIProviderError, get_chat_completion
+from src.infrastructure.openai_api import OpenAIProviderError, get_chat_completion
 from src.slices.daily_quiz.domain import DailyQuizQuestion
 
 logger = logging.getLogger(__name__)
@@ -59,7 +59,7 @@ async def generate_daily_quiz_question(
             raise ValueError("daily quiz question must have exactly 5 options")
     except Exception as exc:
         logger.exception("Daily quiz provider returned invalid payload")
-        raise VoidAIProviderError("Daily quiz provider returned invalid payload") from exc
+        raise OpenAIProviderError("Daily quiz provider returned invalid payload") from exc
     return question
 
 

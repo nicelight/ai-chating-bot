@@ -10,19 +10,12 @@ import logging
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Awaitable, Callable, Optional
+from typing import Optional
 
-import aiohttp
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import (
-    TelegramNetworkError,
-    TelegramRetryAfter,
-    TelegramServerError,
-)
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.utils.backoff import Backoff, BackoffConfig
 
 # Ensure the project root is on sys.path when the file is executed directly
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -34,21 +27,6 @@ if str(ROOT_DIR) not in sys.path:
 
 logger = logging.getLogger(__name__)
 BOOTSTRAP_PREFIX = "Bootstrap"
-TELEGRAM_RUNTIME_BACKOFF = BackoffConfig(
-    min_delay=2.0,
-    max_delay=60.0,
-    factor=1.6,
-    jitter=0.2,
-)
-TRANSIENT_TELEGRAM_ERRORS = (
-    TelegramNetworkError,
-    TelegramRetryAfter,
-    TelegramServerError,
-    aiohttp.ClientError,
-    asyncio.TimeoutError,
-)
-Sleep = Callable[[float], Awaitable[None]]
-
 from src.config import BOT_TOKEN, DATABASE_PATH, DEBUG
 from src.database.database import initialize_db
 from src.infrastructure.telegram.history import get_tracked_chat_ids
@@ -130,7 +108,7 @@ def setup_logging() -> None:
         notify_console("Failed to configure file logging; using console output only.", prefix=BOOTSTRAP_PREFIX)
 
 async def run_telegram_runtime_once() -> None:
-    """Start one Telegram runtime attempt and clean up per-attempt resources."""
+    """Run Telegram once per process; deployment handles escaped failures."""
     bot: Optional[Bot] = None
     storage: Optional[MemoryStorage] = None
     anti_spam_background_task: Optional[asyncio.Task[None]] = None
@@ -185,32 +163,6 @@ async def run_telegram_runtime_once() -> None:
             await bot.session.close()
 
 
-async def run_telegram_runtime_with_reconnect(
-    run_once: Callable[[], Awaitable[None]] = run_telegram_runtime_once,
-    *,
-    sleep: Sleep = asyncio.sleep,
-    backoff_config: BackoffConfig = TELEGRAM_RUNTIME_BACKOFF,
-) -> None:
-    """Keep the process alive across transient Telegram connectivity failures."""
-    backoff = Backoff(config=backoff_config)
-    while True:
-        try:
-            await run_once()
-        except TRANSIENT_TELEGRAM_ERRORS as exc:
-            delay = next(backoff)
-            logger.warning(
-                "Telegram runtime connection failed; retrying in %.1f seconds error_type=%s",
-                delay,
-                type(exc).__name__,
-                exc_info=True,
-            )
-            await sleep(delay)
-            continue
-        if backoff.counter:
-            logger.info("Telegram runtime stopped after connectivity was restored")
-        return
-
-
 async def main():
     """The main function that starts the bot."""
     setup_logging()
@@ -224,7 +176,7 @@ async def main():
     try:
         # Initialize the database once; database/config failures are fatal.
         await initialize_db()
-        await run_telegram_runtime_with_reconnect()
+        await run_telegram_runtime_once()
     except Exception:
         logger.exception("Fatal error during bot runtime")
         notify_console("Bot encountered a fatal error; check logs.", prefix=BOOTSTRAP_PREFIX)

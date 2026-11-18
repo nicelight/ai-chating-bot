@@ -33,6 +33,7 @@ Read these first:
 | `spec/policies/anti-spam-policy.md` | Stable rules for spam thresholds, voting, actions, and audit retention. |
 | `spec/policies/moderation-policy.md` | Stable rules for profanity moderation, 24-hour mute, rules link warnings, and karma penalty. |
 | `spec/policies/daily-quiz-policy.md` | Stable rules for the daily quiz, knowledge crumbs, and quiz-based karma. |
+| `spec/policies/llm-provider-policy.md` | Native OpenAI connection, model selection, failures, and legacy audit compatibility. |
 | `spec/policies/model-output-policy.md` | Required strict JSON output contract for the cheap anti-spam classifier. |
 | `spec/policies/conversation-assistant-policy.md` | Stable conversation assistant rules, including text-only media visibility. |
 | `spec/policies/client-access-policy.md` | Stable owner allowlist and client group authorization rules. |
@@ -67,11 +68,11 @@ Current reference roles:
 | --- | --- |
 | `spec/docs/bot_logic_spec.md` | Detailed runtime behaviour reference for the current conversation assistant. |
 | `spec/docs/database_schema.md` | Current SQLite implementation reference. |
-| `spec/docs/llm_api_spec.md` | Current VoidAI integration reference. |
+| `spec/docs/llm_api_spec.md` | Historical VoidAI integration reference; superseded by `spec/policies/llm-provider-policy.md`. |
 | `spec/docs/project_structure.md` | Current repository structure reference. |
 | `spec/docs/runbook_*.md` | Operational Docker deployment, production update, rollback, and debugging runbooks. |
 | `spec/docs/analysis_tools_and_agents.md` | Future architecture analysis, non-canonical. |
 | `spec/docs/planned_features_analysis.md` | Future feature analysis, non-canonical. |
 | `spec/contracts/bot_commands.md` | Legacy command reference; superseded by `spec/api/telegram-interface.yaml` for canonical Telegram API. |
-| `spec/contracts/voidai_api.md` | Upstream provider reference; not canonical public product API. |
+| `spec/contracts/voidai_api.md` | Historical VoidAI provider reference; not the active integration. |
 | `spec/contracts/VERSION.json` | Legacy contract metadata; superseded by `spec/VERSION.json`. |

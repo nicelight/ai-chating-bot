@@ -8,6 +8,13 @@ assistant persona in Telegram group chats.
 It applies to conversation assistant responses produced from group history,
 direct replies to the bot, literal name-trigger calls, and inactivity prompts.
 
+## Background Activation
+
+An inactivity response requires an allowed group with conversation mode still
+active. Recheck these conditions before requesting a model response and again
+before sending it; an earlier scheduled task must not bypass `/stopconv` or a
+later group authorization change.
+
 ## Media Visibility
 
 The conversation assistant is a text-only chat participant.

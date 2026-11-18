@@ -42,7 +42,7 @@ The spec-layer now also covers a first safety and reputation expansion: group-lo
 ## Constraints
 
 - Runtime remains a Python Telegram bot unless a later architecture decision supersedes this.
-- Current framework constraints are Python 3.10+, aiogram 3.x, SQLite, AsyncIO, and VoidAI-compatible chat completions.
+- Current framework constraints are Python 3.10+, aiogram 3.x, SQLite, AsyncIO, and native OpenAI chat completions.
 - Configuration commands that mutate group behaviour remain admin-gated.
 - Groups must be explicitly authorized by a bot owner before conversation, reputation, anti-spam, spam-vote, moderation, or mutating group-control behaviour may run there.
 - Group-specific settings and history continuity must survive bot restarts.

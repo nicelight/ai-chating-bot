@@ -1,71 +1,117 @@
+"""Runtime failures escape for deployment-managed process restart."""
+
 import asyncio
 import os
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
-
-from aiogram.utils.backoff import BackoffConfig
+from unittest.mock import AsyncMock, MagicMock, patch
 
 os.environ.setdefault("BOT_TOKEN", "123456:test-bot-token")
-os.environ.setdefault("VOIDAI_API_KEY", "test-voidai-key")
+os.environ.setdefault("OPENAI_API_KEY", "test-openai-key")
 
-from src.main import run_telegram_runtime_with_reconnect
+from src import main as runtime
 
 
-class RuntimeReconnectTests(unittest.IsolatedAsyncioTestCase):
-    async def test_retries_transient_telegram_runtime_failure(self):
-        calls = 0
-        sleeps: list[float] = []
+class RuntimeLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_main_runs_runtime_once_on_normal_completion(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(runtime, "LOG_FILE", Path(directory) / "bot.log"),
+            patch.object(runtime, "setup_logging"),
+            patch.object(runtime, "initialize_db", AsyncMock()) as initialize,
+            patch.object(runtime, "run_telegram_runtime_once", AsyncMock()) as run_once,
+        ):
+            await runtime.main()
 
-        async def run_once():
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                raise asyncio.TimeoutError("network down")
+        initialize.assert_awaited_once()
+        run_once.assert_awaited_once()
 
-        async def sleep(delay: float):
-            sleeps.append(delay)
+    async def test_main_propagates_network_and_code_errors_without_recreating_runtime(self):
+        for error in (asyncio.TimeoutError("network down"), RuntimeError("programming bug")):
+            with (
+                self.subTest(error=type(error).__name__),
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(runtime, "LOG_FILE", Path(directory) / "bot.log"),
+                patch.object(runtime, "setup_logging"),
+                patch.object(runtime, "initialize_db", AsyncMock()) as initialize,
+                patch.object(runtime, "run_telegram_runtime_once", AsyncMock(side_effect=error)) as run_once,
+                patch.object(runtime, "notify_console"),
+                self.assertLogs("src.main", level="ERROR"),
+            ):
+                with self.assertRaises(type(error)) as raised:
+                    await runtime.main()
+                self.assertIs(raised.exception, error)
+                initialize.assert_awaited_once()
+                run_once.assert_awaited_once()
 
-        with self.assertLogs("src.main", level="WARNING") as logs:
-            await run_telegram_runtime_with_reconnect(
-                run_once,
-                sleep=sleep,
-                backoff_config=BackoffConfig(
-                    min_delay=0.01,
-                    max_delay=0.02,
-                    factor=1.1,
-                    jitter=0.0,
-                ),
-            )
+    async def test_bootstrap_failure_closes_client_and_propagates(self):
+        error = asyncio.TimeoutError("getMe unavailable")
+        bot = SimpleNamespace(
+            get_me=AsyncMock(side_effect=error),
+            session=SimpleNamespace(close=AsyncMock()),
+        )
+        with (
+            patch.object(runtime, "Bot", return_value=bot) as bot_factory,
+            patch.object(runtime, "Dispatcher") as dispatcher_factory,
+        ):
+            with self.assertRaises(asyncio.TimeoutError) as raised:
+                await runtime.run_telegram_runtime_once()
 
-        self.assertEqual(calls, 2)
-        self.assertEqual(sleeps, [0.01])
-        self.assertIn("Telegram runtime connection failed", logs.output[0])
+        self.assertIs(raised.exception, error)
+        bot_factory.assert_called_once()
+        dispatcher_factory.assert_not_called()
+        bot.session.close.assert_awaited_once()
 
-    async def test_non_transient_runtime_failure_is_fatal(self):
-        calls = 0
-        sleeps: list[float] = []
+    async def test_failure_after_router_registration_cleans_up_without_retry(self):
+        cancelled = set()
 
-        async def run_once():
-            nonlocal calls
-            calls += 1
-            raise RuntimeError("programming bug")
+        async def background_job(name):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.add(name)
 
-        async def sleep(delay: float):
-            sleeps.append(delay)
+        error = asyncio.TimeoutError("deleteWebhook unavailable")
 
-        with self.assertRaisesRegex(RuntimeError, "programming bug"):
-            await run_telegram_runtime_with_reconnect(
-                run_once,
-                sleep=sleep,
-                backoff_config=BackoffConfig(
-                    min_delay=0.01,
-                    max_delay=0.02,
-                    factor=1.1,
-                    jitter=0.0,
-                ),
-            )
+        async def fail_webhook(**kwargs):
+            # Let both jobs start so their cancellation is observable.
+            await asyncio.sleep(0)
+            raise error
 
-        self.assertEqual(calls, 1)
-        self.assertEqual(sleeps, [])
+        bot = SimpleNamespace(
+            get_me=AsyncMock(),
+            delete_webhook=AsyncMock(side_effect=fail_webhook),
+            session=SimpleNamespace(close=AsyncMock()),
+        )
+        dispatcher = SimpleNamespace(include_router=MagicMock(), start_polling=AsyncMock())
+        storage = object()
+        router = object()
+        with (
+            patch.object(runtime, "Bot", return_value=bot) as bot_factory,
+            patch.object(runtime, "MemoryStorage", return_value=storage),
+            patch.object(runtime, "Dispatcher", return_value=dispatcher) as dispatcher_factory,
+            patch.object(runtime, "build_application_router", return_value=router) as build_router,
+            patch.object(runtime, "load_history_from_disk", AsyncMock()),
+            patch.object(runtime, "trim_file_lines"),
+            patch.object(runtime, "run_anti_spam_background_jobs", new=lambda **kwargs: background_job("anti_spam")),
+            patch.object(runtime, "run_daily_quiz_background_jobs", new=lambda _: background_job("quiz")),
+            patch.object(runtime, "get_tracked_chat_ids", return_value=(-100123,)),
+            patch.object(runtime, "dump_history_to_disk", AsyncMock()) as dump_history,
+        ):
+            with self.assertRaises(asyncio.TimeoutError) as raised:
+                await runtime.run_telegram_runtime_once()
+
+        self.assertIs(raised.exception, error)
+        self.assertEqual(cancelled, {"anti_spam", "quiz"})
+        bot_factory.assert_called_once()
+        dispatcher_factory.assert_called_once()
+        build_router.assert_called_once()
+        dispatcher.include_router.assert_called_once_with(router)
+        dispatcher.start_polling.assert_not_awaited()
+        dump_history.assert_awaited_once_with(bot, storage, (-100123,))
+        bot.session.close.assert_awaited_once()
 
 
 if __name__ == "__main__":

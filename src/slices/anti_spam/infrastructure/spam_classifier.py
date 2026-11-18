@@ -1,4 +1,4 @@
-"""VoidAI-backed cheap spam classifier adapter."""
+"""OpenAI-backed cheap spam classifier adapter."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import logging
 import os
 from typing import Awaitable, Callable, Literal
 
-from src.infrastructure.voidai_api import VoidAIProviderError, get_chat_completion
+from src.infrastructure.openai_api import OpenAIProviderError, get_chat_completion
 
 ClassifierCategory = Literal["normal", "promo", "scam", "flood", "offtopic", "unknown"]
 ProfanitySeverity = Literal["none", "mild", "strong", "abusive"]
@@ -38,11 +38,7 @@ Do not decide Telegram actions. Only classify the message.
 """.strip()
 
 logger = logging.getLogger(__name__)
-_LOADED_PRIMARY_MODEL = os.getenv("VOIDAI_MODEL", "gpt-4o-mini")
-_LOADED_SPAM_MODEL = os.getenv("VOIDAI_SPAM_MODEL", _LOADED_PRIMARY_MODEL)
-_LOADED_SPAM_MODEL_WAS_CONFIGURED = bool(
-    os.getenv("VOIDAI_SPAM_MODEL", "").strip()
-)
+_LOADED_SPAM_MODEL = os.getenv("OPENAI_SPAM_MODEL", "").strip() or "gpt-6-luna"
 
 CompletionClient = Callable[
     [str, str, str, str | None],
@@ -89,7 +85,7 @@ class SpamClassifierProfanityOutput:
 
 @dataclass(frozen=True)
 class SpamClassifierResult:
-    classifier_provider: Literal["voidai"]
+    classifier_provider: Literal["openai"]
     model: str
     fallback_to_primary_model: bool
     output: SpamClassifierOutput | None = None
@@ -128,19 +124,19 @@ async def classify_spam_message(
             exc.error_code,
         )
         return SpamClassifierResult(
-            classifier_provider="voidai",
+            classifier_provider="openai",
             model=selection.model,
             fallback_to_primary_model=selection.fallback_to_primary_model,
             error_code=exc.error_code,
         )
-    except VoidAIProviderError:
+    except OpenAIProviderError:
         logger.warning(
             "Spam classifier provider failed model=%s fallback_to_primary_model=%s",
             selection.model,
             selection.fallback_to_primary_model,
         )
         return SpamClassifierResult(
-            classifier_provider="voidai",
+            classifier_provider="openai",
             model=selection.model,
             fallback_to_primary_model=selection.fallback_to_primary_model,
             error_code=LLM_PROVIDER_ERROR,
@@ -151,14 +147,14 @@ async def classify_spam_message(
             selection.model,
         )
         return SpamClassifierResult(
-            classifier_provider="voidai",
+            classifier_provider="openai",
             model=selection.model,
             fallback_to_primary_model=selection.fallback_to_primary_model,
             error_code=LLM_PROVIDER_ERROR,
         )
 
     return SpamClassifierResult(
-        classifier_provider="voidai",
+        classifier_provider="openai",
         model=selection.model,
         fallback_to_primary_model=selection.fallback_to_primary_model,
         output=parsed,
@@ -166,20 +162,10 @@ async def classify_spam_message(
 
 
 def select_spam_model() -> SpamModelSelection:
-    """Return spam model selection and whether it fell back to the primary model."""
-    if _LOADED_SPAM_MODEL_WAS_CONFIGURED:
-        return SpamModelSelection(
-            model=_LOADED_SPAM_MODEL,
-            fallback_to_primary_model=False,
-        )
-
-    logger.warning(
-        "VOIDAI_SPAM_MODEL is not configured; falling back to VOIDAI_MODEL=%s",
-        _LOADED_PRIMARY_MODEL,
-    )
+    """Return the independently configured spam model without fallback."""
     return SpamModelSelection(
-        model=_LOADED_PRIMARY_MODEL,
-        fallback_to_primary_model=True,
+        model=_LOADED_SPAM_MODEL,
+        fallback_to_primary_model=False,
     )
 
 

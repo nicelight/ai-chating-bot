@@ -241,11 +241,11 @@ class ObservabilityLoggingTests(unittest.TestCase):
         output = _capture_log(
             debug=False,
             emit=lambda logger: logger.info(
-                'Sending prompt to VoidAI API group="ARDUINO [RU]"'
+                'Sending prompt to OpenAI API group="ARDUINO [RU]"'
             ),
         )
 
-        self.assertIn("\t\t\tSending PROMPT в VoidAI для ARDUINO [RU]", output)
+        self.assertIn("\t\t\tSending PROMPT в OpenAI для ARDUINO [RU]", output)
 
     def test_normal_console_summarizes_assistant_flow_with_group_and_people(self):
         direct_output = _capture_log(

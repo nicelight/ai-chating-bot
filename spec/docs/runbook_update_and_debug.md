@@ -48,7 +48,7 @@ docker compose logs --tail=200 bot
 
 Common causes:
 
-- Missing `BOT_TOKEN` / `VOIDAI_API_KEY` → startup raises in `src/config.py`.
+- Missing `BOT_TOKEN` / `OPENAI_API_KEY` → startup raises in `src/config.py`.
 - Bad `.env` formatting (spaces, quotes, wrong newline) → variables not loaded.
 - Unexpected `DATABASE_PATH` change.
 
@@ -65,7 +65,7 @@ Actions:
 - Check proxy/firewall rules.
 - If you run behind a corporate proxy, set system-wide proxy variables (and confirm `aiohttp` honours them).
 
-### 3) VoidAI errors / empty model responses
+### 3) OpenAI errors / empty model responses
 
 Inspect bot logs and prompt log inside `/app/logs`:
 
@@ -74,8 +74,8 @@ Inspect bot logs and prompt log inside `/app/logs`:
 
 Actions:
 
-- Verify `VOIDAI_API_KEY` and `VOIDAI_MODEL`.
-- If you see non-200 responses from VoidAI, check the logged status/body.
+- Verify `OPENAI_API_KEY` and `OPENAI_MODEL`.
+- If you see non-200 responses from OpenAI, check the logged HTTP status and safe metadata.
 
 ### 4) Persistence issues (lost context after restart)
 

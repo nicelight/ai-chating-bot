@@ -4,7 +4,7 @@
 
 This policy defines the required output contract for the cheap anti-spam classifier model.
 
-It applies to the `VOIDAI_SPAM_MODEL` path. If `VOIDAI_SPAM_MODEL` is not configured, the runtime may use `VOIDAI_MODEL` as a fallback and should log that fallback.
+It applies to the `OPENAI_SPAM_MODEL` path, defaulting to `gpt-6-luna` independently of `OPENAI_MODEL`.
 
 ## Required Output Shape
 
@@ -52,7 +52,7 @@ Optional fields are ignored unless a later spec version promotes them to the con
 
 The same required spam fields are reflected in `spec/schemas/spam-review-core.json` for any review where `eligibility.checked == true` and `verdict != classifier_failed`.
 
-The profanity assessment is also reflected in `spec/schemas/spam-review-core.json` when the classifier provider is `voidai`.
+The profanity assessment is also reflected in `spec/schemas/spam-review-core.json` when the classifier provider is `openai` (or `voidai` in historical audit records).
 
 Classifier profanity is diagnostic only. Deterministic antimat/profanity
 moderation is the source of authority for moderation actions. If the classifier

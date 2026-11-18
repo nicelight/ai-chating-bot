@@ -61,6 +61,9 @@ from src.slices.anti_spam.application.spam_vote_sessions import (
     StartSpamVoteSessionCommand,
     start_spam_vote_session,
 )
+from src.slices.anti_spam.application.spam_resolution_actions import (
+    serialize_spam_vote_operation,
+)
 from src.slices.anti_spam.domain.policy import RecentMessageObservation
 from src.slices.anti_spam.domain.profanity import assess_deterministic_profanity
 from src.slices.participant_reputation.application.reputation_service import (
@@ -1230,7 +1233,7 @@ def _build_spam_review(
         classifier_error = classifier_result.error_code
     elif eligibility.checked:
         classifier_review = SpamClassifierReview(
-            provider="voidai",
+            provider="openai",
             model=_selected_spam_model(),
             fallback_to_primary_model=_spam_model_falls_back_to_primary(),
         )
@@ -1334,6 +1337,7 @@ async def _start_vote_flow(
     )
 
 
+@serialize_spam_vote_operation
 async def _start_vote_session_with_warning(
     *,
     bot: Any,
@@ -1526,13 +1530,12 @@ async def _apply_auto_ban_flow(
             ),
             spam_probability=review.spam_probability,
         )
-        await send_text_in_chunks(bot, message.chat.id, missing_warning)
-        missing_event = _spam_action_event(
+        missing_event = await _send_spam_warning_event(
+            bot=bot,
             message=message,
             created_at=created_at,
             action="send_missing_permission_warning",
-            status="succeeded",
-            visible_reply=missing_warning,
+            text=missing_warning,
         )
         events.append(missing_event)
         _emit(audit_sink, missing_event)
@@ -1555,19 +1558,51 @@ async def _apply_auto_ban_flow(
 
     status = "succeeded" if delete_result.succeeded and ban_result.succeeded else "failed_provider_error"
     if status == "succeeded" and report_enabled:
-        await send_text_in_chunks(bot, message.chat.id, warning)
-        warning_event = _spam_action_event(
+        warning_event = await _send_spam_warning_event(
+            bot=bot,
             message=message,
             created_at=created_at,
             action="send_warning",
-            status="succeeded",
-            visible_reply=warning,
+            text=warning,
         )
         events.append(warning_event)
         _emit(audit_sink, warning_event)
     return (
         replace(review, action_status=status),
         events,
+    )
+
+
+async def _send_spam_warning_event(
+    *,
+    bot: Any,
+    message: Any,
+    created_at: datetime,
+    action: str,
+    text: str,
+) -> AuditEvent:
+    try:
+        await send_text_in_chunks(bot, message.chat.id, text)
+    except Exception:
+        logger.exception(
+            "Failed to send spam warning chat_id=%s msg_id=%s action=%s",
+            message.chat.id,
+            message.message_id,
+            action,
+        )
+        return _spam_action_event(
+            message=message,
+            created_at=created_at,
+            action=action,
+            status="failed_provider_error",
+            error_code="E503_TELEGRAM_PROVIDER_ERROR",
+        )
+    return _spam_action_event(
+        message=message,
+        created_at=created_at,
+        action=action,
+        status="succeeded",
+        visible_reply=text,
     )
 
 
@@ -1971,15 +2006,13 @@ def _audit_retention_days() -> int:
 
 
 def _selected_spam_model() -> str:
-    spam_model = os.getenv("VOIDAI_SPAM_MODEL", "").strip()
-    if spam_model:
-        return spam_model
-    primary_model = os.getenv("VOIDAI_MODEL", "").strip()
-    return primary_model or "gpt-4o-mini"
+    from src.slices.anti_spam.infrastructure.spam_classifier import select_spam_model
+
+    return select_spam_model().model
 
 
 def _spam_model_falls_back_to_primary() -> bool:
-    return not bool(os.getenv("VOIDAI_SPAM_MODEL", "").strip())
+    return False
 
 
 def _spam_review_thresholds() -> Any:

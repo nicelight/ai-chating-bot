@@ -18,10 +18,10 @@ def resolve_project_path(value: str) -> str:
     return str(PROJECT_ROOT / path)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-VOIDAI_API_KEY = os.getenv("VOIDAI_API_KEY")
-VOIDAI_MODEL = os.getenv("VOIDAI_MODEL", "gpt-4o-mini")
-VOIDAI_SPAM_MODEL = os.getenv("VOIDAI_SPAM_MODEL", VOIDAI_MODEL)
-QUIZ_MODEL = os.getenv("QUIZ_MODEL", VOIDAI_MODEL)
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "").strip() or "gpt-6.2-sol"
+OPENAI_SPAM_MODEL = os.getenv("OPENAI_SPAM_MODEL", "").strip() or "gpt-6-luna"
+QUIZ_MODEL = os.getenv("QUIZ_MODEL", "").strip() or OPENAI_MODEL
 DATABASE_PATH = resolve_project_path(os.getenv("DATABASE_PATH", "db.sqlite3"))
 INACTIVE_TIME_SEC = int(os.getenv("INACTIVE_TIME_SEC", 30))
 COUNT_NEW_MSG = int(os.getenv("COUNT_NEW_MSG", 5))
@@ -63,5 +63,5 @@ def spam_vote_thresholds():
     )
 
 
-if not BOT_TOKEN or not VOIDAI_API_KEY:
-    raise ValueError("BOT_TOKEN and VOIDAI_API_KEY must be set in the .env file")
+if not BOT_TOKEN or not OPENAI_API_KEY:
+    raise ValueError("BOT_TOKEN and OPENAI_API_KEY must be set in the .env file")

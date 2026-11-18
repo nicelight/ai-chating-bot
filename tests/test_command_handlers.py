@@ -306,6 +306,8 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
             "auto_ban_report_enabled": False,
             "moderation_censure_enabled": False,
             "moderation_rules_message_url": "https://t.me/group/123",
+            "spam_vote_threshold": 0.2,
+            "spam_auto_ban_threshold": 0.8,
         }
 
         with (

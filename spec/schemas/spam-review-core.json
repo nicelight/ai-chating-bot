@@ -277,6 +277,7 @@
         "provider": {
           "type": "string",
           "enum": [
+            "openai",
             "voidai",
             "deterministic_policy"
           ]

@@ -264,7 +264,7 @@ def classifier_result(probability, *, profanity=None):
             confidence=0.0,
         )
     return SimpleNamespace(
-        classifier_provider="voidai",
+        classifier_provider="openai",
         model="spam-model",
         fallback_to_primary_model=False,
         error_code=None,
@@ -1357,7 +1357,7 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         repo = FakeReputationRepository(karma=0)
         classifier = AsyncMock(
             return_value=SimpleNamespace(
-                classifier_provider="voidai",
+                classifier_provider="openai",
                 model="spam-model",
                 fallback_to_primary_model=False,
                 error_code="E502_LLM_PROVIDER_ERROR",
@@ -1597,7 +1597,7 @@ class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
         repo = FakeReputationRepository(karma=0)
         classifier = AsyncMock(
             return_value=SimpleNamespace(
-                classifier_provider="voidai",
+                classifier_provider="openai",
                 model="spam-model",
                 fallback_to_primary_model=False,
                 error_code="E502_LLM_PROVIDER_ERROR",

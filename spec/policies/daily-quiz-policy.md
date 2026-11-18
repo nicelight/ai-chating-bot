@@ -10,6 +10,10 @@ It asks one non-trivial question per active allowed group per day.
 The quiz runs only in groups that are allowed by the bot owner and have
 conversation mode enabled through `/startconv`.
 
+Scheduled jobs recheck group authorization, conversation activity, and the
+scheduled-quiz setting before generation and again before publication. A
+previously planned quiz must not bypass a later stop or authorization change.
+
 Group admins may enable or disable the scheduled daily quiz with
 `/victorina on|off`. `/victorina` without an argument toggles the current state.
 Absence of the setting means scheduled quizzes are enabled.
@@ -30,6 +34,10 @@ Each eligible group gets at most one quiz per UTC calendar day. The bot plans
 the send time when the daily background job first sees that day for the group.
 The planned time is random within the remaining part of that day and is stored
 so repeated job checks do not reschedule the quiz.
+
+Planned quizzes from earlier UTC dates are skipped rather than sent after a
+restart or reactivation. Only the current UTC day's schedule may be published;
+missed quizzes are not made up.
 
 ## Question Generation
 
@@ -89,3 +97,10 @@ quiz runs. The crumb total is not consumed when karma is granted.
 
 Quiz awards are idempotent per quiz session: closing the same session more than
 once must not award extra crumbs or karma.
+
+## Background Database Failures
+
+If a background iteration encounters a transient SQLite busy/locked error, it
+logs the failure, waits the existing check interval, and continues with the next
+iteration. Permanent database errors and programming errors must not be hidden
+by this recovery. Task cancellation continues to stop the job immediately.

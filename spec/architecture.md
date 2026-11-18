@@ -57,7 +57,7 @@ Inside a vertical slice, the following layers may exist:
 
 - Presentation may depend on application contracts for the same slice.
 - Application may depend on domain contracts and infrastructure interfaces.
-- Domain rules must not depend on Telegram, aiogram, SQLite, VoidAI, files, or environment variables.
+- Domain rules must not depend on Telegram, aiogram, SQLite, OpenAI, files, or environment variables.
 - Infrastructure may implement interfaces needed by application code.
 - Shared infrastructure is allowed when it reduces duplication without hiding business behaviour.
 - Shared business logic is allowed only when it is stable and shared by at least two slices.
@@ -82,7 +82,7 @@ For the MVP and near-term refactor:
 - keep one deployable bot process;
 - keep SQLite as the default database;
 - keep aiogram as the Telegram presentation adapter;
-- keep VoidAI-compatible chat completions as the LLM integration contract;
+- keep native OpenAI chat completions as the LLM integration contract;
 - do not introduce queues, Redis, microservices, or a general plugin system as architecture requirements;
 - prefer explicit vertical-slice contracts over generic framework abstractions.
 

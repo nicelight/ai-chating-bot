@@ -2,9 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import wraps
 from typing import Any, Literal, Protocol
+
+_spam_vote_operation_lock = asyncio.Lock()
+
+
+def serialize_spam_vote_operation(operation):
+    """Serialize vote reads, Telegram actions, and writes in the single bot loop."""
+    @wraps(operation)
+    async def serialized(*args, **kwargs):
+        async with _spam_vote_operation_lock:
+            return await operation(*args, **kwargs)
+
+    return serialized
+
 
 AuditEvent = dict[str, object]
 ModerationActionStatus = Literal[
@@ -79,6 +94,26 @@ async def claim_pending_resolution_action(
             claimed_at=claimed_at,
         )
     return session
+
+
+async def mark_confirmed_spam(
+    session: Any,
+    *,
+    observed_at: datetime,
+    database_path: str | None = None,
+) -> None:
+    """Persist the vote verdict independently of Telegram action success."""
+    if session.status != "resolved_spam":
+        return
+    from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
+        GroupMemberStateRepository,
+    )
+
+    await GroupMemberStateRepository(database_path).mark_seen_in_spam(
+        telegram_chat_id=session.target_message.telegram_chat_id,
+        telegram_user_id=session.author.telegram_user_id,
+        observed_at=observed_at,
+    )
 
 
 def finalize_session_resolution(
@@ -196,9 +231,11 @@ __all__ = [
     "build_action_event",
     "claim_pending_resolution_action",
     "finalize_session_resolution",
+    "mark_confirmed_spam",
     "merge_action_status",
     "missing_permission_warning",
     "moderation_error_code",
     "moderation_status",
     "review_key_for_session",
+    "serialize_spam_vote_operation",
 ]

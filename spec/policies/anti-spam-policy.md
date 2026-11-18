@@ -20,9 +20,9 @@ Messages without a normal Telegram user author, such as anonymous admin messages
 
 ## Model Configuration
 
-Anti-spam uses `VOIDAI_SPAM_MODEL` for cheap classification.
+Anti-spam uses `OPENAI_SPAM_MODEL` for cheap classification, defaulting to `gpt-6-luna`.
 
-If `VOIDAI_SPAM_MODEL` is not configured, the runtime may fall back to `VOIDAI_MODEL` and should log a warning.
+Missing or blank `OPENAI_SPAM_MODEL` uses `gpt-6-luna`, independently of the main conversation model. See `spec/policies/llm-provider-policy.md`.
 
 The classifier result must include a spam probability in the range `0..1`.
 
@@ -103,6 +103,13 @@ For users with group-local karma `> 0` and a deterministic high-risk signal:
 the automatic delete-and-ban spam branch succeeds or a spam vote resolves as
 spam. It must not be set for `needs_vote`, classifier probability alone,
 manual report creation, or skipped review.
+
+In the single-process runtime, starting spam voting, processing a vote, and
+background resolution are serialized through one shared lock. Each operation
+reads its state after acquiring the lock and keeps it through Telegram actions
+and final persistence. This prevents an older snapshot from overwriting a newer
+verdict. Other voting operations may wait for slow Telegram actions; parallel
+voting throughput is not a requirement for this implementation.
 
 `GroupMemberState.is_privileged` is a reserved future donor flag. It grants no
 current anti-spam skip, no voting privilege, no admin status, and no elevated

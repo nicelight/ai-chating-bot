@@ -10,23 +10,19 @@ provider calls when those behaviours are governed by narrower slice policies.
 
 ## Telegram Connectivity
 
-The bot process must not exit only because Telegram network connectivity is
-temporarily unavailable during runtime startup or polling bootstrap.
+Create the Telegram runtime and register its routers once per process.
+While polling is running, rely on aiogram's built-in getUpdates backoff for
+transient fetch-update failures.
 
-Transient Telegram connectivity failures include network transport errors,
-Telegram server errors, retry-after responses, and request timeouts.
+If startup or polling exits with an error, log the failure, cancel background
+jobs, close the Telegram client session, and let the error terminate the
+process. The production Docker Compose `restart: unless-stopped` policy owns
+process recovery. Do not recreate dispatchers and reattach the same routers
+inside a process-level retry loop.
 
-When a transient Telegram connectivity failure happens before or around polling
-startup, the runtime must:
-
-- log a compact operator-visible retry message;
-- keep detailed exception diagnostics in durable logs;
-- close the failed Telegram client session;
-- cancel per-attempt background jobs before retrying;
-- retry with bounded backoff instead of terminating the process.
-
-Once aiogram polling is running, the runtime may rely on aiogram's built-in
-getUpdates backoff for fetch-update failures.
+This deliberately accepts a short restart interruption and possible missed
+messages. A direct Python invocation without an external supervisor does not
+restart automatically.
 
 ## Fatal Errors
 

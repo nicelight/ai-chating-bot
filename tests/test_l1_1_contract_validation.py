@@ -226,11 +226,17 @@ class SpamReviewValidationTests(unittest.TestCase):
 
     def test_rejects_invalid_classifier_metadata(self):
         with self.assertRaises(ValueError):
-            SpamClassifierReview(provider="openai", model="gpt-5.5")
+            SpamClassifierReview(provider="unsupported", model="gpt-5.5")
         with self.assertRaises(ValueError):
             SpamClassifierReview(provider="voidai", model="")
         with self.assertRaises(ValueError):
             SpamClassifierReview(provider="voidai", model="a" * 129)
+
+    def test_accepts_openai_and_historical_voidai_classifier_metadata(self):
+        for provider in ("openai", "voidai", "deterministic_policy"):
+            with self.subTest(provider=provider):
+                classifier = SpamClassifierReview(provider=provider, model="model-name")
+                self.assertEqual(classifier.provider, provider)
 
     def test_requires_classifier_when_eligible(self):
         with self.assertRaises(ValueError):

@@ -15,10 +15,12 @@ from src.slices.anti_spam.application.spam_resolution_actions import (
     build_action_event as _action_event,
     claim_pending_resolution_action as _claim_pending_resolution_action,
     finalize_session_resolution as _finalize_session,
+    mark_confirmed_spam as _mark_confirmed_spam,
     missing_permission_warning,
     moderation_error_code as _error_code,
     moderation_status as _moderation_status,
     review_key_for_session as _review_key,
+    serialize_spam_vote_operation,
 )
 from src.slices.anti_spam.application.spam_vote_sessions import (
     resolve_spam_vote_session,
@@ -61,6 +63,7 @@ class SpamVoteLifecycleRunResult:
     events: tuple[AuditEvent, ...]
 
 
+@serialize_spam_vote_operation
 async def run_spam_vote_lifecycle_once(
     *,
     bot: Any | None = None,
@@ -98,6 +101,11 @@ async def run_spam_vote_lifecycle_once(
         if claimed_session is None:
             continue
 
+        await _mark_confirmed_spam(
+            claimed_session,
+            observed_at=checked_at,
+            database_path=getattr(vote_repository, "database_path", None),
+        )
         updated, action_events = await _apply_lifecycle_actions(
             moderation=moderation_port,
             session=claimed_session,

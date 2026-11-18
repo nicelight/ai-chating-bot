@@ -63,7 +63,7 @@ ai-chating-bot/
 |  |  |- __init__.py
 |  |  |- history_snapshot.py
 |  |  |- prompt_builder.py
-|  |  |- voidai_api.py
+|  |  |- openai_api.py
 |  |- utils/
 |     |- file_utils.py
 |     |- logging_helpers.py
@@ -74,7 +74,7 @@ ai-chating-bot/
 ## Key Responsibilities
 
 - `src/main.py` — Entrypoint: configures logging, initialises the database, registers routers, and starts polling.
-- `src/config.py` — Loads environment variables (`BOT_TOKEN`, `VOIDAI_API_KEY`, `VOIDAI_MODEL`, `DATABASE_PATH`, `COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`).
+- `src/config.py` — Loads environment variables (`BOT_TOKEN`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `DATABASE_PATH`, `COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`).
 - `src/database/database.py` — Creates tables and applies lightweight migrations for the conversation feature.
 - `src/handlers/common.py` — Public `/start` command.
 - `src/handlers/conversation/` — Conversation feature split by concern:
@@ -86,7 +86,7 @@ ai-chating-bot/
   - `utils.py` — Admin detection and bot display name caching.
 - `src/services/prompt_builder.py` — Assembles `PromptPayload` objects using prompt fragments stored in `src/prompts/`.
 - `src/services/history_snapshot.py` — Saves and restores per-chat history snapshots under `logs/chats_history/for_startup/*.jsonl`.
-- `src/services/voidai_api.py` — Sends prompts to the VoidAI API and returns model responses.
+- `src/services/openai_api.py` — Sends prompts to the OpenAI API and returns model responses.
 - `src/utils/file_utils.py` — Small file maintenance helpers such as bounded log trimming.
 - `src/utils/logging_helpers.py` — Provides `notify_console` for consistent stderr notifications.
 

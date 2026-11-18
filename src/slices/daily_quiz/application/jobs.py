@@ -9,6 +9,8 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import aiosqlite
+
 from src.config import QUIZ_CHECK_INTERVAL_SECONDS
 from src.infrastructure.telegram.quiz import create_quiz_keyboard, quiz_session_key
 from src.slices.daily_quiz.application.question_generator import (
@@ -51,10 +53,16 @@ async def run_daily_quiz_once(
             pin_enabled = await repo.get_group_quiz_pin_enabled(
                 claimed_schedule.telegram_chat_id
             )
+            if not await repo.is_scheduled_quiz_allowed(claimed_schedule.telegram_chat_id):
+                await repo.mark_schedule_skipped(claimed_schedule.id)
+                continue
             question = await question_generator(
                 group_name=str(claimed_schedule.telegram_chat_id),
                 thematic=thematic,
             )
+            if not await repo.is_scheduled_quiz_allowed(claimed_schedule.telegram_chat_id):
+                await repo.mark_schedule_skipped(claimed_schedule.id)
+                continue
             await _send_scheduled_quiz(
                 bot,
                 repo=repo,
@@ -65,6 +73,8 @@ async def run_daily_quiz_once(
                 pin_enabled=pin_enabled,
                 now=current_time,
             )
+        except aiosqlite.OperationalError:
+            raise
         except Exception:
             logger.exception(
                 "Failed to send daily quiz chat_id=%s schedule_id=%s",
@@ -86,12 +96,26 @@ async def run_daily_quiz_background_jobs(
 ) -> None:
     """Run daily quiz jobs until cancelled."""
     repo = repository or DailyQuizRepository()
-    try:
-        while True:
+    while True:
+        try:
             await run_daily_quiz_once(bot, repository=repo)
-            await sleep(check_interval_seconds)
-    except asyncio.CancelledError:
-        raise
+        except aiosqlite.OperationalError as exc:
+            error_code = getattr(exc, "sqlite_errorcode", None)
+            if error_code is not None:
+                # Extended SQLite result codes retain the primary code in the low byte.
+                transient = (error_code & 0xFF) in {5, 6}  # SQLITE_BUSY / SQLITE_LOCKED
+            else:
+                # Python 3.10 does not expose sqlite_errorcode.
+                transient = str(exc) in {
+                    "database is locked",
+                    "database is busy",
+                    "database table is locked",
+                    "database schema is locked",
+                }
+            if not transient:
+                raise
+            logger.warning("Daily quiz database is busy; retrying next interval: %s", exc)
+        await sleep(check_interval_seconds)
 
 
 async def send_daily_quiz_now(

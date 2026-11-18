@@ -3,6 +3,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from src.slices.anti_spam.application.spam_vote_sessions import (
     StartSpamVoteSessionCommand,
@@ -170,6 +171,14 @@ def make_session():
 
 
 class SpamVoteCallbackHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        patcher = patch(
+            "src.slices.participant_reputation.infrastructure.group_member_state_repository.GroupMemberStateRepository",
+            autospec=True,
+        )
+        self.member_repository = patcher.start().return_value
+        self.addCleanup(patcher.stop)
+
     async def test_malformed_callback_data_is_rejected_with_alert(self):
         callback = FakeCallbackQuery(data="bad")
 
@@ -335,6 +344,11 @@ class SpamVoteCallbackHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repo.session.votes.spam_count, 1)
         self.assertEqual(repo.session.resolution_reason, "privileged_vote")
         self.assertEqual(repo.session.resolution_action_status, "succeeded")
+        self.member_repository.mark_seen_in_spam.assert_awaited_once_with(
+            telegram_chat_id=CHAT_ID,
+            telegram_user_id=42,
+            observed_at=NOW,
+        )
         self.assertEqual(
             bot.banned_members,
             [{"chat_id": CHAT_ID, "user_id": 42, "until_date": None}],
@@ -402,6 +416,7 @@ class SpamVoteCallbackHandlerTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(repo.session.resolution_action_status, "failed_missing_permissions")
+        self.member_repository.mark_seen_in_spam.assert_awaited_once()
         self.assertEqual(len(bot.sent_messages), 1)
         self.assertIn("недостаточно прав", bot.sent_messages[0][0][1])
         self.assertIn("73%", bot.sent_messages[0][0][1])
@@ -432,6 +447,7 @@ class SpamVoteCallbackHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(repo.session.status, "resolved_not_spam")
         self.assertEqual(repo.session.resolution_action_status, "failed_provider_error")
+        self.member_repository.mark_seen_in_spam.assert_not_awaited()
         self.assertEqual(repo.session.failure_error_code, "E503_TELEGRAM_PROVIDER_ERROR")
         self.assertTrue(
             any(

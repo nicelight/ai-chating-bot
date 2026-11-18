@@ -30,11 +30,13 @@ from src.slices.anti_spam.application.spam_resolution_actions import (
     NOT_SPAM_APOLOGY,
     build_action_event as _action_event,
     claim_pending_resolution_action as _claim_pending_resolution_action,
+    mark_confirmed_spam as _mark_confirmed_spam,
     merge_action_status as _merge_action_status,
     missing_permission_warning,
     moderation_error_code as _error_code,
     moderation_status as _moderation_status,
     review_key_for_session as _review_key,
+    serialize_spam_vote_operation,
 )
 from src.slices.anti_spam.application.spam_vote_sessions import (
     CastSpamVoteCommand,
@@ -108,6 +110,7 @@ async def handle_spam_vote_callback(callback_query: CallbackQuery, bot: Any) -> 
     await process_spam_vote_callback(callback_query, bot)
 
 
+@serialize_spam_vote_operation
 async def process_spam_vote_callback(
     callback_query: Any,
     bot: Any,
@@ -222,6 +225,11 @@ async def process_spam_vote_callback(
         )
         if claimed_session is None:
             return tuple(events)
+        await _mark_confirmed_spam(
+            claimed_session,
+            observed_at=created_at,
+            database_path=getattr(repo, "database_path", None),
+        )
         resolved_session, action_events = await _apply_resolution_actions(
             bot=bot,
             session=claimed_session,

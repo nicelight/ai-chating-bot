@@ -122,7 +122,7 @@ class SpamReviewEligibility:
 
 @dataclass(frozen=True)
 class SpamClassifierReview:
-    provider: Literal["voidai", "deterministic_policy"]
+    provider: Literal["openai", "voidai", "deterministic_policy"]
     model: str
     fallback_to_primary_model: bool | None = None
 
@@ -130,7 +130,7 @@ class SpamClassifierReview:
         validate_enum(
             "classifier.provider",
             self.provider,
-            {"voidai", "deterministic_policy"},
+            {"openai", "voidai", "deterministic_policy"},
         )
         if not 1 <= len(self.model) <= 128:
             raise ValueError("classifier.model must be between 1 and 128 chars")

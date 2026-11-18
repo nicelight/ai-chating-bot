@@ -1,5 +1,5 @@
-"""Transitional VoidAI client boundary for conversation assistant code."""
+"""Compatibility import for the former conversation provider boundary."""
 
-from src.services.voidai_api import get_llm_response
+from src.services.openai_api import get_llm_response
 
 __all__ = ["get_llm_response"]

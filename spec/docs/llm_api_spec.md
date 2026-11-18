@@ -1,5 +1,8 @@
 > Status banner: Current VoidAI integration implementation reference. Canonical artifacts win on conflict; read `spec/README.md`, `spec/intent.md`, `spec/architecture.md`, `spec/l1-scope.md`, and `spec/schemas/conversation-session-core.json` first.
 
+> Historical VoidAI reference. The active native OpenAI integration is specified in
+> `spec/policies/llm-provider-policy.md`; use `RUNBOOK.md` for current configuration.
+
 # VoidAI LLM API Contract
 
 This document summarises how `src/services/voidai_api.py::get_llm_response` communicates with the VoidAI chat completions endpoint and how the prompt is assembled before each request.

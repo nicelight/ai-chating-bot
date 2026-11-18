@@ -108,7 +108,7 @@ Runtime target:
 - Python 3.10+;
 - aiogram 3.x;
 - SQLite through `aiosqlite`;
-- VoidAI-compatible chat completions;
+- native OpenAI chat completions;
 - layered monolith organized around vertical slices under `src/slices/`.
 
 Primary slices:

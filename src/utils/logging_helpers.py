@@ -22,7 +22,7 @@ _CATEGORY_COLORS = {
     "BOT": "\033[35m",
     "CHAT": "\033[36m",
     "ASSIST": "\033[32m",
-    "VOIDAI": "\033[34m",
+    "OPENAI": "\033[34m",
     "SPAM": "\033[33m",
     "VOTE": "\033[35m",
     "MOD": "\033[31m",
@@ -145,8 +145,8 @@ class OperatorConsoleFormatter(logging.Formatter):
                 return "SPAM"
         name = record.name.casefold()
         text = message.casefold()
-        if "voidai" in name or "voidai" in text or "llm" in text:
-            return "VOIDAI"
+        if "openai" in name or "openai" in text or "llm" in text:
+            return "OPENAI"
         if "spam_vote" in name or "spam vote" in text:
             return "VOTE"
         if "anti_spam" in name or "anti-spam" in text or "spam" in text:
@@ -332,7 +332,7 @@ def _summarize_known_message(message: str) -> str:
     if message.startswith("No pending history"):
         return "Ответ ассистента отменен: нет истории"
     if message.startswith("LLM returned no response"):
-        return "VoidAI не вернул ответ ассистенту"
+        return "OpenAI не вернул ответ ассистенту"
     if message.startswith("Assistant call blocked"):
         return "Запрос ассистента пропущен: лимит вызовов"
     if message.startswith("Anti-spam stopped"):
@@ -345,18 +345,16 @@ def _summarize_known_message(message: str) -> str:
         return "Репутация: реакция обработана"
     if message.startswith("Reputation signal handled"):
         return "Репутация: сигнал обработан"
-    if message.startswith("Sending prompt to VoidAI API"):
+    if message.startswith("Sending prompt to OpenAI API"):
         group = _quoted_field(message, "group")
         suffix = f" для {group}" if group else ""
-        return f"\t\t\tSending PROMPT в VoidAI{suffix}"
+        return f"\t\t\tSending PROMPT в OpenAI{suffix}"
     if message.startswith("Handled brigadier trigger"):
         return _assistant_flow_summary(message, "Ассистент обработал вызов бригадира")
-    if message.startswith("Error from VoidAI API"):
-        return "VoidAI вернул ошибку"
-    if message.startswith("An exception occurred while contacting VoidAI API"):
-        return "Запрос к VoidAI завершился с ошибкой"
-    if message.startswith("VOIDAI_SPAM_MODEL is not configured"):
-        return "Модель спам-классификатора не задана; используется основная"
+    if message.startswith("Error from OpenAI API"):
+        return "OpenAI вернул ошибку"
+    if message.startswith("An exception occurred while contacting OpenAI API"):
+        return "Запрос к OpenAI завершился с ошибкой"
     if message.startswith("Spam classifier provider failed"):
         return "Провайдер спам-классификатора упал"
     if message.startswith("Spam classifier failed"):

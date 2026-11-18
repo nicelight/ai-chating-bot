@@ -47,6 +47,22 @@ class DailyQuizRepository:
     async def list_active_quiz_chat_ids(self) -> list[int]:
         return [chat_id for chat_id, _thematic in await self.list_active_quiz_chats()]
 
+    async def is_scheduled_quiz_allowed(self, telegram_chat_id: int) -> bool:
+        async with aiosqlite.connect(self.database_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT 1
+                FROM Groups g
+                JOIN AiConversationSettings s ON s.group_id = g.id
+                JOIN AllowedClientGroups a ON a.telegram_chat_id = g.telegram_chat_id
+                WHERE g.telegram_chat_id = ?
+                  AND s.is_active = 1
+                  AND COALESCE(s.daily_quiz_enabled, 1) = 1
+                """,
+                (telegram_chat_id,),
+            )
+            return await cursor.fetchone() is not None
+
     async def get_group_quiz_settings(
         self,
         telegram_chat_id: int,
@@ -264,7 +280,15 @@ class DailyQuizRepository:
         return _schedule_from_row(row) if row else None
 
     async def list_due_schedules(self, now: datetime) -> list[DailyQuizSchedule]:
+        utc_today = _format_datetime(now)[:10]
         async with aiosqlite.connect(self.database_path) as db:
+            await db.execute(
+                """
+                UPDATE DailyQuizSchedules SET status = 'skipped'
+                WHERE status = 'planned' AND quiz_date < ?
+                """,
+                (utc_today,),
+            )
             cursor = await db.execute(
                 """
                 SELECT DailyQuizSchedules.id,
@@ -277,16 +301,20 @@ class DailyQuizRepository:
                 FROM DailyQuizSchedules
                 JOIN Groups g ON g.telegram_chat_id = DailyQuizSchedules.telegram_chat_id
                 JOIN AiConversationSettings s ON s.group_id = g.id
+                JOIN AllowedClientGroups a ON a.telegram_chat_id = g.telegram_chat_id
                 WHERE DailyQuizSchedules.status = 'planned'
+                  AND DailyQuizSchedules.quiz_date = ?
                   AND DailyQuizSchedules.scheduled_at <= ?
+                  AND s.is_active = 1
                   AND COALESCE(s.daily_quiz_enabled, 1) = 1
                 ORDER BY DailyQuizSchedules.scheduled_at,
                          DailyQuizSchedules.telegram_chat_id,
                          DailyQuizSchedules.id
                 """,
-                (_format_datetime(now),),
+                (utc_today, _format_datetime(now)),
             )
             rows = await cursor.fetchall()
+            await db.commit()
         return [_schedule_from_row(row) for row in rows]
 
     async def claim_schedule_for_sending(
@@ -313,7 +341,18 @@ class DailyQuizRepository:
                     return None
 
                 schedule = _schedule_from_row(row)
-                if schedule.status != "planned" or schedule.scheduled_at > now:
+                if schedule.status != "planned":
+                    await db.rollback()
+                    return None
+                utc_today = _format_datetime(now)[:10]
+                if schedule.quiz_date < utc_today:
+                    await db.execute(
+                        "UPDATE DailyQuizSchedules SET status = 'skipped' WHERE id = ?",
+                        (schedule.id,),
+                    )
+                    await db.commit()
+                    return None
+                if schedule.quiz_date != utc_today or schedule.scheduled_at > now:
                     await db.rollback()
                     return None
 
@@ -501,17 +540,6 @@ class DailyQuizRepository:
         async with aiosqlite.connect(self.database_path) as db:
             cursor = await db.execute(
                 """
-                SELECT choice_index
-                FROM DailyQuizVotes
-                WHERE session_key = ? AND voter_telegram_user_id = ?
-                """,
-                (session_key, voter_telegram_user_id),
-            )
-            previous = await cursor.fetchone()
-            if previous is not None:
-                return "duplicate"
-            await db.execute(
-                """
                 INSERT INTO DailyQuizVotes (
                     session_key,
                     voter_telegram_user_id,
@@ -519,6 +547,7 @@ class DailyQuizRepository:
                     voted_at
                 )
                 VALUES (?, ?, ?, ?)
+                ON CONFLICT(session_key, voter_telegram_user_id) DO NOTHING
                 """,
                 (
                     session_key,
@@ -528,7 +557,7 @@ class DailyQuizRepository:
                 ),
             )
             await db.commit()
-        return "accepted"
+        return "accepted" if cursor.rowcount else "duplicate"
 
     async def close_session_and_award(
         self,

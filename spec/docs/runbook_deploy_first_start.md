@@ -10,9 +10,9 @@ This runbook deploys the Telegram bot as a single Docker container using Docker 
 
 - A Linux server with outbound HTTPS access (TCP/443) to:
   - `api.telegram.org`
-  - `api.voidai.app`
+  - `api.openai.com`
 - Docker Engine + Docker Compose plugin installed (`docker compose version` works).
-- A Telegram bot token (`BOT_TOKEN`) and VoidAI API key (`VOIDAI_API_KEY`).
+- A Telegram bot token (`BOT_TOKEN`) and OpenAI API key (`OPENAI_API_KEY`).
 
 ## 1) Create a deploy directory
 
@@ -47,13 +47,13 @@ Minimum required:
 
 ```bash
 BOT_TOKEN=123456:telegram_token_here
-VOIDAI_API_KEY=voidai_key_here
+OPENAI_API_KEY=openai_key_here
 ```
 
 Optional overrides:
 
 ```bash
-VOIDAI_MODEL=gpt-4o-mini
+OPENAI_MODEL=gpt-6.2-sol
 COUNT_NEW_MSG=5
 INACTIVE_TIME_SEC=30
 ```

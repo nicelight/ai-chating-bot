@@ -9,7 +9,7 @@ from unittest.mock import patch
 class SpamClassifierAdapterTestCase(unittest.TestCase):
     def import_classifier(self, env):
         old_src_config_attr = self.pop_module_attr("src", "config")
-        old_infra_voidai_attr = self.pop_module_attr("src.infrastructure", "voidai_api")
+        old_infra_openai_attr = self.pop_module_attr("src.infrastructure", "openai_api")
         old_anti_spam_classifier_attr = self.pop_module_attr(
             "src.slices.anti_spam.infrastructure",
             "spam_classifier",
@@ -19,7 +19,7 @@ class SpamClassifierAdapterTestCase(unittest.TestCase):
             "src.slices.anti_spam.infrastructure.spam_classifier",
             None,
         )
-        old_infra = sys.modules.pop("src.infrastructure.voidai_api", None)
+        old_infra = sys.modules.pop("src.infrastructure.openai_api", None)
         try:
             with patch.dict(os.environ, env, clear=True), patch("dotenv.load_dotenv"):
                 module = importlib.import_module(
@@ -41,14 +41,14 @@ class SpamClassifierAdapterTestCase(unittest.TestCase):
                     None,
                 )
             if old_infra is not None:
-                sys.modules["src.infrastructure.voidai_api"] = old_infra
+                sys.modules["src.infrastructure.openai_api"] = old_infra
             else:
-                sys.modules.pop("src.infrastructure.voidai_api", None)
+                sys.modules.pop("src.infrastructure.openai_api", None)
             self.restore_module_attr("src", "config", old_src_config_attr)
             self.restore_module_attr(
                 "src.infrastructure",
-                "voidai_api",
-                old_infra_voidai_attr,
+                "openai_api",
+                old_infra_openai_attr,
             )
             self.restore_module_attr(
                 "src.slices.anti_spam.infrastructure",
@@ -168,6 +168,7 @@ class SpamClassifierAdapterTestCase(unittest.TestCase):
 
         self.assertTrue(result.succeeded)
         self.assertEqual(result.model, "cheap-spam-model")
+        self.assertEqual(result.classifier_provider, "openai")
         self.assertFalse(result.fallback_to_primary_model)
         self.assertEqual(calls[0]["model"], "cheap-spam-model")
         self.assertIn("Return exactly one JSON object", calls[0]["system_prompt"])
@@ -200,7 +201,7 @@ class SpamClassifierAdapterTestCase(unittest.TestCase):
         self.assertNotIn("</reviewed_message>", calls[0])
         self.assertIn("<\\/reviewed_message>", calls[0])
 
-    def test_fallback_to_main_model_is_observable(self):
+    def test_default_spam_model_is_independent_of_main_model(self):
         classifier = self.import_classifier(self.env())
         calls = []
 
@@ -221,9 +222,17 @@ class SpamClassifierAdapterTestCase(unittest.TestCase):
         )
 
         self.assertTrue(result.succeeded)
-        self.assertEqual(calls, ["conversation-model"])
-        self.assertEqual(result.model, "conversation-model")
-        self.assertTrue(result.fallback_to_primary_model)
+        self.assertEqual(calls, ["gpt-6-luna"])
+        self.assertEqual(result.model, "gpt-6-luna")
+        self.assertFalse(result.fallback_to_primary_model)
+
+    def test_blank_spam_model_uses_independent_default(self):
+        for value in ("", " \t "):
+            with self.subTest(value=value):
+                classifier = self.import_classifier(self.env(spam_model=value))
+                selected = classifier.select_spam_model()
+                self.assertEqual(selected.model, "gpt-6-luna")
+                self.assertFalse(selected.fallback_to_primary_model)
 
     def test_malformed_output_returns_typed_failure_without_actionable_result(self):
         classifier = self.import_classifier(self.env(spam_model="spam-model"))
@@ -248,7 +257,7 @@ class SpamClassifierAdapterTestCase(unittest.TestCase):
         classifier = self.import_classifier(self.env(spam_model="spam-model"))
 
         async def fake_client(system_prompt, content, model, group_name):
-            raise classifier.VoidAIProviderError("provider down")
+            raise classifier.OpenAIProviderError("provider down")
 
         result = asyncio.run(
             classifier.classify_spam_message(
@@ -264,11 +273,11 @@ class SpamClassifierAdapterTestCase(unittest.TestCase):
     def env(self, spam_model=None):
         env = {
             "BOT_TOKEN": "bot-token",
-            "VOIDAI_API_KEY": "voidai-key",
-            "VOIDAI_MODEL": "conversation-model",
+            "OPENAI_API_KEY": "openai-key",
+            "OPENAI_MODEL": "conversation-model",
         }
         if spam_model is not None:
-            env["VOIDAI_SPAM_MODEL"] = spam_model
+            env["OPENAI_SPAM_MODEL"] = spam_model
         return env
 
 
