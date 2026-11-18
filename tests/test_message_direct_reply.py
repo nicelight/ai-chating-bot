@@ -198,6 +198,9 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.is_client_group_allowed = self.allowed_group_patcher.start()
         self.addCleanup(self.allowed_group_patcher.stop)
+        # These are handler unit tests; persistence is covered separately.
+        self.enterContext(patch.object(messages, "record_group_member_message", AsyncMock()))
+        self.enterContext(patch.object(messages, "remember_telegram_user", AsyncMock()))
 
     async def test_inactive_chat_ignored(self):
         bot = FakeBot()
