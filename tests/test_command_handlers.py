@@ -87,6 +87,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
             command_names,
             {
                 "/help",
+                "/multiagent",
                 "/about",
                 "/addclientgroup",
                 "/statusconv",
@@ -355,6 +356,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                     "Redirection group: @target_group\n"
                     "Ban report: off\n"
                     "Censure: off\n"
+                    "Multi-agent: off\n"
                     "Victorina: off\n"
                     "Victorina thematic: power supplies\n"
                     "Victorina vote time: 12 minutes\n"

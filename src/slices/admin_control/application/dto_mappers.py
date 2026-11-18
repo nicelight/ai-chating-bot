@@ -86,6 +86,10 @@ def group_control_profile_from_current_settings(
             _read(settings, "moderation_censure_enabled", True),
             "moderation_censure_enabled",
         ),
+        multi_agent_enabled=_optional_bool(
+            _read(settings, "multi_agent_enabled", False),
+            "multi_agent_enabled",
+        ),
         daily_quiz_enabled=_optional_bool(
             _read(settings, "daily_quiz_enabled", True),
             "daily_quiz_enabled",

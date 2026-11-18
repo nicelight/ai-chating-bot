@@ -76,6 +76,7 @@ async def initialize_db():
                 daily_quiz_thematic TEXT DEFAULT NULL,
                 daily_quiz_vote_time_minutes INTEGER DEFAULT NULL,
                 daily_quiz_pin_enabled INTEGER NOT NULL DEFAULT 1,
+                multi_agent_enabled INTEGER NOT NULL DEFAULT 0,
                 last_message_time TIMESTAMP,
                 FOREIGN KEY (group_id) REFERENCES Groups (id)
             );
@@ -140,6 +141,11 @@ async def initialize_db():
                 "ALTER TABLE AiConversationSettings ADD COLUMN daily_quiz_pin_enabled INTEGER NOT NULL DEFAULT 1;"
             )
 
+        if "multi_agent_enabled" not in settings_columns:
+            await db.execute(
+                "ALTER TABLE AiConversationSettings ADD COLUMN multi_agent_enabled INTEGER NOT NULL DEFAULT 0;"
+            )
+
         # Sync the group activity flag with conversation settings state
         await db.execute(
             """
@@ -165,6 +171,7 @@ async def initialize_db():
                 moderation_censure_enabled = COALESCE(moderation_censure_enabled, 1),
                 daily_quiz_enabled = COALESCE(daily_quiz_enabled, 1),
                 daily_quiz_pin_enabled = COALESCE(daily_quiz_pin_enabled, 1),
+                multi_agent_enabled = COALESCE(multi_agent_enabled, 0),
                 redirection_group = CASE
                     WHEN LOWER(redirection_group) = '@deaf_gif_bot' THEN NULL
                     ELSE redirection_group

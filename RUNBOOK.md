@@ -427,6 +427,21 @@ QUIZ_CHECK_INTERVAL_SECONDS=60
 Новые записи аудита содержат provider `openai`; исторические `voidai` читаются
 без изменения базы. Само редактирование кода не переключает запущенный сервер.
 
+### DeepSeek для /multiagent
+
+В серверном `/opt/ai-chating-bot/.env`:
+
+```env
+DEEPSEEK_API_KEY=your_deepseek_key
+DEEPSEEK_MODEL=deepseek-flash
+```
+
+Ключ необязателен для запуска бота. Без него работает обычный OpenAI-режим,
+включение `/multiagent` отклоняется. После изменения `.env` пересоздать контейнер:
+`docker compose up -d --force-recreate bot`. Админ разрешённой группы включает
+`/multiagent on`; настройка сохраняется в SQLite. Второй провайдер оплачивается
+отдельно в DeepSeek, кредиты OpenAI на него не распространяются.
+
 ### Кредиты и остановка AI
 
 В API Platform Billing оставить **Auto-reload OFF**, если автоматическая покупка

@@ -14,6 +14,7 @@ from aiogram.types import Message, MessageReactionUpdated
 from aiogram.utils.chat_action import ChatActionSender
 
 from src.infrastructure.telegram.actors import reputation_reaction_actor_user_id
+from src.handlers import multi_agent
 from src.infrastructure.telegram.message_sender import send_text_in_chunks
 from src.handlers.anti_spam.integration import (
     attach_message_observation_metadata,
@@ -275,6 +276,12 @@ async def _allow_or_reply_to_assistant_call_cap(
     return False
 
 
+async def _multi_agent_group_is_active(chat_id: int, group_id: int) -> bool:
+    if not await is_client_group_allowed(chat_id):
+        return False
+    return bool((await get_conversation_settings(group_id))["is_active"])
+
+
 async def _handle_brigadier_trigger(
     message: Message,
     state: FSMContext,
@@ -328,13 +335,30 @@ async def _handle_brigadier_trigger(
         )
         bot_display_name = await get_bot_display_name(bot)
 
-        response = await _request_llm_response(
-            bot=bot,
-            chat_id=message.chat.id,
-            prompt=prompt,
-            group_name=_get_group_name(message),
-            delay_before_request=1,
-        )
+        comparison = None
+        if multi_agent.is_multi_agent_enabled(settings):
+            if not await _multi_agent_group_is_active(message.chat.id, group_id):
+                await reset_message_counter(group_id)
+                return
+            comparison = await multi_agent.build_multi_agent_response_with_typing(
+                bot=bot,
+                chat_id=message.chat.id,
+                system_prompt=prompt.system,
+                content=prompt.user,
+                current_message=multi_agent.build_current_focus(trigger_plan.relevant_history),
+                mode=trigger_plan.prompt_mode,
+                allows_no_reply=prompt.allows_no_reply,
+                group_name=_get_group_name(message),
+            )
+            response = comparison.text or None
+        else:
+            response = await _request_llm_response(
+                bot=bot,
+                chat_id=message.chat.id,
+                prompt=prompt,
+                group_name=_get_group_name(message),
+                delay_before_request=1,
+            )
 
         response_decision = decide_model_response(
             response,
@@ -358,11 +382,17 @@ async def _handle_brigadier_trigger(
         response_text = response_decision.text or ""
 
         try:
-            await send_text_in_chunks(
-                bot,
-                message.chat.id,
-                response_text,
-            )
+            if comparison is not None:
+                if not await _multi_agent_group_is_active(message.chat.id, group_id):
+                    await reset_message_counter(group_id)
+                    return
+                await multi_agent.send_multi_agent_response(bot, message.chat.id, comparison)
+            else:
+                await send_text_in_chunks(
+                    bot,
+                    message.chat.id,
+                    response_text,
+                )
         except Exception:
             logger.exception("Failed to send AI response for brigadier trigger chat_id=%s", message.chat.id)
             notify_console("Failed to send AI response for brigadier trigger; check logs.", prefix=CONSOLE_PREFIX)
@@ -656,13 +686,30 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
 
         bot_display_name = await get_bot_display_name(bot)
 
-        response = await _request_llm_response(
-            bot=bot,
-            chat_id=message.chat.id,
-            prompt=prompt,
-            group_name=_get_group_name(message),
-            delay_before_request=1,
-        )
+        comparison = None
+        if multi_agent.is_multi_agent_enabled(settings):
+            if not await _multi_agent_group_is_active(message.chat.id, group_id):
+                await reset_message_counter(group_id)
+                return
+            comparison = await multi_agent.build_multi_agent_response_with_typing(
+                bot=bot,
+                chat_id=message.chat.id,
+                system_prompt=prompt.system,
+                content=prompt.user,
+                current_message=multi_agent.build_current_focus(direct_plan.history),
+                mode=direct_plan.prompt_mode,
+                allows_no_reply=prompt.allows_no_reply,
+                group_name=_get_group_name(message),
+            )
+            response = comparison.text or None
+        else:
+            response = await _request_llm_response(
+                bot=bot,
+                chat_id=message.chat.id,
+                prompt=prompt,
+                group_name=_get_group_name(message),
+                delay_before_request=1,
+            )
 
         response_decision = decide_model_response(
             response,
@@ -681,12 +728,21 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
         response_text = response_decision.text or ""
 
         try:
-            await send_text_in_chunks(
-                bot,
-                message.chat.id,
-                response_text,
-                reply_to_message_id=message.message_id,
-            )
+            if comparison is not None:
+                if not await _multi_agent_group_is_active(message.chat.id, group_id):
+                    await reset_message_counter(group_id)
+                    return
+                await multi_agent.send_multi_agent_response(
+                    bot, message.chat.id, comparison,
+                    reply_to_message_id=message.message_id,
+                )
+            else:
+                await send_text_in_chunks(
+                    bot,
+                    message.chat.id,
+                    response_text,
+                    reply_to_message_id=message.message_id,
+                )
         except Exception:
             logger.exception("Failed to send AI response chat_id=%s", message.chat.id)
             notify_console("Failed to send AI response; check logs.", prefix=CONSOLE_PREFIX)

@@ -83,6 +83,7 @@ class GroupControlProfileMapperTests(unittest.TestCase):
             moderation_censure_enabled=False,
             daily_quiz_vote_time_minutes=15,
             daily_quiz_pin_enabled=False,
+            multi_agent_enabled=True,
         )
 
         profile = group_control_profile_from_current_settings(
@@ -120,6 +121,7 @@ class GroupControlProfileMapperTests(unittest.TestCase):
         self.assertIsNone(profile.daily_quiz_thematic)
         self.assertEqual(profile.daily_quiz_vote_time_minutes, 15)
         self.assertIs(profile.daily_quiz_pin_enabled, False)
+        self.assertTrue(profile.multi_agent_enabled)
 
     def test_maps_internal_ban_report_setting_to_public_contract_name(self):
         profile = group_control_profile_from_current_settings(
@@ -139,6 +141,7 @@ class GroupControlProfileMapperTests(unittest.TestCase):
 
         self.assertTrue(profile.anti_spam_public_ban_reports_enabled)
         self.assertTrue(profile.moderation_censure_enabled)
+        self.assertFalse(profile.multi_agent_enabled)
 
     def test_rejects_invalid_spam_threshold_order(self):
         with self.assertRaises(ValueError):

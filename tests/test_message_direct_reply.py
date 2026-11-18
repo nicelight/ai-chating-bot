@@ -961,5 +961,112 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         process_reaction.assert_not_awaited()
 
 
+
+class MultiAgentMessageFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def exercise(self, mode, *, cap_blocked=False, spam_stopped=False,
+                       configured=True, revoke=None, empty=False):
+        from contextlib import ExitStack
+        from src.handlers import multi_agent
+
+        bot, state = FakeBot(), FakeState()
+        message = make_direct_reply_message() if mode == "direct" else make_group_text_message()
+        settings = active_settings(multi_agent_enabled=True)
+        access = {"allowed": True}
+        result = multi_agent.MultiAgentResponse(()) if empty else multi_agent.MultiAgentResponse((
+            multi_agent.MultiAgentAnswer("A", "openai", "first answer"),
+            multi_agent.MultiAgentAnswer("B", "deepseek", "second answer"),
+        ))
+
+        async def generate(**kwargs):
+            if revoke == "stop":
+                settings["is_active"] = False
+            if revoke == "allowlist":
+                access["allowed"] = False
+            return result
+
+        mocks = {
+            "is_client_group_allowed": AsyncMock(side_effect=lambda _: access["allowed"]),
+            "get_or_create_group": AsyncMock(return_value=GROUP_ID),
+            "get_conversation_settings": AsyncMock(return_value=settings),
+            "record_assistant_call": AsyncMock(return_value=blocked_cap_result() if cap_blocked else allowed_cap_result()),
+            "record_group_member_message": AsyncMock(),
+            "remember_telegram_user": AsyncMock(),
+            "update_message_counter_and_time": AsyncMock(),
+            "get_role_and_goal": AsyncMock(return_value=("role", "goal")),
+            "get_bot_display_name": AsyncMock(return_value="Test Bot"),
+            "try_is_user_admin": AsyncMock(return_value=False),
+            "process_reputation_signal": AsyncMock(return_value=SimpleNamespace(processed=False)),
+            "review_message_for_spam": AsyncMock(return_value=spam_result(stopped=spam_stopped)),
+            "_request_llm_response": AsyncMock(return_value="ordinary answer"),
+            "send_text_in_chunks": AsyncMock(),
+            "reset_message_counter": AsyncMock(),
+        }
+        with ExitStack() as stack:
+            for name, mock in mocks.items():
+                stack.enter_context(patch.object(messages, name, mock))
+            stack.enter_context(patch.object(multi_agent.deepseek_api, "is_configured", return_value=configured))
+            request = stack.enter_context(patch.object(multi_agent, "build_multi_agent_response_with_typing", AsyncMock(side_effect=generate)))
+            send = stack.enter_context(patch.object(multi_agent, "send_multi_agent_response", AsyncMock()))
+            if mode == "direct":
+                await messages.handle_reply_to_bot(message, state, bot)
+            else:
+                await messages.handle_group_messages(message, state, bot)
+        return mocks, request, send, state.storage.get_chat_data(bot, CHAT_ID), result
+
+    async def test_both_trigger_paths_count_once_and_store_delivered_answers_once(self):
+        for mode in ("direct", "name_trigger"):
+            with self.subTest(mode=mode):
+                mocks, request, send, data, result = await self.exercise(mode)
+                mocks["record_assistant_call"].assert_awaited_once()
+                mocks["_request_llm_response"].assert_not_awaited()
+                request.assert_awaited_once()
+                self.assertEqual(request.call_args.kwargs["mode"], mode)
+                send.assert_awaited_once()
+                if mode == "direct":
+                    self.assertEqual(send.call_args.kwargs["reply_to_message_id"], 55)
+                entries = [entry for entry in data["history"] if entry["role"] == "assistant"]
+                self.assertEqual(len(entries), 1)
+                self.assertIn(result.text, entries[0]["content"])
+                mocks["reset_message_counter"].assert_awaited_once()
+                if mode == "name_trigger":
+                    self.assertEqual(data["pending_history"], [])
+
+    async def test_cap_and_moderation_suppress_both_providers(self):
+        for mode in ("direct", "name_trigger"):
+            for gate in ("cap_blocked", "spam_stopped"):
+                with self.subTest(mode=mode, gate=gate):
+                    mocks, request, send, data, _ = await self.exercise(mode, **{gate: True})
+                    request.assert_not_awaited()
+                    send.assert_not_awaited()
+                    mocks["_request_llm_response"].assert_not_awaited()
+
+    async def test_missing_second_key_uses_ordinary_path(self):
+        for mode in ("direct", "name_trigger"):
+            with self.subTest(mode=mode):
+                mocks, request, send, data, _ = await self.exercise(mode, configured=False)
+                request.assert_not_awaited()
+                send.assert_not_awaited()
+                mocks["_request_llm_response"].assert_awaited_once()
+                mocks["send_text_in_chunks"].assert_awaited_once()
+
+    async def test_stop_or_authorization_revocation_prevents_delivery_and_history(self):
+        for mode in ("direct", "name_trigger"):
+            for revoke in ("stop", "allowlist"):
+                with self.subTest(mode=mode, revoke=revoke):
+                    mocks, request, send, data, _ = await self.exercise(mode, revoke=revoke)
+                    request.assert_awaited_once()
+                    send.assert_not_awaited()
+                    self.assertFalse(any(entry["role"] == "assistant" for entry in data["history"]))
+                    mocks["reset_message_counter"].assert_awaited_once()
+
+    async def test_total_failure_resets_counter_without_history_or_vote(self):
+        for mode in ("direct", "name_trigger"):
+            with self.subTest(mode=mode):
+                mocks, request, send, data, _ = await self.exercise(mode, empty=True)
+                request.assert_awaited_once()
+                send.assert_not_awaited()
+                self.assertFalse(any(entry["role"] == "assistant" for entry in data["history"]))
+                mocks["reset_message_counter"].assert_awaited_once()
+
 if __name__ == "__main__":
     unittest.main()

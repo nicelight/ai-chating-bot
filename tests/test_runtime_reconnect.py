@@ -82,6 +82,7 @@ class RuntimeLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         bot = SimpleNamespace(
             get_me=AsyncMock(),
+            set_my_commands=AsyncMock(),
             delete_webhook=AsyncMock(side_effect=fail_webhook),
             session=SimpleNamespace(close=AsyncMock()),
         )

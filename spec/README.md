@@ -33,6 +33,7 @@ Read these first:
 | `spec/policies/anti-spam-policy.md` | Stable rules for spam thresholds, voting, actions, and audit retention. |
 | `spec/policies/moderation-policy.md` | Stable rules for profanity moderation, 24-hour mute, rules link warnings, and karma penalty. |
 | `spec/policies/daily-quiz-policy.md` | Stable rules for the daily quiz, knowledge crumbs, and quiz-based karma. |
+| `spec/policies/multi-agent-policy.md` | Admin-controlled OpenAI/DeepSeek two-answer mode and informational voting. |
 | `spec/policies/llm-provider-policy.md` | Native OpenAI connection, model selection, failures, and legacy audit compatibility. |
 | `spec/policies/model-output-policy.md` | Required strict JSON output contract for the cheap anti-spam classifier. |
 | `spec/policies/conversation-assistant-policy.md` | Stable conversation assistant rules, including text-only media visibility. |

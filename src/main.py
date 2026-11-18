@@ -16,6 +16,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import BotCommand
 
 # Ensure the project root is on sys.path when the file is executed directly
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -118,6 +119,11 @@ async def run_telegram_runtime_once() -> None:
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties())
         # bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN)) не работает, когда бот отправляет код. 
         await bot.get_me()
+        await bot.set_my_commands([
+            BotCommand(command="start", description="Запустить Бригадира"),
+            BotCommand(command="help", description="Справка по командам"),
+            BotCommand(command="multiagent", description="Два ответа и голосование"),
+        ])
         storage = MemoryStorage()
         await load_history_from_disk(bot, storage)
         trim_file_lines(FINAL_PROMPT_FILE, 500)

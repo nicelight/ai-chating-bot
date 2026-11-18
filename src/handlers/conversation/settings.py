@@ -363,6 +363,20 @@ async def set_conversation_status(group_id: int, is_active: bool) -> None:
         await db.commit()
 
 
+async def set_multi_agent_enabled(group_id: int, enabled: bool) -> None:
+    """Persist whether explicit assistant calls compare two providers."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            """
+            INSERT INTO AiConversationSettings (group_id, multi_agent_enabled)
+            VALUES (?, ?)
+            ON CONFLICT(group_id) DO UPDATE SET multi_agent_enabled = excluded.multi_agent_enabled
+            """,
+            (group_id, int(enabled)),
+        )
+        await db.commit()
+
+
 async def set_role(group_id: int, role: str) -> None:
     """Persist a custom role/persona for the group."""
     async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -711,6 +725,7 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         "spam_auto_ban_threshold": DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
         "moderation_censure_enabled": True,
         "moderation_rules_message_url": None,
+        "multi_agent_enabled": False,
     }
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -729,7 +744,8 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
                 acs.spam_auto_ban_threshold,
                 acs.moderation_censure_enabled,
                 acs.moderation_rules_message_url,
-                g.is_conversation_active
+                g.is_conversation_active,
+                acs.multi_agent_enabled
             FROM Groups AS g
             LEFT JOIN AiConversationSettings AS acs ON acs.group_id = g.id
             WHERE g.id = ?
@@ -755,6 +771,7 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         stored_moderation_censure_enabled,
         stored_moderation_rules_message_url,
         group_flag,
+        stored_multi_agent_enabled,
     ) = row
     is_active_value = stored_is_active if stored_is_active is not None else group_flag
     is_active = bool(is_active_value)
@@ -804,6 +821,7 @@ async def get_conversation_settings(group_id: int) -> dict[str, Any]:
         "spam_auto_ban_threshold": spam_auto_ban_threshold,
         "moderation_censure_enabled": moderation_censure_enabled,
         "moderation_rules_message_url": stored_moderation_rules_message_url,
+        "multi_agent_enabled": bool(stored_multi_agent_enabled),
     }
 
 

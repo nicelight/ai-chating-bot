@@ -27,6 +27,11 @@ class OpenAIProviderError(RuntimeError):
     """Raised when the OpenAI provider does not return usable text."""
 
 
+def is_billing_suspended() -> bool:
+    """Report the existing process-local suspension without changing it."""
+    return _billing_failure_code is not None
+
+
 async def get_chat_completion(
     *,
     system_prompt: str,
@@ -159,4 +164,4 @@ def _bounded_metadata(value: object, max_length: int) -> str:
     return text
 
 
-__all__ = ["OpenAIProviderError", "get_chat_completion", "get_llm_response"]
+__all__ = ["OpenAIProviderError", "get_chat_completion", "get_llm_response", "is_billing_suspended"]

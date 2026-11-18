@@ -82,7 +82,7 @@ For the MVP and near-term refactor:
 - keep one deployable bot process;
 - keep SQLite as the default database;
 - keep aiogram as the Telegram presentation adapter;
-- keep native OpenAI chat completions as the LLM integration contract;
+- keep native OpenAI chat completions as the primary LLM integration contract, with a native DeepSeek adapter for optional two-answer conversation mode;
 - do not introduce queues, Redis, microservices, or a general plugin system as architecture requirements;
 - prefer explicit vertical-slice contracts over generic framework abstractions.
 

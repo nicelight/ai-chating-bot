@@ -78,8 +78,11 @@ class GroupControlProfile:
     daily_quiz_thematic: str | None = None
     daily_quiz_vote_time_minutes: int | None = None
     daily_quiz_pin_enabled: bool | None = None
+    multi_agent_enabled: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.multi_agent_enabled) is not bool:
+            raise ValueError("multi_agent_enabled must be a boolean")
         validate_identifier("id", self.id, max_length=128)
         validate_pattern(
             "profile_key",

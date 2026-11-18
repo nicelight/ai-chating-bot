@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Telegram Bot Interaction Contract
-  version: 0.7.0
+  version: 0.8.0
   description: >
     L1 API contract for observable Telegram commands, messages, and callbacks.
     This document describes bot interactions, not an HTTP server exposed by the runtime.
@@ -259,6 +259,42 @@ paths:
               schema:
                 $ref: "#/components/schemas/DailyQuizCallbackResult"
 
+  /telegram/callbacks/multi-agent-vote:
+    post:
+      operationId: handleMultiAgentVote
+      summary: Record or change one participant's informational A/B vote.
+      x-telegram-interaction: callback
+      x-allowed-client-group-required: true
+      x-idempotent: true
+      description: >
+        Requires active conversation and an unexpired process-local vote session
+        bound to the callback's actual chat and message. No karma effects.
+        Unknown sessions, including buttons from before restart, are rejected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [telegram_chat_id, telegram_message_id, actor, callback_data]
+              additionalProperties: false
+              properties:
+                telegram_chat_id:
+                  type: integer
+                telegram_message_id:
+                  type: integer
+                  minimum: 1
+                actor:
+                  $ref: "#/components/schemas/TelegramUserActor"
+                callback_data:
+                  type: string
+                  pattern: '^multiagent_vote:(?:[1-9][0-9]*:)?[ab]$'
+                  description: An explicit message id must match telegram_message_id.
+      responses:
+        "200":
+          description: Vote accepted or rejected with a callback acknowledgement.
+
+
 components:
   schemas:
     TelegramActor:
@@ -493,6 +529,7 @@ components:
             - victorinathematic
             - victorinavotetime
             - victorinapin
+            - multiagent
         telegram_chat_id:
           type: integer
         actor:
@@ -521,6 +558,9 @@ components:
             voting window, or a whole minute value from 1 to 300 to update it.
             For /victorinapin this may be absent to show the current quiz
             pinning setting, or exactly `on` or `off`.
+            For /multiagent this may be absent, `on`, or `off`; absent toggles
+            the persisted group setting. Enabling requires the second provider
+            to be configured. See multi-agent-policy.md.
             /ask ignores argument_text and starts one quiz immediately.
         reply_target:
           $ref: "#/components/schemas/KarmaAdjustmentTarget"

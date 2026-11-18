@@ -217,3 +217,11 @@ These are compatibility decisions for the L1.0 canonical layer. They do not intr
 - Group admins may configure the rules URL with `/rulesurl <url>`.
 - Missing mute permissions are recorded as moderation action failures; they do not delete the message, start spam voting, or ban the author.
 - Admin reply `/mute` is separate from classifier-driven profanity moderation. It applies a Telegram mute to the replied normal user and never deletes the original message. Admins, bots, anonymous admins, and sender_chat/group-authored messages are not valid `/mute` targets.
+
+## Multi-agent conversation answers
+
+`conversation_assistant` supports admin-controlled `/multiagent [on|off]` in
+allowed groups. Persist `GroupControlProfile.multi_agent_enabled`, default
+false. Direct replies/name calls compare OpenAI and DeepSeek answers; votes are
+informational and process-local. Provider selection, missing-key behavior,
+callback validation and acceptance follow `spec/policies/multi-agent-policy.md`.

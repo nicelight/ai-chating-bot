@@ -137,6 +137,13 @@ class GroupControlProfileValidationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     make_group_control_profile(redirection_group=redirection_group)
 
+    def test_multi_agent_setting_is_boolean_and_defaults_false(self):
+        self.assertFalse(make_group_control_profile().multi_agent_enabled)
+        self.assertTrue(make_group_control_profile(multi_agent_enabled=True).multi_agent_enabled)
+        for value in (None, "on", 1):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                make_group_control_profile(multi_agent_enabled=value)
+
     def test_rejects_invalid_censure_enabled(self):
         for value in ("on", 1):
             with self.subTest(value=value):

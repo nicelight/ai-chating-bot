@@ -66,13 +66,13 @@
       "items": {
         "type": "string",
         "enum": [
-            "conversation_assistant",
-            "admin_control",
-            "anti_spam",
-            "group_member_state",
-            "participant_reputation",
-            "moderation",
-            "daily_quiz"
+          "conversation_assistant",
+          "admin_control",
+          "anti_spam",
+          "group_member_state",
+          "participant_reputation",
+          "moderation",
+          "daily_quiz"
         ]
       }
     },
@@ -170,6 +170,11 @@
     "daily_quiz_pin_enabled": {
       "type": "boolean",
       "description": "Whether active quiz messages should be pinned after publishing. Absence means enabled for backward compatibility."
+    },
+    "multi_agent_enabled": {
+      "type": "boolean",
+      "default": false,
+      "description": "Persisted admin-controlled two-answer mode for direct replies/name calls. Uses OpenAI and DeepSeek; absence means disabled."
     }
   }
 }

@@ -18,6 +18,7 @@ The spec-layer now also covers a first safety and reputation expansion: group-lo
   - AI anti-spam;
   - participant relationship and game mechanics;
   - admin configuration and observability.
+- Let group admins enable two independent OpenAI/DeepSeek answers with participant preference voting, without bypassing conversation limits or moderation.
 - Use cheaper LLM classification for anti-spam decisions without forcing the conversation assistant onto the same model.
 - Reward useful participants through group-local karma signals based on reply thank-you messages, weighted Telegram reactions, and explicit admin adjustments.
 - Let the community resolve uncertain spam decisions through inline voting before severe actions are applied.
@@ -42,7 +43,7 @@ The spec-layer now also covers a first safety and reputation expansion: group-lo
 ## Constraints
 
 - Runtime remains a Python Telegram bot unless a later architecture decision supersedes this.
-- Current framework constraints are Python 3.10+, aiogram 3.x, SQLite, AsyncIO, and native OpenAI chat completions.
+- Current framework constraints are Python 3.10+, aiogram 3.x, SQLite, AsyncIO, and native OpenAI chat completions; optional two-answer mode also uses native DeepSeek chat completions.
 - Configuration commands that mutate group behaviour remain admin-gated.
 - Groups must be explicitly authorized by a bot owner before conversation, reputation, anti-spam, spam-vote, moderation, or mutating group-control behaviour may run there.
 - Group-specific settings and history continuity must survive bot restarts.

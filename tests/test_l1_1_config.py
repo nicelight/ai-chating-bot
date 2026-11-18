@@ -71,6 +71,32 @@ class L11ConfigTestCase(unittest.TestCase):
         self.assertEqual(config.OPENAI_MODEL, "conversation-model")
         self.assertEqual(config.OPENAI_SPAM_MODEL, "spam-model")
 
+    def test_deepseek_is_optional_and_uses_its_own_model_default(self):
+        for optional in ({}, {"DEEPSEEK_API_KEY": " \t ", "DEEPSEEK_MODEL": " \n "}):
+            with self.subTest(optional=optional):
+                config = self.import_config({
+                    "BOT_TOKEN": "bot-token", "OPENAI_API_KEY": "openai-key", **optional,
+                })
+                self.assertEqual(config.DEEPSEEK_API_KEY, "")
+                self.assertEqual(config.DEEPSEEK_MODEL, "deepseek-flash")
+                self.assertEqual(config.OPENAI_API_KEY, "openai-key")
+                self.assertEqual(config.OPENAI_MODEL, "gpt-6.2-sol")
+                self.assertEqual(config.OPENAI_SPAM_MODEL, "gpt-6-luna")
+                self.assertEqual(config.QUIZ_MODEL, "gpt-6.2-sol")
+
+    def test_deepseek_settings_are_independent_and_trimmed(self):
+        config = self.import_config({
+            "BOT_TOKEN": "bot-token", "OPENAI_API_KEY": "openai-key",
+            "DEEPSEEK_API_KEY": " deepseek-key ", "DEEPSEEK_MODEL": " custom-deepseek ",
+        })
+        self.assertEqual(config.DEEPSEEK_API_KEY, "deepseek-key")
+        self.assertEqual(config.DEEPSEEK_MODEL, "custom-deepseek")
+        self.assertEqual(config.OPENAI_API_KEY, "openai-key")
+
+    def test_deepseek_key_cannot_replace_required_openai_key(self):
+        with self.assertRaisesRegex(ValueError, "OPENAI_API_KEY"):
+            self.import_config({"BOT_TOKEN": "bot-token", "DEEPSEEK_API_KEY": "deepseek-key"})
+
     def test_model_defaults_and_blank_settings(self):
         for model_settings in ({}, {"OPENAI_MODEL": " ", "OPENAI_SPAM_MODEL": "", "QUIZ_MODEL": "\t"}):
             with self.subTest(model_settings=model_settings):

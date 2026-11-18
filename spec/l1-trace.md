@@ -52,3 +52,12 @@ L0 goal: Detect direct and obfuscated profanity deterministically and, when grou
 -> L1 policy: `spec/policies/moderation-policy.md`
 -> L1 event: `spec/events/moderation-action-event.json`, `spec/events/reputation-event.json`
 -> Why critical: Profanity moderation changes Telegram permissions, visible warnings, karma, and audit records, so it must be explicit before runtime code applies mutes or penalties.
+
+## Two-answer conversation mode
+
+L0 goal: Compare independent OpenAI/DeepSeek answers without bypassing group
+controls or assistant-call caps.
+
+- GroupControlProfile.multi_agent_enabled: persisted admin-controlled mode.
+- Telegram interface: /multiagent and multi-agent-vote callback.
+- Multi-agent policy: provider separation, output, failures and bounded votes.

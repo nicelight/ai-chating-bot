@@ -77,6 +77,13 @@ class OpenAIProviderTests(unittest.IsolatedAsyncioTestCase):
             group_name="Test group",
         )
 
+    def test_billing_suspension_accessor_is_read_only(self):
+        self.assertFalse(self.provider.is_billing_suspended())
+        with patch.object(self.provider, "_billing_failure_code", "credit_balance_exhausted"):
+            self.assertTrue(self.provider.is_billing_suspended())
+            self.assertEqual(self.provider._billing_failure_code, "credit_balance_exhausted")
+        self.assertFalse(self.provider.is_billing_suspended())
+
     async def test_native_endpoint_credentials_models_and_prompt_roles(self):
         for model in ("gpt-6.2-sol", "gpt-6-luna", "custom-quiz-model"):
             with self.subTest(model=model):

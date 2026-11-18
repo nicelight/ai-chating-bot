@@ -121,6 +121,7 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "spam_auto_ban_threshold": DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
                 "moderation_censure_enabled": False,
                 "moderation_rules_message_url": "https://t.me/group/123",
+                "multi_agent_enabled": False,
             },
         )
 
@@ -187,6 +188,19 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
 
         settings = await settings_module.get_conversation_settings(group_id)
         self.assertIs(settings["auto_ban_report_enabled"], False)
+
+    async def test_multi_agent_mode_migrates_false_and_persists_across_initialization(self):
+        group_id = await self._create_legacy_database()
+        await database_module.initialize_db()
+        self.assertFalse((await settings_module.get_conversation_settings(group_id))["multi_agent_enabled"])
+        await settings_module.set_multi_agent_enabled(group_id, True)
+        await database_module.initialize_db()
+        current = await settings_module.get_conversation_settings(group_id)
+        self.assertTrue(current["multi_agent_enabled"])
+        profile = group_control_profile_from_current_settings(current, telegram_chat_id=CHAT_ID)
+        self.assertTrue(profile.multi_agent_enabled)
+        await settings_module.set_multi_agent_enabled(group_id, False)
+        self.assertFalse((await settings_module.get_conversation_settings(group_id))["multi_agent_enabled"])
 
     async def test_moderation_censure_enabled_round_trips_false(self):
         await database_module.initialize_db()
@@ -656,6 +670,7 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "daily_quiz_thematic",
                 "daily_quiz_vote_time_minutes",
                 "daily_quiz_pin_enabled",
+                "multi_agent_enabled",
             }.issubset(settings_columns)
         )
 
@@ -676,6 +691,7 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
                 "spam_auto_ban_threshold": DEFAULT_SPAM_AUTO_BAN_THRESHOLD,
                 "moderation_censure_enabled": True,
                 "moderation_rules_message_url": None,
+                "multi_agent_enabled": False,
             },
         )
 

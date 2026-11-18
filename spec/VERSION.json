@@ -1,5 +1,5 @@
 {
-  "version": "0.12.2",
+  "version": "0.13.0",
   "released_at": "2026-11-18",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
@@ -8,6 +8,11 @@
   ],
   "conflict_policy": "When legacy/reference files under spec/docs/ or spec/contracts/ conflict with canonical artifacts indexed by spec/README.md, the canonical artifacts win.",
   "changes": [
+    {
+      "scope": "conversation_assistant",
+      "type": "add",
+      "description": "Port multiagent two-answer mode using native OpenAI and optional DeepSeek; admin/allowlist-controlled persistent setting and chat-local informational voting."
+    },
     {
       "scope": "policies",
       "type": "update",

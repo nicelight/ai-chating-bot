@@ -10,6 +10,7 @@ from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.types import Message
 from src.config import BOT_OWNER_USER_IDS
+from src.infrastructure.deepseek_api import is_configured as is_deepseek_configured
 from src.handlers.anti_spam.integration import (
     process_manual_karma_adjustment_signal,
     start_manual_report_vote_session,
@@ -54,6 +55,7 @@ from .settings import (
     set_inactivity_timeout,
     set_message_period,
     set_moderation_censure_enabled,
+    set_multi_agent_enabled,
     set_moderation_rules_message_url,
     set_redirection_group,
     set_replies_cap,
@@ -515,6 +517,9 @@ async def cmd_status_conversation(message: Message) -> None:
     goal_display = goal_text.strip() if goal_text and goal_text.strip() else "not set"
     redirection_group_display = settings["redirection_group"] or "not configured"
     ban_report_display = "on" if settings["auto_ban_report_enabled"] else "off"
+    multi_agent_display = "on" if settings.get("multi_agent_enabled", False) else "off"
+    if multi_agent_display == "on" and not is_deepseek_configured():
+        multi_agent_display += " (DeepSeek не настроен; используется обычный ответ)"
     censure_display = "on" if settings.get("moderation_censure_enabled", True) else "off"
     quiz_repository = DailyQuizRepository()
     (
@@ -543,6 +548,7 @@ async def cmd_status_conversation(message: Message) -> None:
             f"Redirection group: {redirection_group_display}\n"
             f"Ban report: {ban_report_display}\n"
             f"Censure: {censure_display}\n"
+            f"Multi-agent: {multi_agent_display}\n"
             f"Victorina: {quiz_display}\n"
             f"Victorina thematic: {quiz_thematic_display}\n"
             f"Victorina vote time: {quiz_vote_time_minutes} minutes\n"
@@ -804,6 +810,31 @@ async def cmd_mute(message: Message, bot: Bot) -> None:
         f"пользователь сможет писать в чат через {penalty_days} {day_word}. "
         f"Теперь его рейтинг {current_karma}"
     )
+
+
+@router.message(Command("multiagent"))
+async def cmd_multiagent(message: Message, bot: Bot) -> None:
+    """Enable, disable, or toggle two-provider answers in an allowed group."""
+    if not _ensure_group_chat(message):
+        await message.answer("This command is only available in group chats.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+    if not await _ensure_admin(message, bot):
+        await message.answer(ADMIN_ONLY_MESSAGE)
+        return
+    mode = _parse_on_off_argument(message.text)
+    if mode is None:
+        await message.answer("Используйте /multiagent, /multiagent on или /multiagent off.")
+        return
+    group_id = await get_or_create_group(message.chat.id)
+    settings = await get_conversation_settings(group_id)
+    enabled = not settings.get("multi_agent_enabled", False) if mode == "toggle" else mode == "on"
+    if enabled and not is_deepseek_configured():
+        await message.answer("Режим двух ответов недоступен: второй провайдер DeepSeek ещё не настроен.")
+        return
+    await set_multi_agent_enabled(group_id, enabled)
+    await message.answer(f"Режим двух ответов {'включён' if enabled else 'выключен'}.")
 
 
 @router.message(Command("victorina"))
@@ -1285,6 +1316,7 @@ async def cmd_help(message: Message) -> None:
             "/victorinathematic [текст] - задать или посмотреть тематику вопросов викторины.\n"
             "/victorinavotetime [минуты] - задать или посмотреть время голосования викторины.\n"
             "/victorinapin [on|off] - включить или выключить закрепление викторины.\n"
+            "/multiagent [on|off] - два независимых ответа и голосование.\n"
             "/startconv - включить разговорный режим.\n"
             "/stopconv - выключить разговорный режим.\n"
             "/role <текст> - задать роль и стиль бота.\n"

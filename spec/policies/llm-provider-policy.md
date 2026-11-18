@@ -2,10 +2,12 @@
 
 ## Native OpenAI integration
 
-The bot sends conversation, anti-spam, and daily quiz requests directly to
+The primary provider sends conversation, anti-spam, and daily quiz requests directly to
 `https://api.openai.com/v1/chat/completions`, authenticated with
 `OPENAI_API_KEY`. No VoidAI proxy or implicit provider fallback is used.
 The user requested this migration and selected the models below on 2026-11-18.
+The optional second answer in `/multiagent` uses native DeepSeek as specified
+in `multi-agent-policy.md`; it does not replace the primary OpenAI provider.
 
 - `OPENAI_MODEL` defaults to `gpt-6.2-sol` for conversation.
 - `OPENAI_SPAM_MODEL` defaults to `gpt-6-luna`, independently of the main model.
