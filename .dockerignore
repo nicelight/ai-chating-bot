@@ -9,5 +9,6 @@ data/
 db.sqlite3
 src/db.sqlite3
 *.sqlite3
-.env
+.env*
+backups/
 
