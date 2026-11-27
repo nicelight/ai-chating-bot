@@ -75,6 +75,34 @@ canonical spec is corrected.
 
 Memory entry point: `.memory/INDEX.yaml`.
 
+## Publishing to GitHub
+
+This workflow applies to Codex, OpenClaw, and other agents working in
+`nicelight/ai-chating-bot`. Use the destination branch authorized for the task.
+
+1. Fetch the destination branch, review the diff against its current head, and
+   run the relevant checks. Include only the intended files. Keep local
+   environment files, credentials, logs, and deployment backups out of Git.
+2. Use `git push` when the environment has working Git credentials. If
+   `gh auth status` reports an invalid token or Git cannot authenticate, check
+   whether the connected GitHub integration has write access to the repository.
+   Its authorization is independent of the local GitHub CLI.
+3. With a writable GitHub integration, publish via its repository write tools.
+   To publish existing local commits, upload their changed blobs, build each
+   tree on its parent tree, and create the commits in order. Verify that the
+   resulting tree hashes match the local commits. Update the destination ref
+   from its verified head by fast-forward only. If the ref has moved, fetch and
+   review the new head before retrying. API-created commits can have different
+   IDs because their commit metadata differs.
+4. Fetch the published branch and verify its head and contents. If API-created
+   commits have different IDs, preserve the original local commits in a local
+   branch before aligning the working branch with the published one. Report
+   the repository URL and published commit IDs.
+
+When neither route has write access, report which access is missing and keep
+the local commits. Use GitHub's device login when the user wants to restore CLI
+access. Keep tokens and authentication codes out of repository files.
+
 ## Subagent Task Template
 
 ```text
