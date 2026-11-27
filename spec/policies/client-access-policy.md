@@ -35,6 +35,6 @@ owner can allow a group before adding the bot to it.
 Conversation, reputation, anti-spam, spam-vote, profanity moderation, and mutating group-control
 behaviour must not run in non-allowed groups.
 
-Public informational commands such as `/help` and `/about` may remain available
-outside allowed groups because they do not activate paid or safety-sensitive
-bot behaviour.
+Informational commands such as `/about` and administrator-only `/help` may
+be available outside allowed groups because they do not activate paid or
+safety-sensitive bot behaviour.

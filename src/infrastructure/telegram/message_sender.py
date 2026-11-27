@@ -5,8 +5,26 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from aiogram.types import EphemeralMessageParameters, Message
+
 CHUNK_SIZE = 4000
 SEND_DELAY_SECONDS = 2
+
+
+async def answer_command_privately(message: Message, text: str) -> None:
+    """Send a command reply to its caller in the current chat."""
+    if message.chat.type not in {"group", "supergroup"}:
+        await message.answer(text)
+        return
+
+    caller = message.from_user
+    if caller is None or caller.is_bot or message.sender_chat is not None:
+        return
+
+    await message.answer(
+        text,
+        ephemeral_message_parameters=EphemeralMessageParameters(receiver_user_id=caller.id),
+    )
 
 
 async def send_text_in_chunks(

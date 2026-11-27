@@ -19,11 +19,13 @@ from src.handlers.anti_spam.integration import (
 )
 from src.contracts.telegram import parse_public_group_username, parse_telegram_user_username
 from src.infrastructure.telegram.actors import is_group_anonymous_bot_user
+from src.infrastructure.telegram.message_sender import answer_command_privately
 from src.infrastructure.telegram.moderation import mute_chat_member_until
 from src.slices.admin_control.application.admin_policy import (
     can_mutate_group_configuration,
     status_has_admin_rights,
 )
+from src.slices.participant_reputation.domain.reputation_policy import OTHER_KARMA_VIEW_THRESHOLD
 from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
     GroupMemberStateRepository,
 )
@@ -100,12 +102,15 @@ async def _ensure_admin(message: Message, bot: Bot) -> bool:
     return await is_user_admin(bot, message.chat.id, user_id)
 
 
-async def _ensure_allowed_client_group(message: Message) -> bool:
+async def _ensure_allowed_client_group(message: Message, *, private_reply: bool = False) -> bool:
     if not _ensure_group_chat(message):
         return True
     if await is_client_group_allowed(message.chat.id):
         return True
-    await message.answer(CLIENT_GROUP_NOT_ALLOWED_MESSAGE)
+    if private_reply:
+        await answer_command_privately(message, CLIENT_GROUP_NOT_ALLOWED_MESSAGE)
+    else:
+        await message.answer(CLIENT_GROUP_NOT_ALLOWED_MESSAGE)
     return False
 
 
@@ -508,7 +513,7 @@ async def cmd_status_conversation(message: Message) -> None:
     if not _ensure_group_chat(message):
         await message.answer("This command is only available in group chats.")
         return
-    if not await _ensure_allowed_client_group(message):
+    if not await _ensure_allowed_client_group(message, private_reply=True):
         return
 
     group_id = await get_or_create_group(message.chat.id)
@@ -542,7 +547,8 @@ async def cmd_status_conversation(message: Message) -> None:
     vote_threshold_display = _threshold_percent(_settings_vote_threshold(settings))
     auto_ban_threshold_display = _threshold_percent(_settings_auto_ban_threshold(settings))
 
-    await message.answer(
+    await answer_command_privately(
+        message,
         (
             f"Bot is {active_text}.\n"
             f"Responds after: {settings['message_period']} messages.\n"
@@ -575,8 +581,9 @@ async def cmd_raiting(message: Message, bot: Bot) -> None:
         return
 
     repository = GroupMemberStateRepository()
+    # Check eligibility before querying the leaderboard or contacting Telegram.
     own_reputation = await repository.get_group_member_state(message.chat.id, caller.id)
-    if own_reputation is None or own_reputation.karma <= 10:
+    if own_reputation is None or own_reputation.karma <= OTHER_KARMA_VIEW_THRESHOLD:
         return
 
     top_reputations = await repository.list_top_group_member_states(
@@ -590,7 +597,8 @@ async def cmd_raiting(message: Message, bot: Bot) -> None:
     caller_name = _telegram_user_display_name(caller)
     if caller_name:
         resolved_names[caller.id] = caller_name
-    await message.answer(
+    await answer_command_privately(
+        message,
         _format_raiting_response(
             top_reputations,
             own_reputation,
@@ -626,7 +634,10 @@ async def cmd_karma(message: Message, bot: Bot) -> None:
     if not _ensure_group_chat(message):
         await message.answer("Команда /karma доступна в групповом чате.")
         return
-    if not await _ensure_allowed_client_group(message):
+    caller = message.from_user
+    if caller is None or caller.is_bot or message.sender_chat is not None:
+        return
+    if not await _ensure_allowed_client_group(message, private_reply=True):
         return
 
     usage = "Используйте /karma @username или ответьте командой /karma на сообщение пользователя."
@@ -634,27 +645,44 @@ async def cmd_karma(message: Message, bot: Bot) -> None:
     if len(parts) > 1:
         username = parse_telegram_user_username(parts[1]) if len(parts) == 2 else None
         if username is None:
-            await message.answer(usage)
+            await answer_command_privately(message, usage)
             return
-        target = await _find_karma_member(bot, message.chat.id, username)
+        caller_username = parse_telegram_user_username(f"@{caller.username or ''}")
+        target = (
+            caller if username == caller_username else await _find_karma_member(bot, message.chat.id, username)
+        )
         if target is None:
-            await message.answer(
-                f"Не удалось найти {username} в этой группе. Ответьте командой /karma на его сообщение."
+            await answer_command_privately(
+                message,
+                f"Не удалось найти {username} в этой группе. Ответьте командой /karma на его сообщение.",
             )
             return
     else:
         reply = message.reply_to_message
         if reply is None:
-            await message.answer(usage)
+            await answer_command_privately(message, usage)
             return
         target = reply.from_user
         if reply.sender_chat is not None or target is None or target.is_bot:
-            await message.answer("Ответьте командой /karma на сообщение, отправленное пользователем.")
+            await answer_command_privately(
+                message, "Ответьте командой /karma на сообщение, отправленное пользователем."
+            )
             return
 
-    state = await GroupMemberStateRepository().get_group_member_state(message.chat.id, target.id)
+    repository = GroupMemberStateRepository()
+    if target.id != caller.id:
+        own_reputation = await repository.get_group_member_state(message.chat.id, caller.id)
+        if own_reputation is None or own_reputation.karma <= OTHER_KARMA_VIEW_THRESHOLD:
+            await answer_command_privately(
+                message,
+                f"Чтобы посмотреть чужую карму, ваша карма в этой группе должна быть выше {OTHER_KARMA_VIEW_THRESHOLD}.",
+            )
+            return
+    state = await repository.get_group_member_state(message.chat.id, target.id)
     karma = state.karma if state is not None else 0
-    await message.answer(f"Карма {reputation_target_label(target)} в этой группе: {karma}.")
+    await answer_command_privately(
+        message, f"Карма {reputation_target_label(target)} в этой группе: {karma}."
+    )
 
 
 @router.message(Command("report"))
@@ -1362,16 +1390,23 @@ async def cmd_set_vote_for_ban_level(message: Message, bot: Bot) -> None:
 
 
 @router.message(Command("help"))
-async def cmd_help(message: Message) -> None:
-    """Show command reference for conversation mode configuration."""
-    await message.answer(
+async def cmd_help(message: Message, bot: Bot) -> None:
+    """Show the command reference privately to a group administrator."""
+    if not _ensure_group_chat(message) or message.sender_chat is not None:
+        return
+    if not await _ensure_admin(message, bot):
+        return
+
+    await answer_command_privately(
+        message,
         (
             "Команды:\n"
             "/help - показать эту справку.\n"
             "/about - ссылка на исходники и лицензию проекта.\n"
             "/statusconv - показать текущие настройки группы.\n"
-            "/raiting - показать топ-30 по карме и вашу карму, если у вас больше 10 кармы в группе.\n"
-            "/karma @username или /karma ответом на сообщение - показать карму пользователя.\n"
+            f"/raiting - показать топ-30 по карме и вашу карму, если у вас больше {OTHER_KARMA_VIEW_THRESHOLD} кармы в группе.\n"
+            "/karma @username или /karma ответом на сообщение - показать карму пользователя. "
+            f"Для просмотра чужой кармы нужна карма выше {OTHER_KARMA_VIEW_THRESHOLD}.\n"
             "/report - пожаловаться на сообщение ответом на него.\n"
             "\n"
             "Команды владельца бота:\n"
@@ -1406,7 +1441,7 @@ async def cmd_help(message: Message) -> None:
 @router.message(Command("about"))
 async def cmd_about(message: Message) -> None:
     """Show source repository and license information."""
-    await message.answer(ABOUT_TEXT)
+    await answer_command_privately(message, ABOUT_TEXT)
 
 
 @router.message(Command("addclientgroup"))

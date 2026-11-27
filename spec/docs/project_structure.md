@@ -76,7 +76,7 @@ ai-chating-bot/
 - `src/main.py` — Entrypoint: configures logging, initialises the database, registers routers, and starts polling.
 - `src/config.py` — Loads environment variables (`BOT_TOKEN`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `DATABASE_PATH`, `COUNT_NEW_MSG`, `INACTIVE_TIME_SEC`).
 - `src/database/database.py` — Creates tables and applies lightweight migrations for the conversation feature.
-- `src/handlers/common.py` — Public `/start` command.
+- `src/handlers/common.py` — Group administrator `/start` command.
 - `src/handlers/conversation/` — Conversation feature split by concern:
   - `commands.py` — Admin and status commands.
   - `history_registry.py` — Tracks chat ids with in-memory history so shutdown snapshots know what to persist.

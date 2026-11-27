@@ -111,6 +111,21 @@ class RuntimeLifecycleTests(unittest.IsolatedAsyncioTestCase):
         build_router.assert_called_once()
         dispatcher.include_router.assert_called_once_with(router)
         self.assertFalse(bot.delete_webhook.await_args.kwargs.get("drop_pending_updates", False))
+        command_scopes = {
+            call.kwargs["scope"].type if "scope" in call.kwargs else "default": [
+                item.command for item in call.args[0]
+            ]
+            for call in bot.set_my_commands.await_args_list
+        }
+        public_group_commands = ["about", "statusconv", "karma", "raiting", "report"]
+        self.assertEqual(
+            command_scopes,
+            {
+                "default": ["multiagent"],
+                "all_group_chats": public_group_commands,
+                "all_chat_administrators": [*public_group_commands, "start", "help", "multiagent"],
+            },
+        )
         dispatcher.start_polling.assert_not_awaited()
         dump_history.assert_awaited_once_with(bot, storage, (-100123,))
         bot.session.close.assert_awaited_once()

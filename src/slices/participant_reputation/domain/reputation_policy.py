@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 
 
+OTHER_KARMA_VIEW_THRESHOLD = 3
+
 THANK_YOU_DICTIONARY = frozenset(
     {
         "спасибо",

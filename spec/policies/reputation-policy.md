@@ -112,24 +112,29 @@ Spam and not-spam decisions do not change karma. Profanity moderation is a
 separate moderation signal and may decrement karma even when the spam verdict is
 allowed, starts voting, or later resolves separately.
 
-## Public Rating
+## Rating and Karma Lookups
 
 The `/raiting` command shows the 30 participants with the highest group-local
 karma and the caller's own current group-local karma. It is available in allowed
-groups to participants whose own karma in that group is greater than 10. The bot
+groups to participants whose own karma in that group is greater than 3. The bot
 silently ignores the command when these conditions are not met.
 For each displayed participant, `/raiting` also shows group-local knowledge
 crumbs for the current group.
 
 The public `/karma` command shows a user's karma in the current allowed group,
 using either a reply to a user-authored message or `/karma @username`. An explicit
-username takes precedence and must resolve from local bot data to a current group
+username takes precedence. The bot accepts the caller's current username
+directly. Other usernames must resolve from local bot data to a current group
 member whose Telegram username still matches. If the username cannot be verified,
 the bot prompts the caller to use the reply form. Bots and messages sent on behalf
 of a group or channel are not supported. An absent karma record is displayed as
 zero.
 
-Both commands are read-only and do not require admin rights.
+Looking up another participant with `/karma` requires the caller to have more
+than 3 karma in that group. Callers can look up their own score at any karma.
+
+Both commands are read-only and do not require admin rights. Their replies
+are visible only to the requesting user in the group.
 
 ## Influence Quota and Confirmations
 

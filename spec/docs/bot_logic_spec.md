@@ -14,7 +14,7 @@ This document describes how the Telegram bot behaves at runtime and how the conv
 
 ## 2. Command Matrix
 
-All conversation **configuration** commands work only in group or supergroup chats. Commands marked *admin* require the sender to be a chat creator or administrator (`is_user_admin`). The `/help` command is not group-gated in code and may reply in any chat type.
+All conversation **configuration** commands work only in group or supergroup chats. Commands marked *admin* require the sender to be a chat creator or administrator (`is_user_admin`). The `/help` command only replies privately to the administrator or creator who invokes it from their group.
 
 | Command | Scope | Behaviour |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ All conversation **configuration** commands work only in group or supergroup cha
 | `/repliescap <n>` | admin | Sets the assistant-call cap per user (`MIN_REPLIES_CAP ≤ n ≤ MAX_REPLIES_CAP`). The counted calls are direct replies to the bot and `бригадир` name-trigger messages. |
 | `/redirgroup <target>` / `/redirectgroup <target>` | admin | Sets an optional public group username used for redirect replies (anti-flood). Validates the group exists and the bot can post there. |
 | `/statusconv` | everyone | Displays whether the bot is active, current thresholds, role, and goal (with defaults if unset). |
-| `/help` | everyone | Displays a command reference for conversation mode. |
+| `/help` | group admin | Displays a private command reference. |
 
 Validation failures (not a group chat, not an admin, missing argument, invalid range) produce descriptive replies for the commands that perform validation.
 

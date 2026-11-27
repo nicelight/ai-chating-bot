@@ -8,6 +8,8 @@ info:
     Interactions marked with x-allowed-client-group-required must be rejected
     unless the Telegram group is present in the bot-owner managed allowed
     client group list.
+    In groups, /start and /help are informational commands for administrators
+    and creators and reply ephemerally to their callers.
 
 x-interface-kind: telegram-bot
 x-owned-slices:
@@ -24,6 +26,13 @@ paths:
     post:
       operationId: handlePublicCommand
       summary: Handle public bot commands that do not require admin privileges.
+      description: >
+        Group replies to /about, /statusconv, /raiting, and /karma
+        are ephemeral and addressed to the user who ran the command. /report
+        can publish a group message for community voting.
+        /raiting and /karma lookups of another participant require more than 3
+        karma in the current group. A /karma lookup of the caller's own score
+        has no karma requirement.
       x-telegram-interaction: command
       x-idempotent: true
       x-error-codes:
@@ -439,7 +448,6 @@ components:
           type: string
           enum:
             - about
-            - help
             - karma
             - raiting
             - report

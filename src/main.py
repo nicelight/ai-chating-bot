@@ -16,7 +16,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, BotCommandScopeAllChatAdministrators, BotCommandScopeAllGroupChats
 
 # Ensure the project root is on sys.path when the file is executed directly
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -42,6 +42,7 @@ from src.slices.anti_spam.application.spam_vote_lifecycle import (
     run_anti_spam_background_jobs,
 )
 from src.slices.daily_quiz.application.jobs import run_daily_quiz_background_jobs
+from src.slices.participant_reputation.domain.reputation_policy import OTHER_KARMA_VIEW_THRESHOLD
 from src.utils.file_utils import trim_file_lines
 from src.utils.logging_helpers import (
     VERBOSE_LOG_FORMAT,
@@ -119,11 +120,31 @@ async def run_telegram_runtime_once() -> None:
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties())
         # bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN)) не работает, когда бот отправляет код. 
         await bot.get_me()
-        await bot.set_my_commands([
-            BotCommand(command="start", description="Запустить Бригадира"),
-            BotCommand(command="help", description="Справка по командам"),
-            BotCommand(command="multiagent", description="Два ответа и голосование"),
-        ])
+        multiagent_command = BotCommand(command="multiagent", description="Два ответа и голосование")
+        group_commands = [
+            BotCommand(command="about", description="О боте, исходный код и лицензия"),
+            BotCommand(command="statusconv", description="Показать настройки бота в группе"),
+            BotCommand(
+                command="karma",
+                description=f"Карма по @username или ответом. Чужая карма доступна при карме выше {OTHER_KARMA_VIEW_THRESHOLD}",
+            ),
+            BotCommand(
+                command="raiting",
+                description=f"Топ-30 по карме (доступно при карме выше {OTHER_KARMA_VIEW_THRESHOLD})",
+            ),
+            BotCommand(command="report", description="Пожаловаться на спам ответом на сообщение"),
+        ]
+        await bot.set_my_commands([multiagent_command])
+        await bot.set_my_commands(group_commands, scope=BotCommandScopeAllGroupChats())
+        await bot.set_my_commands(
+            [
+                *group_commands,
+                BotCommand(command="start", description="Запустить Бригадира"),
+                BotCommand(command="help", description="Справка по командам для администратора"),
+                multiagent_command,
+            ],
+            scope=BotCommandScopeAllChatAdministrators(),
+        )
         storage = MemoryStorage()
         await load_history_from_disk(bot, storage)
         trim_file_lines(FINAL_PROMPT_FILE, 500)
