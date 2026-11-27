@@ -65,7 +65,10 @@
       "if": {
         "properties": {
           "outcome": {
-            "const": "duplicate_event"
+            "enum": [
+              "duplicate_event",
+              "influence_rejected"
+            ]
           }
         },
         "required": [
@@ -166,14 +169,15 @@
     },
     "karma_delta": {
       "type": "integer",
-      "description": "Signed group-local karma change. Duplicate events use 0; processed weighted reactions and manual admin adjustments may use any non-zero integer allowed by policy."
+      "description": "Signed group-local karma change. Duplicate and rejected influences use 0; successful weighted reactions and manual adjustments use the signed magnitude allowed by policy."
     },
     "outcome": {
       "type": "string",
       "enum": [
         "karma_incremented",
         "karma_decremented",
-        "duplicate_event"
+        "duplicate_event",
+        "influence_rejected"
       ]
     }
   }

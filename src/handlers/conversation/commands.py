@@ -7,8 +7,10 @@ from math import ceil
 from urllib.parse import urlparse
 
 from aiogram import Bot, Router
+from aiogram.enums import ChatMemberStatus
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import Message, User
 from src.config import BOT_OWNER_USER_IDS
 from src.infrastructure.deepseek_api import is_configured as is_deepseek_configured
 from src.handlers.anti_spam.integration import (
@@ -41,6 +43,7 @@ from .constants import (
     MIN_REPLIES_CAP,
     MIN_SPAM_THRESHOLD_PERCENT,
 )
+from .message_context import reputation_target_label
 from .settings import (
     add_allowed_client_group,
     get_conversation_settings,
@@ -564,38 +567,94 @@ async def cmd_status_conversation(message: Message) -> None:
 
 @router.message(Command("raiting"))
 async def cmd_raiting(message: Message, bot: Bot) -> None:
-    """Show group-local karma leaders and the caller's own karma."""
-    if message.from_user is None:
-        await message.answer("Не могу определить пользователя для рейтинга.")
+    """Show group-local karma leaders to eligible participants."""
+    caller = message.from_user
+    if caller is None or caller.is_bot or message.sender_chat is not None:
         return
-    if not await _ensure_allowed_client_group(message):
+    if not _ensure_group_chat(message) or not await is_client_group_allowed(message.chat.id):
         return
 
     repository = GroupMemberStateRepository()
+    own_reputation = await repository.get_group_member_state(message.chat.id, caller.id)
+    if own_reputation is None or own_reputation.karma <= 10:
+        return
+
     top_reputations = await repository.list_top_group_member_states(
         message.chat.id,
         limit=30,
     )
-    own_reputation = await repository.get_group_member_state(
-        message.chat.id,
-        message.from_user.id,
-    )
     user_ids = {reputation.telegram_user_id for reputation in top_reputations}
-    user_ids.add(message.from_user.id)
+    user_ids.add(caller.id)
     knowledge_crumbs = await repository.get_knowledge_crumbs(message.chat.id, user_ids)
     resolved_names = await _resolve_raiting_display_names(bot, message.chat.id, user_ids)
-    caller_name = _telegram_user_display_name(message.from_user)
+    caller_name = _telegram_user_display_name(caller)
     if caller_name:
-        resolved_names[message.from_user.id] = caller_name
+        resolved_names[caller.id] = caller_name
     await message.answer(
         _format_raiting_response(
             top_reputations,
             own_reputation,
             resolved_names=resolved_names,
             knowledge_crumbs=knowledge_crumbs,
-            caller_user_id=message.from_user.id,
+            caller_user_id=caller.id,
         )
     )
+
+
+async def _find_karma_member(bot: Bot, chat_id: int, username: str) -> User | None:
+    user_id = await resolve_telegram_user_id_by_username(username)
+    if user_id is None:
+        return None
+    try:
+        member = await bot.get_chat_member(chat_id, user_id)
+    except TelegramAPIError:
+        return None
+
+    if member.status in {ChatMemberStatus.LEFT, ChatMemberStatus.KICKED}:
+        return None
+    if member.status == ChatMemberStatus.RESTRICTED and not member.is_member:
+        return None
+    user = member.user
+    if user.is_bot or parse_telegram_user_username(f"@{user.username or ''}") != username:
+        return None
+    return user
+
+
+@router.message(Command("karma"))
+async def cmd_karma(message: Message, bot: Bot) -> None:
+    """Show a participant's karma in the current group."""
+    if not _ensure_group_chat(message):
+        await message.answer("Команда /karma доступна в групповом чате.")
+        return
+    if not await _ensure_allowed_client_group(message):
+        return
+
+    usage = "Используйте /karma @username или ответьте командой /karma на сообщение пользователя."
+    parts = (message.text or "").split()
+    if len(parts) > 1:
+        username = parse_telegram_user_username(parts[1]) if len(parts) == 2 else None
+        if username is None:
+            await message.answer(usage)
+            return
+        target = await _find_karma_member(bot, message.chat.id, username)
+        if target is None:
+            await message.answer(
+                f"Не удалось найти {username} в этой группе. Ответьте командой /karma на его сообщение."
+            )
+            return
+    else:
+        reply = message.reply_to_message
+        if reply is None:
+            await message.answer(usage)
+            return
+        target = reply.from_user
+        if reply.sender_chat is not None or target is None or target.is_bot:
+            await message.answer("Ответьте командой /karma на сообщение, отправленное пользователем.")
+            return
+
+    state = await GroupMemberStateRepository().get_group_member_state(message.chat.id, target.id)
+    karma = state.karma if state is not None else 0
+    await message.answer(f"Карма {reputation_target_label(target)} в этой группе: {karma}.")
 
 
 @router.message(Command("report"))
@@ -715,9 +774,18 @@ async def cmd_adjust_carma(message: Message, bot: Bot) -> None:
         await message.answer("Не удалось изменить карму.")
         return
 
+    if getattr(result.event, "outcome", None) == "influence_rejected":
+        await message.answer("Нельзя менять собственную карму.")
+        return
+    if getattr(result.event, "outcome", None) == "duplicate_event":
+        return
+    target_label = target_username or reputation_target_label(
+        getattr(reply, "from_user", None), user_id=target_user_id,
+        display_name=getattr(result.reputation, "display_name", None),
+    )
     current_karma = getattr(result.reputation, "karma", None)
     suffix = f" Текущая карма: {current_karma}." if current_karma is not None else ""
-    await message.answer(f"Карма изменена на {karma_delta:+d}.{suffix}")
+    await message.answer(f"Карма {target_label} изменена на {karma_delta:+d}.{suffix}")
 
 
 @router.message(Command("mute"))
@@ -1302,7 +1370,8 @@ async def cmd_help(message: Message) -> None:
             "/help - показать эту справку.\n"
             "/about - ссылка на исходники и лицензию проекта.\n"
             "/statusconv - показать текущие настройки группы.\n"
-            "/raiting - показать топ-30 пользователей по карме и вашу карму.\n"
+            "/raiting - показать топ-30 по карме и вашу карму, если у вас больше 10 кармы в группе.\n"
+            "/karma @username или /karma ответом на сообщение - показать карму пользователя.\n"
             "/report - пожаловаться на сообщение ответом на него.\n"
             "\n"
             "Команды владельца бота:\n"

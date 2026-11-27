@@ -20,7 +20,7 @@ from src.slices.participant_reputation.domain.reputation_policy import (
 )
 
 
-ReputationOutcome = Literal["karma_incremented", "karma_decremented", "duplicate_event"]
+ReputationOutcome = Literal["karma_incremented", "karma_decremented", "duplicate_event", "influence_rejected"]
 ReputationEventType = Literal[
     "reply_thanks_processed",
     "reaction_thumbs_up_processed",
@@ -28,6 +28,10 @@ ReputationEventType = Literal[
     "manual_karma_adjusted",
     "profanity_penalty_applied",
 ]
+
+
+class ReputationInfluenceRejected(Exception):
+    """The actor cannot apply this user-initiated karma change."""
 
 
 @dataclass(frozen=True)

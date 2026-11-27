@@ -145,7 +145,7 @@ async def run_telegram_runtime_once() -> None:
         )
 
         # Start polling
-        await bot.delete_webhook(drop_pending_updates=True)
+        await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot)
     finally:
         if daily_quiz_background_task is not None:

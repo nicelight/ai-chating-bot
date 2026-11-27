@@ -1,6 +1,6 @@
 {
-  "version": "0.13.0",
-  "released_at": "2026-11-18",
+  "version": "0.13.2",
+  "released_at": "2026-11-26",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
   "supersedes": [
@@ -8,6 +8,16 @@
   ],
   "conflict_policy": "When legacy/reference files under spec/docs/ or spec/contracts/ conflict with canonical artifacts indexed by spec/README.md, the canonical artifacts win.",
   "changes": [
+    {
+      "scope": "participant_reputation",
+      "type": "update",
+      "description": "Reject self-influence for all identified users; persist atomic per-actor group-local rolling quotas across non-admin thanks/reactions and reject negative-karma non-admin actors; admins and anonymous group/admin actors are exempt from quotas and negative-karma restrictions; identify recipients and actual deltas in confirmations."
+    },
+    {
+      "scope": "daily_quiz",
+      "type": "update",
+      "description": "Generate compact reasoning questions with 2–3 plausible options and one correct index; strictly validate new payloads, preserve persisted 4–5 option sessions."
+    },
     {
       "scope": "conversation_assistant",
       "type": "add",

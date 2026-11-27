@@ -92,6 +92,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
                 "/addclientgroup",
                 "/statusconv",
                 "/raiting",
+                "/karma",
                 "/report",
                 "/carma",
                 "/mute",
@@ -166,7 +167,7 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
         self.assertIn("/banlevel <0..100>", message.answers[0])
         self.assertIn("/voteforbanlevel <0..100>", message.answers[0])
         self.assertIn(
-            "/raiting - показать топ-30 пользователей по карме и вашу карму.",
+            "/raiting - показать топ-30 по карме и вашу карму, если у вас больше 10 кармы в группе.",
             message.answers[0],
         )
         self.assertIn(
@@ -372,6 +373,62 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
 
 
 class RaitingCommandTests(AllowedClientGroupTestCase):
+    async def test_karma_reply_reads_group_local_score(self):
+        reply = FakeMessage("Привет", from_user_id=24, full_name="Анна")
+        message = FakeMessage("/karma", reply_to_message=reply)
+        with patch.object(commands, "GroupMemberStateRepository") as repository:
+            lookup = repository.return_value.get_group_member_state = AsyncMock(
+                return_value=SimpleNamespace(karma=-3),
+            )
+            await commands.cmd_karma(message, SimpleNamespace())
+
+        lookup.assert_awaited_once_with(GROUP_CHAT_ID, 24)
+        self.assertEqual(message.answers, ["Карма Анна в этой группе: -3."])
+
+    async def test_karma_by_username_verifies_member_and_defaults_to_zero(self):
+        message = FakeMessage("/karma@brigadir_bot @Anna_24")
+        user = FakeMessage("Привет", from_user_id=24, username="Anna_24").from_user
+        bot = SimpleNamespace(get_chat_member=AsyncMock(
+            return_value=SimpleNamespace(status="member", user=user),
+        ))
+        with (
+            patch.object(commands, "resolve_telegram_user_id_by_username", AsyncMock(return_value=24)) as resolve,
+            patch.object(commands, "GroupMemberStateRepository") as repository,
+        ):
+            lookup = repository.return_value.get_group_member_state = AsyncMock(return_value=None)
+            await commands.cmd_karma(message, bot)
+
+        resolve.assert_awaited_once_with("@anna_24")
+        bot.get_chat_member.assert_awaited_once_with(GROUP_CHAT_ID, 24)
+        lookup.assert_awaited_once_with(GROUP_CHAT_ID, 24)
+        self.assertEqual(message.answers, ["Карма @Anna_24 в этой группе: 0."])
+
+    async def test_karma_rejects_stale_username_and_former_member(self):
+        for status, username in (("member", "NewName"), ("left", "Anna_24")):
+            with self.subTest(status=status, username=username):
+                message = FakeMessage("/karma @Anna_24")
+                user = FakeMessage("Привет", from_user_id=24, username=username).from_user
+                bot = SimpleNamespace(get_chat_member=AsyncMock(
+                    return_value=SimpleNamespace(status=status, user=user),
+                ))
+                with (
+                    patch.object(commands, "resolve_telegram_user_id_by_username", AsyncMock(return_value=24)),
+                    patch.object(commands, "GroupMemberStateRepository") as repository,
+                ):
+                    await commands.cmd_karma(message, bot)
+
+                repository.assert_not_called()
+                self.assertIn("Ответьте командой /karma", message.answers[0])
+
+    async def test_karma_rejects_channel_reply(self):
+        reply = FakeMessage("Привет", sender_chat_id=-123)
+        message = FakeMessage("/karma", reply_to_message=reply)
+        with patch.object(commands, "GroupMemberStateRepository") as repository:
+            await commands.cmd_karma(message, SimpleNamespace())
+
+        repository.assert_not_called()
+        self.assertIn("отправленное пользователем", message.answers[0])
+
     async def test_raiting_shows_top_users_and_own_karma(self):
         message = FakeMessage("/raiting", from_user_id=200, full_name="Current User")
         async def get_chat_member(_chat_id, user_id):
@@ -398,12 +455,12 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
                 return_value=[
                     SimpleNamespace(
                         telegram_user_id=101,
-                        karma=9,
+                        karma=19,
                         actor=SimpleNamespace(display_name="Alice"),
                     ),
                     SimpleNamespace(
                         telegram_user_id=200,
-                        karma=4,
+                        karma=11,
                         actor=SimpleNamespace(display_name=None),
                     ),
                 ]
@@ -411,7 +468,7 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
             get_group_member_state=AsyncMock(
                 return_value=SimpleNamespace(
                     telegram_user_id=200,
-                    karma=4,
+                    karma=11,
                     actor=SimpleNamespace(display_name=None),
                 )
             ),
@@ -435,44 +492,50 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
             [
                 (
                     "Топ кармы:\n"
-                    "1. Alice Smith (@alice) — 9 кармы, 7 крупиц знаний\n"
-                    "2. Current User — 4 кармы, 2 крупиц знаний\n"
+                    "1. Alice Smith (@alice) — 19 кармы, 7 крупиц знаний\n"
+                    "2. Current User — 11 кармы, 2 крупиц знаний\n"
                     "\n"
-                    "Ваша карма: 4. Крупицы знаний: 2."
+                    "Ваша карма: 11. Крупицы знаний: 2."
                 )
             ],
         )
 
-    async def test_raiting_shows_empty_top_and_zero_own_karma(self):
-        message = FakeMessage("/raiting")
-        repo = SimpleNamespace(
-            list_top_group_member_states=AsyncMock(return_value=[]),
-            get_group_member_state=AsyncMock(return_value=None),
-            get_knowledge_crumbs=AsyncMock(return_value={}),
-        )
-        bot = SimpleNamespace(get_chat_member=AsyncMock(return_value=None))
+    async def test_raiting_is_silent_at_or_below_threshold(self):
+        for karma in (None, 0, 9, 10):
+            with self.subTest(karma=karma):
+                message = FakeMessage("/raiting")
+                state = None if karma is None else SimpleNamespace(karma=karma)
+                repo = SimpleNamespace(
+                    get_group_member_state=AsyncMock(return_value=state),
+                    list_top_group_member_states=AsyncMock(),
+                    get_knowledge_crumbs=AsyncMock(),
+                )
+                bot = SimpleNamespace(get_chat_member=AsyncMock())
+                with patch.object(commands, "GroupMemberStateRepository", return_value=repo):
+                    await commands.cmd_raiting(message, bot)
 
-        with patch.object(commands, "GroupMemberStateRepository", return_value=repo):
-            await commands.cmd_raiting(message, bot)
-
-        self.assertEqual(
-            message.answers,
-            ["Топ кармы:\nПока пусто.\n\nВаша карма: 0. Крупицы знаний: 0."],
-        )
+                repo.get_group_member_state.assert_awaited_once_with(GROUP_CHAT_ID, USER_ID)
+                repo.list_top_group_member_states.assert_not_awaited()
+                repo.get_knowledge_crumbs.assert_not_awaited()
+                bot.get_chat_member.assert_not_awaited()
+                self.assertEqual(message.answers, [])
 
     async def test_raiting_requires_normal_user(self):
-        message = FakeMessage("/raiting", from_user_id=None)
-        bot = SimpleNamespace(get_chat_member=AsyncMock())
+        for sender in (
+            {"from_user_id": None},
+            {"sender_chat_id": GROUP_CHAT_ID},
+            {"is_bot": True},
+        ):
+            with self.subTest(sender=sender):
+                message = FakeMessage("/raiting", **sender)
+                bot = SimpleNamespace(get_chat_member=AsyncMock())
 
-        with patch.object(commands, "GroupMemberStateRepository") as repository:
-            await commands.cmd_raiting(message, bot)
+                with patch.object(commands, "GroupMemberStateRepository") as repository:
+                    await commands.cmd_raiting(message, bot)
 
-        repository.assert_not_called()
-        bot.get_chat_member.assert_not_called()
-        self.assertEqual(
-            message.answers,
-            ["Не могу определить пользователя для рейтинга."],
-        )
+                repository.assert_not_called()
+                bot.get_chat_member.assert_not_called()
+                self.assertEqual(message.answers, [])
 
     async def test_raiting_rejects_non_allowed_client_group(self):
         message = FakeMessage("/raiting")
@@ -484,7 +547,7 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
 
         repository.assert_not_called()
         bot.get_chat_member.assert_not_called()
-        self.assertEqual(message.answers, ["Эта группа не разрешена владельцем бота."])
+        self.assertEqual(message.answers, [])
 
     async def test_report_starts_manual_spam_vote_for_replied_normal_user_message(self):
         replied = SimpleNamespace(
@@ -612,7 +675,9 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
                     ),
                 ]
             ),
-            get_group_member_state=AsyncMock(return_value=None),
+            get_group_member_state=AsyncMock(
+                return_value=SimpleNamespace(telegram_user_id=USER_ID, karma=11),
+            ),
             get_knowledge_crumbs=AsyncMock(return_value={101: 0, USER_ID: 0}),
         )
         bot = SimpleNamespace(get_chat_member=AsyncMock(side_effect=RuntimeError("not found")))
@@ -878,7 +943,7 @@ class CarmaCommandTests(AllowedClientGroupTestCase):
             replied_message_id=55,
             karma_delta=-15,
         )
-        self.assertEqual(message.answers, ["Карма изменена на -15. Текущая карма: -10."])
+        self.assertEqual(message.answers, ["Карма @target изменена на -15. Текущая карма: -10."])
 
     async def test_carma_rejects_non_admin(self):
         message = FakeMessage("/carma +5", reply_to_message=self.make_reply())
@@ -928,7 +993,7 @@ class CarmaCommandTests(AllowedClientGroupTestCase):
             replied_message_id=None,
             karma_delta=25,
         )
-        self.assertEqual(message.answers, ["Карма изменена на +25. Текущая карма: 40."])
+        self.assertEqual(message.answers, ["Карма @targetuser изменена на +25. Текущая карма: 40."])
 
     async def test_carma_rejects_unknown_username(self):
         message = FakeMessage("/carma -5 @missing_user")

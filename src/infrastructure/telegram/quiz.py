@@ -33,8 +33,8 @@ def quiz_session_key(telegram_chat_id: int, quiz_message_id: int) -> str:
 
 
 def create_quiz_keyboard(session_key: str, option_count: int) -> InlineKeyboardMarkup:
-    if option_count != 5:
-        raise ValueError("option_count must be exactly 5")
+    if type(option_count) is not int or not 2 <= option_count <= 5:
+        raise ValueError("option_count must be between 2 and 5")
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [

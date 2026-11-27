@@ -110,6 +110,7 @@ class RuntimeLifecycleTests(unittest.IsolatedAsyncioTestCase):
         dispatcher_factory.assert_called_once()
         build_router.assert_called_once()
         dispatcher.include_router.assert_called_once_with(router)
+        self.assertFalse(bot.delete_webhook.await_args.kwargs.get("drop_pending_updates", False))
         dispatcher.start_polling.assert_not_awaited()
         dump_history.assert_awaited_once_with(bot, storage, (-100123,))
         bot.session.close.assert_awaited_once()

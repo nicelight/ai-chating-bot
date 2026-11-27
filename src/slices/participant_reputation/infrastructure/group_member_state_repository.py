@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import aiosqlite
 
@@ -9,6 +9,7 @@ from src.config import DATABASE_PATH
 from src.contracts import GroupMemberState, GroupMemberStateOwner
 from src.slices.participant_reputation.application.reputation_service import (
     ReputationEvent,
+    ReputationInfluenceRejected,
 )
 
 
@@ -202,11 +203,14 @@ class GroupMemberStateRepository:
         self,
         event: ReputationEvent,
         reputation: GroupMemberState,
+        *,
+        actor_is_admin: bool = False,
     ) -> tuple[bool, GroupMemberState | None]:
         async with aiosqlite.connect(self.database_path) as db:
             try:
                 await db.execute("BEGIN IMMEDIATE")
                 await _ensure_group_members_schema(db)
+                await _check_influence_allowed(db, event, actor_is_admin=actor_is_admin)
                 cursor = await db.execute(
                     """
                     INSERT OR IGNORE INTO ProcessedReputationEvents (
@@ -752,3 +756,44 @@ def _as_utc(value: datetime) -> datetime:
 
 
 __all__ = ["GroupMemberStateRepository", "group_member_state_with_delta"]
+
+
+_USER_INFLUENCE_EVENTS = (
+    "reply_thanks_processed", "reaction_thumbs_up_processed",
+    "reaction_thumbs_down_processed", "manual_karma_adjusted",
+)
+
+
+async def _check_influence_allowed(db: aiosqlite.Connection, event: ReputationEvent, *, actor_is_admin: bool = False) -> None:
+    if event.event_type not in _USER_INFLUENCE_EVENTS or not event.karma_delta:
+        return
+    existing = await db.execute("SELECT 1 FROM ProcessedReputationEvents WHERE event_key = ?", (event.event_key,))
+    if await existing.fetchone():
+        return
+    if event.actor_user_id == event.target_user_id:
+        raise ReputationInfluenceRejected("self_influence")
+    if actor_is_admin:
+        return
+    cursor = await db.execute(
+        "SELECT karma FROM GroupMembers WHERE telegram_chat_id = ? AND telegram_user_id = ?",
+        (event.telegram_chat_id, event.actor_user_id),
+    )
+    row = await cursor.fetchone()
+    karma = int(row[0] or 0) if row else 0
+    if karma < 0:
+        raise ReputationInfluenceRejected("negative_actor_karma")
+    if karma > 30:
+        return
+    cutoff = event.created_at - timedelta(minutes=5 if karma > 10 else 30)
+    cursor = await db.execute(
+        """SELECT COUNT(*) FROM ProcessedReputationEvents
+        WHERE telegram_chat_id = ? AND actor_user_id = ? AND karma_delta != 0
+        AND outcome IN ('karma_incremented', 'karma_decremented')
+        AND actor_user_id != target_user_id
+        AND event_type IN (?, ?, ?, ?)
+        AND julianday(created_at) > julianday(?)""",
+        (event.telegram_chat_id, event.actor_user_id, *_USER_INFLUENCE_EVENTS,
+         cutoff.isoformat()),
+    )
+    if (await cursor.fetchone())[0] >= 2:
+        raise ReputationInfluenceRejected("influence_rate_limit")

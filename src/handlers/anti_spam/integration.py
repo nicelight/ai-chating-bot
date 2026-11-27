@@ -200,13 +200,27 @@ async def _save_reputation_result(
     repo: Any,
     result: ReputationProcessingResult,
     saved_reputation: ReputationState | None,
+    *,
+    actor_is_admin: bool = False,
 ) -> tuple[ReputationEvent, ReputationState | None]:
     if result.event is None:
         raise ValueError("reputation event is required")
 
     atomic_save = getattr(repo, "record_reputation_event_and_increment", None)
     if result.event.karma_delta != 0 and callable(atomic_save):
-        inserted, reputation = await atomic_save(result.event, saved_reputation)
+        from src.slices.participant_reputation.application.reputation_service import ReputationInfluenceRejected
+        try:
+            if actor_is_admin:
+                inserted, reputation = await atomic_save(result.event, saved_reputation, actor_is_admin=True)
+            else:
+                inserted, reputation = await atomic_save(result.event, saved_reputation)
+        except ReputationInfluenceRejected as exc:
+            logger.info("Reputation influence rejected actor=%s target=%s chat=%s reason=%s",
+                        result.event.actor_user_id, result.event.target_user_id,
+                        result.event.telegram_chat_id, str(exc))
+            event = replace(result.event, outcome="influence_rejected", karma_delta=0)
+            reputation = await repo.get_participant_reputation(result.event.target_user_id)
+            return event, reputation
         if not inserted:
             event = replace(result.event, outcome="duplicate_event", karma_delta=0)
             return event, reputation
@@ -223,6 +237,7 @@ async def process_reputation_signal(
     message: Any,
     *,
     conversation_mode_active: bool,
+    actor_is_admin: bool = False,
     repository: Any | None = None,
     now: datetime | None = None,
     audit_sink: AuditSink | None = None,
@@ -283,6 +298,7 @@ async def process_reputation_signal(
         repo,
         result,
         store.saved_reputation,
+        actor_is_admin=actor_is_admin,
     )
     logger.debug(
         "Reputation reply signal saved chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s outcome=%s karma=%s",
@@ -384,6 +400,7 @@ async def process_reaction_reputation_signal(
         repo,
         result,
         store.saved_reputation,
+        actor_is_admin=command.actor_is_admin or command.actor_is_group_actor,
     )
     logger.debug(
         "Reputation reaction signal saved chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s outcome=%s karma=%s",
@@ -464,6 +481,7 @@ async def process_manual_karma_adjustment_signal(
         repo,
         result,
         store.saved_reputation,
+        actor_is_admin=True,
     )
     logger.debug(
         "Manual karma adjustment saved chat_id=%s msg_id=%s actor_user_id=%s target_user_id=%s outcome=%s karma=%s",

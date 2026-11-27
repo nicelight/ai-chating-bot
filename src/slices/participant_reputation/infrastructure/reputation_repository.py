@@ -172,8 +172,14 @@ class ParticipantReputationRepository:
         self,
         event: ReputationEvent,
         reputation: ParticipantReputation | GroupMemberState,
+        *,
+        actor_is_admin: bool = False,
     ) -> tuple[bool, ParticipantReputation | None]:
-        """Insert the event and apply its karma delta in one idempotent transaction."""
+        """Insert a legacy event idempotently.
+
+        actor_is_admin preserves the canonical repository call signature. New
+        group-local influence policy belongs to GroupMemberStateRepository.
+        """
         reputation = _coerce_legacy_reputation(reputation)
         async with aiosqlite.connect(self.database_path) as db:
             try:

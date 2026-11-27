@@ -77,7 +77,7 @@ class FakeReputationRepository:
         self.saved_events.append(event)
         return True
 
-    async def record_reputation_event_and_increment(self, event, reputation):
+    async def record_reputation_event_and_increment(self, event, reputation, *, actor_is_admin=False):
         self.atomic_calls.append((event, reputation))
         if self.has_event:
             return False, self.reputations.get(event.target_user_id)
@@ -127,7 +127,7 @@ class FakeGroupMemberStateRepository:
         self.saved_events.append(event)
         return True
 
-    async def record_reputation_event_and_increment(self, event, reputation):
+    async def record_reputation_event_and_increment(self, event, reputation, *, actor_is_admin=False):
         self.saved_events.append(event)
         self.reputations[event.target_user_id] = reputation
         return True, reputation

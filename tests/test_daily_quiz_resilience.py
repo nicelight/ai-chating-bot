@@ -50,7 +50,9 @@ class DailyQuizActivationTests(unittest.IsolatedAsyncioTestCase):
             created_at=NOW,
         )
         self.bot = AsyncMock()
-        self.bot.send_message.return_value = SimpleNamespace(message_id=701)
+        self.bot.send_poll.return_value = SimpleNamespace(
+            message_id=701, date=NOW, poll=SimpleNamespace(id="poll-701", close_date=None)
+        )
 
     async def reset_group(self):
         async with aiosqlite.connect(self.db_path) as db:
@@ -89,7 +91,7 @@ class DailyQuizActivationTests(unittest.IsolatedAsyncioTestCase):
                     self.bot, repository=self.repo, question_generator=generator, now=NOW
                 )
                 generator.assert_not_awaited()
-                self.bot.send_message.assert_not_awaited()
+                self.bot.send_poll.assert_not_awaited()
 
     async def test_disable_after_claim_prevents_generation(self):
         original_claim = self.repo.claim_schedule_for_sending
@@ -108,7 +110,7 @@ class DailyQuizActivationTests(unittest.IsolatedAsyncioTestCase):
                         self.bot, repository=self.repo, question_generator=generator, now=NOW
                     )
                 generator.assert_not_awaited()
-                self.bot.send_message.assert_not_awaited()
+                self.bot.send_poll.assert_not_awaited()
                 schedule = await self.repo.get_schedule(CHAT_ID, NOW.date().isoformat())
                 self.assertEqual(schedule.status, "skipped")
 
@@ -126,7 +128,7 @@ class DailyQuizActivationTests(unittest.IsolatedAsyncioTestCase):
                     self.bot, repository=self.repo, question_generator=generator, now=NOW
                 )
                 generator.assert_awaited_once()
-                self.bot.send_message.assert_not_awaited()
+                self.bot.send_poll.assert_not_awaited()
                 schedule = await self.repo.get_schedule(CHAT_ID, NOW.date().isoformat())
                 self.assertEqual(schedule.status, "skipped")
 
@@ -140,7 +142,7 @@ class DailyQuizActivationTests(unittest.IsolatedAsyncioTestCase):
                         await jobs.run_daily_quiz_once(self.bot, repository=self.repo, now=NOW)
                 schedule = await self.repo.get_schedule(CHAT_ID, NOW.date().isoformat())
                 self.assertEqual(schedule.status, "sending")
-                self.bot.send_message.assert_not_awaited()
+                self.bot.send_poll.assert_not_awaited()
 
     async def test_restart_skips_yesterday_and_publishes_only_today(self):
         await self.reset_group()
@@ -156,7 +158,7 @@ class DailyQuizActivationTests(unittest.IsolatedAsyncioTestCase):
             self.bot, repository=self.repo, question_generator=generator, now=NOW
         )
         generator.assert_awaited_once()
-        self.bot.send_message.assert_awaited_once()
+        self.bot.send_poll.assert_awaited_once()
         old_schedule = await self.repo.get_schedule(CHAT_ID, yesterday.date().isoformat())
         today_schedule = await self.repo.get_schedule(CHAT_ID, NOW.date().isoformat())
         self.assertEqual(old_schedule.status, "skipped")

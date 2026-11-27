@@ -60,7 +60,7 @@ same group and on the reaction signal:
 | Group admin actor | `+3` | `-1` |
 | Group actor / anonymous admin actor | `+3` | `-1` |
 
-Self-reaction rejection has highest precedence for concrete Telegram users. Admin and group-actor weights apply before ordinary actor-karma thresholds.
+Self-influence rejection has highest precedence for identified Telegram users, including admins. Admins and anonymous group/admin actors are exempt from negative-karma restrictions and frequency quotas. Existing reaction weights remain unchanged.
 
 An admin `/carma +N` command increments the target user's group-local karma by
 `N` in the current group.
@@ -93,7 +93,7 @@ Karma is group-local by `(telegram_chat_id, telegram_user_id)`.
 no current behavior, no anti-spam bypass, no moderation bypass, no extra karma
 weight, and no elevated permissions.
 
-Self-thanks are allowed in v1: if the actor replies to their own message with a dictionary thank-you phrase, the event changes their own group-local karma.
+Self-influence is forbidden: a concrete user cannot change their own karma through a thank-you reply, reaction, or manual `/carma` command, regardless of admin status.
 
 Self-reactions are ignored and must not change karma.
 
@@ -106,7 +106,7 @@ reaction signals. Telegram does not expose the concrete anonymous admin behind
 that reaction, so the group reaction uses Telegram's `GroupAnonymousBot` service
 actor id for idempotency and audit event actor fields.
 
-Anti-farming limits are intentionally out of scope in v1. The required guard is idempotency: the same Telegram reply message must not produce more than one karma increment, the same user's or group actor's same reaction signal to the same Telegram message must not produce more than one karma change, and the same `/carma` command message must not produce more than one manual adjustment. The same `/mute` command message must not produce more than one mute-related karma decrement.
+Idempotency remains required in addition to the influence quota: the same Telegram reply message must not produce more than one karma increment, the same user's or group actor's same reaction signal to the same Telegram message must not produce more than one karma change, and the same `/carma` command message must not produce more than one manual adjustment. The same `/mute` command message must not produce more than one mute-related karma decrement.
 
 Spam and not-spam decisions do not change karma. Profanity moderation is a
 separate moderation signal and may decrement karma even when the spam verdict is
@@ -114,10 +114,51 @@ allowed, starts voting, or later resolves separately.
 
 ## Public Rating
 
-The public `/raiting` command shows the 30 participants with the highest
-group-local karma in the current group and the caller's own current group-local
-karma.
+The `/raiting` command shows the 30 participants with the highest group-local
+karma and the caller's own current group-local karma. It is available in allowed
+groups to participants whose own karma in that group is greater than 10. The bot
+silently ignores the command when these conditions are not met.
 For each displayed participant, `/raiting` also shows group-local knowledge
 crumbs for the current group.
 
-The command is read-only and does not require admin rights.
+The public `/karma` command shows a user's karma in the current allowed group,
+using either a reply to a user-authored message or `/karma @username`. An explicit
+username takes precedence and must resolve from local bot data to a current group
+member whose Telegram username still matches. If the username cannot be verified,
+the bot prompts the caller to use the reply form. Bots and messages sent on behalf
+of a group or channel are not supported. An absent karma record is displayed as
+zero.
+
+Both commands are read-only and do not require admin rights.
+
+## Influence Quota and Confirmations
+
+For non-admin thank-you replies and supported reactions, use the actor's current
+group-local karma at the time of processing. A non-admin user with negative
+karma cannot influence anyone's karma. The following rolling quotas combine
+successful changes across all recipients and both methods within the same group:
+
+| Actor karma | Maximum successful changes |
+| --- | --- |
+| `0..10` | 2 in the preceding 30 minutes |
+| `11..30` | 2 in the preceding 5 minutes |
+| `>30` | unlimited |
+
+Group admins, including manual `/carma` commands, and anonymous group/admin
+reaction actors are exempt from both frequency quotas and negative-karma
+restrictions. Admin status does not exempt an identified user from the ban on
+changing their own karma. Telegram does not expose the concrete admin behind a
+group reaction, so no self-identity claim can be made for that anonymous signal.
+
+Each successful event consumes one allowance regardless of its signed magnitude.
+Rejected, duplicate and zero-delta attempts consume none. Events exactly at the
+window's lower bound have expired. The check and successful event insertion must
+be atomic and persistent across restarts; concurrent attempts cannot exceed the
+quota. Limits in one group do not consume allowances in another group. System
+moderation penalties, mute penalties and quiz rewards are outside this quota and
+self-influence rule because they are not ordinary user reputation signals.
+
+A public confirmation for a successful karma change names its recipient using
+`@username` when known, otherwise their display name or Telegram user id. It
+reports the actual signed change and current karma when available. A rejected
+attempt must not announce a successful change.

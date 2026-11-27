@@ -15,6 +15,13 @@ from src.slices.daily_quiz.domain import (
     KnowledgeAwardResult,
 )
 
+_SELECT_SESSIONS = """
+    SELECT session_key, telegram_chat_id, quiz_message_id, created_at,
+           closes_at, closed_at, status, question, options_json,
+           correct_option_index, knowledge_text, poll_id
+    FROM DailyQuizSessions
+"""
+
 
 class DailyQuizRepository:
     def __init__(self, database_path: str | None = None) -> None:
@@ -462,11 +469,12 @@ class DailyQuizRepository:
         question: DailyQuizQuestion,
         created_at: datetime,
         closes_at: datetime,
+        poll_id: str | None = None,
     ) -> DailyQuizSession:
         async with aiosqlite.connect(self.database_path) as db:
             await db.execute(
                 """
-                INSERT OR REPLACE INTO DailyQuizSessions (
+                INSERT INTO DailyQuizSessions (
                     session_key,
                     telegram_chat_id,
                     quiz_message_id,
@@ -476,9 +484,11 @@ class DailyQuizRepository:
                     question,
                     options_json,
                     correct_option_index,
-                    knowledge_text
+                    knowledge_text,
+                    poll_id
                 )
-                VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
+                SELECT ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?
+                WHERE NOT EXISTS (SELECT 1 FROM DailyQuizSessions WHERE session_key = ?)
                 """,
                 (
                     session_key,
@@ -490,44 +500,61 @@ class DailyQuizRepository:
                     json.dumps(list(question.options), ensure_ascii=False),
                     question.correct_option_index,
                     question.knowledge_text,
+                    poll_id,
+                    session_key,
                 ),
             )
             await db.commit()
         session = await self.get_session(session_key)
-        if session is None:
+        if session is None or session.poll_id != poll_id:
             raise RuntimeError("daily quiz session was not saved")
         return session
 
     async def get_session(self, session_key: str) -> DailyQuizSession | None:
         async with aiosqlite.connect(self.database_path) as db:
             cursor = await db.execute(
-                """
-                SELECT session_key, telegram_chat_id, quiz_message_id, created_at,
-                       closes_at, closed_at, status, question, options_json,
-                       correct_option_index, knowledge_text
-                FROM DailyQuizSessions
-                WHERE session_key = ?
-                """,
+                _SELECT_SESSIONS + "WHERE session_key = ?",
                 (session_key,),
             )
             row = await cursor.fetchone()
         return _session_from_row(row) if row else None
 
-    async def list_expired_sessions(self, now: datetime) -> list[DailyQuizSession]:
+    async def get_session_by_poll_id(self, poll_id: str) -> DailyQuizSession | None:
         async with aiosqlite.connect(self.database_path) as db:
             cursor = await db.execute(
-                """
-                SELECT session_key, telegram_chat_id, quiz_message_id, created_at,
-                       closes_at, closed_at, status, question, options_json,
-                       correct_option_index, knowledge_text
-                FROM DailyQuizSessions
-                WHERE status = 'active' AND closes_at <= ?
+                _SELECT_SESSIONS + "WHERE poll_id = ?",
+                (poll_id,),
+            )
+            row = await cursor.fetchone()
+        return _session_from_row(row) if row else None
+
+    async def list_expired_sessions(
+        self,
+        now: datetime,
+        *,
+        native_cutoff: datetime | None = None,
+    ) -> list[DailyQuizSession]:
+        async with aiosqlite.connect(self.database_path) as db:
+            cursor = await db.execute(
+                _SELECT_SESSIONS + """
+                WHERE status = 'active'
+                  AND ((poll_id IS NULL AND closes_at <= ?)
+                    OR (poll_id IS NOT NULL AND closes_at <= ?))
                 ORDER BY closes_at
                 """,
-                (_format_datetime(now),),
+                (_format_datetime(now), _format_datetime(native_cutoff) if native_cutoff else None),
             )
             rows = await cursor.fetchall()
         return [_session_from_row(row) for row in rows]
+
+    async def count_votes(self, session_key: str) -> int:
+        async with aiosqlite.connect(self.database_path) as db:
+            cursor = await db.execute(
+                "SELECT COUNT(*) FROM DailyQuizVotes WHERE session_key = ?",
+                (session_key,),
+            )
+            row = await cursor.fetchone()
+        return int(row[0])
 
     async def record_vote(
         self,
@@ -536,8 +563,30 @@ class DailyQuizRepository:
         voter_telegram_user_id: int,
         choice_index: int,
         voted_at: datetime,
+        native_poll: bool = False,
     ) -> str:
+        voted_at_text = _format_datetime(voted_at)
         async with aiosqlite.connect(self.database_path) as db:
+            # Share a write lock with closing so a committed vote is included in awards.
+            await db.execute("BEGIN IMMEDIATE")
+            cursor = await db.execute(
+                """
+                SELECT status, poll_id, closes_at, options_json
+                FROM DailyQuizSessions
+                WHERE session_key = ?
+                """,
+                (session_key,),
+            )
+            session = await cursor.fetchone()
+            if session is None or session[0] != "active":
+                return "closed"
+            if (session[1] is not None) != native_poll:
+                return "invalid"
+            if not native_poll and _parse_datetime(voted_at_text) >= _parse_datetime(session[2]):
+                return "closed"
+            if type(choice_index) is not int or not 0 <= choice_index < len(json.loads(session[3])):
+                return "invalid"
+
             cursor = await db.execute(
                 """
                 INSERT INTO DailyQuizVotes (
@@ -553,7 +602,7 @@ class DailyQuizRepository:
                     session_key,
                     voter_telegram_user_id,
                     choice_index,
-                    _format_datetime(voted_at),
+                    voted_at_text,
                 ),
             )
             await db.commit()
@@ -796,6 +845,7 @@ def _session_from_row(row: tuple[object, ...]) -> DailyQuizSession:
         closes_at=_parse_datetime(row[4]),
         closed_at=_parse_datetime(row[5]) if row[5] is not None else None,
         status=str(row[6]),
+        poll_id=str(row[11]) if row[11] is not None else None,
         question=DailyQuizQuestion(
             question=str(row[7]),
             options=tuple(json.loads(str(row[8]))),

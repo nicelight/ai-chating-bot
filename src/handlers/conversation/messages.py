@@ -63,6 +63,7 @@ from .message_context import (
     get_group_name as _get_group_name,
     reaction_debug_payload as _reaction_debug_payload,
     reputation_confirmation_text as _reputation_confirmation_text,
+    reputation_target_label,
 )
 from .settings import (
     get_conversation_settings,
@@ -198,9 +199,22 @@ async def _send_reputation_confirmation(
     result: Any,
     *,
     reply_to_message_id: int | None = None,
+    target_user: Any = None,
 ) -> bool:
     """Send a short visible confirmation for successful reputation increments."""
-    text = _reputation_confirmation_text(result)
+    event = getattr(result, "event", None)
+    if getattr(event, "outcome", None) not in {"karma_incremented", "karma_decremented"}:
+        return False
+    target_id = getattr(event, "target_user_id", None)
+    if target_user is None and isinstance(target_id, int):
+        try:
+            member = await bot.get_chat_member(chat_id, target_id)
+            target_user = member.user
+        except Exception:
+            logger.debug("Unable to resolve karma target username chat_id=%s user_id=%s", chat_id, target_id)
+    label = reputation_target_label(target_user, user_id=target_id,
+        display_name=getattr(getattr(result, "reputation", None), "display_name", None))
+    text = _reputation_confirmation_text(result, label)
     if text is None:
         return False
     await send_text_in_chunks(
@@ -225,6 +239,17 @@ async def _is_user_admin_for_anti_spam(bot: Bot, chat_id: int, user_id: int | No
         )
         return True
     return result
+
+
+async def _confirmed_karma_admin(message: Message, bot: Bot) -> bool:
+    """Grant influence privileges only after a successful Telegram admin lookup."""
+    from src.slices.participant_reputation.domain.reputation_policy import is_thank_you_text
+    user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if user_id is None or getattr(message, "reply_to_message", None) is None:
+        return False
+    if not is_thank_you_text(_extract_message_text(message)):
+        return False
+    return await try_is_user_admin(bot, message.chat.id, user_id) is True
 
 
 def _assistant_call_cap_reply(redirection_group: str | None) -> str:
@@ -614,10 +639,16 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
             is_admin=is_admin,
             observed_at=observed_at,
         )
-        await process_reputation_signal(
+        direct_reputation_result = await process_reputation_signal(
             message,
             conversation_mode_active=settings["is_active"],
+            actor_is_admin=await _confirmed_karma_admin(message, bot),
             now=observed_at,
+        )
+        await _send_reputation_confirmation(
+            bot, message.chat.id, direct_reputation_result,
+            reply_to_message_id=message.message_id,
+            target_user=getattr(getattr(message, "reply_to_message", None), "from_user", None),
         )
         spam_result = await review_message_for_spam(
             message,
@@ -982,6 +1013,7 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
         reputation_result = await process_reputation_signal(
             message,
             conversation_mode_active=is_active,
+            actor_is_admin=await _confirmed_karma_admin(message, bot),
             now=observed_at,
         )
         logger.debug(
@@ -998,6 +1030,7 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
                 message.chat.id,
                 reputation_result,
                 reply_to_message_id=message.message_id,
+                target_user=getattr(getattr(message, "reply_to_message", None), "from_user", None),
             )
             logger.info(
                 "Reputation signal handled chat_id=%s msg_id=%s",

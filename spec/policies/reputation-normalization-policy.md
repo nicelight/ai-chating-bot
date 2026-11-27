@@ -60,4 +60,4 @@ The v1 normalized dictionary is:
 
 If the replied-to or reacted-to message author is missing or is not a normal Telegram user, no karma increment is produced and no `ReputationEvent` is emitted.
 
-Self-thanks are allowed by `spec/policies/reputation-policy.md`.
+Self-thanks are rejected by `spec/policies/reputation-policy.md`; normalization does not bypass actor eligibility or influence quotas.

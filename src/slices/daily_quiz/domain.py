@@ -14,9 +14,9 @@ class DailyQuizQuestion:
     knowledge_text: str
 
     def __post_init__(self) -> None:
-        if len(self.options) != 5:
-            raise ValueError("quiz question must have exactly 5 options")
-        if not 0 <= self.correct_option_index < len(self.options):
+        if not 2 <= len(self.options) <= 5:
+            raise ValueError("quiz question must have between 2 and 5 options")
+        if type(self.correct_option_index) is not int or not 0 <= self.correct_option_index < len(self.options):
             raise ValueError("correct_option_index must point to an option")
         if not self.question.strip():
             raise ValueError("question is required")
@@ -47,6 +47,7 @@ class DailyQuizSession:
     status: str
     question: DailyQuizQuestion
     closed_at: datetime | None = None
+    poll_id: str | None = None
 
 
 @dataclass(frozen=True)

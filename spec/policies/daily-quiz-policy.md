@@ -53,7 +53,7 @@ The system prompt must only instruct the model to create one non-trivial
 question that is hard to answer quickly through a search engine. The question
 subject belongs to the user prompt/content, not to the system prompt.
 
-The model must return one question, exactly 5 answer options, exactly one
+The model must return one question, exactly 2–3 answer options, exactly one
 correct answer index, and a short "knowledge crumb" explanation. If a thematic
 hint is set, the question should follow that hint. If no hint is set, the
 question may be about any subject. Questions should test understanding rather
@@ -65,10 +65,11 @@ skipped for the group rather than publishing an unsafe or malformed question.
 
 ## Voting
 
-The bot publishes the quiz as an inline-keyboard vote. Participants have the
-configured group voting window to vote. A participant may select exactly one
-answer while the quiz is active; changing or replacing the stored answer is not
-allowed.
+New quizzes use Telegram's native non-anonymous quiz polls. Telegram displays
+the options and voting results, including who chose each option. Participants
+are told that their answers are visible. Each participant can select exactly
+one option during the configured voting window without changing their answer.
+Previously published inline-keyboard quizzes remain votable and closable.
 
 When quiz pinning is enabled and the bot has permission to pin messages in the
 group, it pins the active quiz message after publishing it. When quiz pinning
@@ -76,10 +77,12 @@ is disabled, publishing the quiz must not attempt to pin the message. Missing
 pin permissions or Telegram pin failures must not prevent the quiz from
 running.
 
-After the configured voting window, the bot closes the quiz, removes the active
-voting keyboard, publishes the correct answer, the knowledge crumb text, and
-the usernames or display names of participants who selected the correct option.
-Those participants receive the award.
+Telegram closes native quizzes at the configured deadline. The bot records
+votes from native poll answer updates and settles the awards on poll closure,
+with a delayed deadline fallback for a missing closure update. It posts the
+correct answer, full explanation, and award recipients in a reply to the poll.
+For legacy inline quizzes, the bot updates the original message and removes its
+keyboard when closing it.
 
 When the quiz closes, the bot attempts to unpin that quiz message. Unpin
 failures must not prevent the result message or awards.
@@ -104,3 +107,5 @@ If a background iteration encounters a transient SQLite busy/locked error, it
 logs the failure, waits the existing check interval, and continues with the next
 iteration. Permanent database errors and programming errors must not be hidden
 by this recovery. Task cancellation continues to stop the job immediately.
+
+New questions are compact, test understanding and logic, and have exactly one correct answer among 2–3 concise, equally plausible options. Avoid trivia, filler and obvious distractors. Explanations contain at most two substantive sentences. Persisted 4–5 option quizzes remain readable, votable and closable. New payloads enforce 300/80/300 character limits for question/option/explanation without truncation.

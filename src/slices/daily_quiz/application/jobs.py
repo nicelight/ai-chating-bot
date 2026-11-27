@@ -10,19 +10,23 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import aiosqlite
+from aiogram.types import InputPollOption, ReplyParameters
 
 from src.config import QUIZ_CHECK_INTERVAL_SECONDS
-from src.infrastructure.telegram.quiz import create_quiz_keyboard, quiz_session_key
+from src.infrastructure.telegram.quiz import quiz_session_key
 from src.slices.daily_quiz.application.question_generator import (
     generate_daily_quiz_question,
 )
-from src.slices.daily_quiz.domain import DailyQuizQuestion, DailyQuizSession
+from src.slices.daily_quiz.domain import DailyQuizQuestion, DailyQuizSession, KnowledgeAwardResult
 from src.slices.daily_quiz.infrastructure.quiz_repository import DailyQuizRepository
 
 logger = logging.getLogger(__name__)
 
 QuestionGenerator = Callable[..., Awaitable[DailyQuizQuestion]]
 Sleep = Callable[[float], Awaitable[None]]
+NATIVE_CLOSE_GRACE = timedelta(minutes=2)
+# A poll update can arrive before sendPoll returns its ID or just before closure.
+native_quiz_lock = asyncio.Lock()
 
 
 async def run_daily_quiz_once(
@@ -32,6 +36,7 @@ async def run_daily_quiz_once(
     question_generator: QuestionGenerator = generate_daily_quiz_question,
     now: datetime | None = None,
     rng: random.Random | None = None,
+    allow_native_fallback: bool = True,
 ) -> None:
     """Plan, send, and close due quiz sessions once."""
     repo = repository or DailyQuizRepository()
@@ -83,8 +88,13 @@ async def run_daily_quiz_once(
             )
             await repo.mark_schedule_skipped(claimed_schedule.id)
 
-    for session in await repo.list_expired_sessions(current_time):
-        await _close_quiz(bot, repo=repo, session=session, now=current_time)
+    native_cutoff = current_time - NATIVE_CLOSE_GRACE if allow_native_fallback else None
+    for session in await repo.list_expired_sessions(current_time, native_cutoff=native_cutoff):
+        if session.poll_id is not None:
+            await close_native_quiz(bot, repo=repo, poll_id=session.poll_id, now=current_time)
+        else:
+            result = await repo.close_session_and_award(session.session_key, closed_at=current_time)
+            await _publish_quiz_results(bot, session, result)
 
 
 async def run_daily_quiz_background_jobs(
@@ -96,9 +106,13 @@ async def run_daily_quiz_background_jobs(
 ) -> None:
     """Run daily quiz jobs until cancelled."""
     repo = repository or DailyQuizRepository()
+    clock = asyncio.get_running_loop().time
+    fallback_ready_at = clock() + NATIVE_CLOSE_GRACE.total_seconds()
     while True:
         try:
-            await run_daily_quiz_once(bot, repository=repo)
+            await run_daily_quiz_once(
+                bot, repository=repo, allow_native_fallback=clock() >= fallback_ready_at,
+            )
         except aiosqlite.OperationalError as exc:
             error_code = getattr(exc, "sqlite_errorcode", None)
             if error_code is not None:
@@ -208,51 +222,99 @@ async def _publish_quiz(
     pin_enabled: bool,
     now: datetime,
 ) -> DailyQuizSession:
-    text = _format_quiz_message(question, vote_time_minutes=vote_time_minutes)
-    sent = await bot.send_message(telegram_chat_id, text)
-    quiz_message_id = int(getattr(sent, "message_id"))
-    session_key = quiz_session_key(telegram_chat_id, quiz_message_id)
-    await bot.edit_message_reply_markup(
-        chat_id=telegram_chat_id,
-        message_id=quiz_message_id,
-        reply_markup=create_quiz_keyboard(session_key, len(question.options)),
-    )
+    explanation = " ".join(question.knowledge_text.split())
+    async with native_quiz_lock:
+        sent = await bot.send_poll(
+            chat_id=telegram_chat_id,
+            question=question.question,
+            options=[InputPollOption(text=option) for option in question.options],
+            type="quiz",
+            is_anonymous=False,
+            allows_multiple_answers=False,
+            allows_revoting=False,
+            correct_option_ids=[question.correct_option_index],
+            hide_results_until_closes=True,
+            open_period=vote_time_minutes * 60,
+            description="Ответы видны участникам после завершения викторины.",
+            explanation=explanation if len(explanation) <= 200 else None,
+        )
+        quiz_message_id = sent.message_id
+        try:
+            created_at = _as_utc(getattr(sent, "date", None) or now)
+            closes_at = getattr(sent.poll, "close_date", None) or (
+                created_at + timedelta(minutes=vote_time_minutes)
+            )
+            session = await repo.create_session(
+                session_key=quiz_session_key(telegram_chat_id, quiz_message_id),
+                telegram_chat_id=telegram_chat_id,
+                quiz_message_id=quiz_message_id,
+                question=question,
+                created_at=created_at,
+                closes_at=_as_utc(closes_at),
+                poll_id=sent.poll.id,
+            )
+        except Exception:
+            try:
+                await bot.stop_poll(chat_id=telegram_chat_id, message_id=quiz_message_id)
+            except Exception:
+                logger.exception("Could not stop unsaved quiz chat_id=%s message_id=%s", telegram_chat_id, quiz_message_id)
+            raise
     if pin_enabled:
         await _pin_quiz_message(
             bot,
             telegram_chat_id=telegram_chat_id,
             quiz_message_id=quiz_message_id,
         )
-    return await repo.create_session(
-        session_key=session_key,
-        telegram_chat_id=telegram_chat_id,
-        quiz_message_id=quiz_message_id,
-        question=question,
-        created_at=now,
-        closes_at=now + timedelta(minutes=vote_time_minutes),
-    )
+    return session
 
 
-async def _close_quiz(
+async def close_native_quiz(
     bot: Any,
     *,
     repo: DailyQuizRepository,
-    session: DailyQuizSession,
+    poll_id: str,
     now: datetime,
+    expected_voters: int | None = None,
+) -> bool:
+    async with native_quiz_lock:
+        session = await repo.get_session_by_poll_id(poll_id)
+        if session is None or session.status != "active":
+            return False
+        if expected_voters is not None and await repo.count_votes(session.session_key) < expected_voters:
+            # Allow late updates to be stored before the scheduler settles awards.
+            return False
+        result = await repo.close_session_and_award(session.session_key, closed_at=now)
+    await _publish_quiz_results(bot, session, result)
+    return True
+
+
+async def _publish_quiz_results(
+    bot: Any,
+    session: DailyQuizSession,
+    result: KnowledgeAwardResult,
 ) -> None:
-    result = await repo.close_session_and_award(session.session_key, closed_at=now)
     winner_names = await _resolve_quiz_winner_names(
         bot,
         telegram_chat_id=session.telegram_chat_id,
         user_ids=result.awarded_user_ids,
     )
     try:
-        await bot.edit_message_text(
-            chat_id=session.telegram_chat_id,
-            message_id=session.quiz_message_id,
-            text=_format_closed_quiz_message(session, winner_names),
-            reply_markup=None,
-        )
+        text = _format_closed_quiz_message(session, winner_names)
+        if session.poll_id is not None:
+            await bot.send_message(
+                chat_id=session.telegram_chat_id,
+                text=text,
+                reply_parameters=ReplyParameters(
+                    message_id=session.quiz_message_id, allow_sending_without_reply=True,
+                ),
+            )
+        else:
+            await bot.edit_message_text(
+                chat_id=session.telegram_chat_id,
+                message_id=session.quiz_message_id,
+                text=text,
+                reply_markup=None,
+            )
     except Exception:
         logger.exception(
             "Failed to close daily quiz message chat_id=%s message_id=%s",
@@ -266,31 +328,12 @@ async def _close_quiz(
     )
 
 
-def _format_quiz_message(
-    question: DailyQuizQuestion,
-    *,
-    vote_time_minutes: int,
-) -> str:
-    lines = [
-        "Ежедневная викторина",
-        "",
-        question.question,
-        "",
-    ]
-    for index, option in enumerate(question.options):
-        lines.append(f"{chr(ord('A') + index)}. {option}")
-    lines.append("")
-    lines.append(f"На голосование есть {vote_time_minutes} минут.")
-    return "\n".join(lines)
-
-
 def _format_closed_quiz_message(
     session: DailyQuizSession,
     winner_names: tuple[str, ...],
 ) -> str:
     correct_letter = chr(ord("A") + session.question.correct_option_index)
-    winners_text = ", ".join(winner_names) if winner_names else "никто"
-    return "\n".join(
+    text = "\n".join(
         [
             "Викторина завершена",
             "",
@@ -301,9 +344,19 @@ def _format_closed_quiz_message(
             "",
             f"Крупица знаний: {session.question.knowledge_text}",
             "",
-            f"Крупицу знаний получили: {winners_text}.",
+            "Крупицу знаний получили: ",
         ]
     )
+    winners = "никто" if not winner_names else ""
+    for index, name in enumerate(winner_names):
+        next_winner = f", {name}" if winners else name
+        remaining = len(winner_names) - index
+        suffix = f" и ещё {remaining}" if winners else f"{remaining} участников"
+        if len(text) + len(winners) + len(next_winner) + len(suffix) + 1 > 4096:
+            winners += suffix
+            break
+        winners += next_winner
+    return f"{text}{winners}."
 
 
 async def _pin_quiz_message(

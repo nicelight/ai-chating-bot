@@ -972,7 +972,8 @@ async def _initialize_daily_quiz_tables(db: aiosqlite.Connection) -> None:
             question TEXT NOT NULL,
             options_json TEXT NOT NULL,
             correct_option_index INTEGER NOT NULL,
-            knowledge_text TEXT NOT NULL
+            knowledge_text TEXT NOT NULL,
+            poll_id TEXT
         );
         """
     )
@@ -991,6 +992,7 @@ async def _initialize_daily_quiz_tables(db: aiosqlite.Connection) -> None:
             ("options_json", "TEXT"),
             ("correct_option_index", "INTEGER"),
             ("knowledge_text", "TEXT"),
+            ("poll_id", "TEXT"),
         ),
     )
     await db.execute(
@@ -1016,6 +1018,12 @@ async def _initialize_daily_quiz_tables(db: aiosqlite.Connection) -> None:
         """
         CREATE INDEX IF NOT EXISTS ix_daily_quiz_sessions_expired
         ON DailyQuizSessions (status, closes_at);
+        """
+    )
+    await db.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_daily_quiz_sessions_poll_id
+        ON DailyQuizSessions (poll_id) WHERE poll_id IS NOT NULL;
         """
     )
     await db.execute(

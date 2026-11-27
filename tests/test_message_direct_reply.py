@@ -685,7 +685,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         send_chunks.assert_awaited_once_with(
             bot,
             CHAT_ID,
-            "Репутация повышена: +1. Текущая карма: 4.",
+            "Карма Target User изменена на +1. Текущая карма: 4.",
             reply_to_message_id=88,
         )
 
@@ -777,7 +777,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         send_chunks.assert_awaited_once_with(
             bot,
             CHAT_ID,
-            "Репутация повышена: +1. Текущая карма: 3.",
+            "Карма неизвестный пользователь изменена на +1. Текущая карма: 3.",
             reply_to_message_id=55,
         )
 
@@ -834,7 +834,7 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         send_chunks.assert_awaited_once_with(
             bot,
             CHAT_ID,
-            "Репутация понижена: -1. Текущая карма: 2.",
+            "Карма неизвестный пользователь изменена на -1. Текущая карма: 2.",
             reply_to_message_id=55,
         )
 

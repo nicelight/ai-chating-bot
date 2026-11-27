@@ -232,7 +232,7 @@ paths:
   /telegram/callbacks/daily-quiz:
     post:
       operationId: handleDailyQuizCallback
-      summary: Handle an inline keyboard vote for a daily quiz session.
+      summary: Handle an inline keyboard vote for a previously published daily quiz.
       x-telegram-interaction: callback
       x-allowed-client-group-required: true
       x-idempotent: false
@@ -258,6 +258,28 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DailyQuizCallbackResult"
+
+  /telegram/updates/daily-quiz-poll-answer:
+    post:
+      operationId: handleDailyQuizPollAnswer
+      summary: Record a human participant's answer to a native Telegram quiz.
+      x-telegram-interaction: poll_answer
+      x-idempotent: true
+      x-voter-uniqueness-key: poll_id + user.id
+      description: Match the Telegram poll ID to a stored quiz and accept one option per user.
+      responses:
+        "200":
+          description: Poll answer processed.
+
+  /telegram/updates/daily-quiz-poll-closed:
+    post:
+      operationId: handleDailyQuizPollClosed
+      summary: Settle a native Telegram quiz and publish its results.
+      x-telegram-interaction: poll
+      x-idempotent: true
+      responses:
+        "200":
+          description: Poll closure processed.
 
   /telegram/callbacks/multi-agent-vote:
     post:
@@ -402,12 +424,23 @@ components:
             required:
               - reply_target
               - conversation_mode_active
+        - if:
+            properties:
+              command:
+                const: karma
+            required:
+              - command
+          then:
+            anyOf:
+              - required: [reply_target]
+              - required: [target_username]
       properties:
         command:
           type: string
           enum:
             - about
             - help
+            - karma
             - raiting
             - report
             - statusconv
@@ -421,7 +454,11 @@ components:
             bot actors are rejected.
         reply_target:
           $ref: "#/components/schemas/ReportCommandTarget"
-          description: Required when command is report.
+          description: Required for /report and for reply-form /karma.
+        target_username:
+          type: string
+          pattern: "^@[A-Za-z0-9_]{5,32}$"
+          description: Explicit /karma target. Takes precedence over a replied-to message.
         conversation_mode_active:
           type: boolean
           description: Required when command is report.
@@ -451,7 +488,7 @@ components:
           $ref: "../schemas/spam-vote-session-core.json"
         group_member_state:
           $ref: "../schemas/group-member-state-core.json"
-          description: Present when the command returns the caller's current group-local member state, such as /raiting.
+          description: Current group-local member state for the caller on /raiting or the target on /karma, when stored.
 
     ReportCommandTarget:
       type: object
@@ -469,9 +506,8 @@ components:
         author:
           $ref: "#/components/schemas/TelegramActor"
           description: >
-            The reported message author. /report accepts only normal non-admin,
-            non-bot Telegram users and rejects admin, bot, anonymous admin, and
-            sender_chat/group authored messages.
+            The replied-to message author. Both commands accept human Telegram
+            users. /report also excludes admins.
 
     AdminControlCommand:
       type: object
@@ -932,6 +968,7 @@ components:
         voter:
           $ref: "#/components/schemas/TelegramUserActor"
         choice_index:
+          description: Index within stored session options; 0..4 retained for legacy quizzes, new questions have 2–3 options.
           type: integer
           minimum: 0
           maximum: 4

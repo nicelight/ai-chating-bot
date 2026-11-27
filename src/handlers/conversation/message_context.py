@@ -78,7 +78,17 @@ def reaction_debug_payload(reactions: Any) -> tuple[str, ...]:
     return tuple(emojis)
 
 
-def reputation_confirmation_text(result: Any) -> str | None:
+def reputation_target_label(user: Any = None, *, user_id: int | None = None, display_name: str | None = None) -> str:
+    username = getattr(user, "username", None)
+    if isinstance(username, str) and username.strip():
+        return "@" + username.strip().lstrip("@")
+    name = getattr(user, "full_name", None) or display_name
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    return str(user_id if user_id is not None else "неизвестный пользователь")
+
+
+def reputation_confirmation_text(result: Any, target_label: str | None = None) -> str | None:
     """Build public confirmation only for a fresh reputation change."""
     event = getattr(result, "event", None)
     outcome = getattr(event, "outcome", None)
@@ -86,13 +96,15 @@ def reputation_confirmation_text(result: Any) -> str | None:
         return None
     reputation = getattr(result, "reputation", None)
     karma = getattr(reputation, "karma", None)
-    if outcome == "karma_decremented":
-        if isinstance(karma, int):
-            return f"Репутация понижена: -1. Текущая карма: {karma}."
-        return "Репутация понижена: -1."
+    label = target_label or reputation_target_label(
+        user_id=getattr(event, "target_user_id", None),
+        display_name=getattr(reputation, "display_name", None),
+    )
+    delta = getattr(event, "karma_delta", -1 if outcome == "karma_decremented" else 1)
+    text = f"Карма {label} изменена на {delta:+d}."
     if isinstance(karma, int):
-        return f"Репутация повышена: +1. Текущая карма: {karma}."
-    return "Репутация повышена: +1."
+        text += f" Текущая карма: {karma}."
+    return text
 
 
 __all__ = [
@@ -103,4 +115,5 @@ __all__ = [
     "get_group_name",
     "reaction_debug_payload",
     "reputation_confirmation_text",
+    "reputation_target_label",
 ]

@@ -17,7 +17,11 @@ import src.database.database as database_module
 import src.slices.daily_quiz.application.question_generator as question_generator_module
 import src.slices.daily_quiz.infrastructure.quiz_repository as quiz_repo_module
 from src.database.database import initialize_db
-from src.handlers.daily_quiz.callbacks import process_daily_quiz_callback
+from src.handlers.daily_quiz.callbacks import (
+    process_daily_quiz_callback,
+    process_daily_quiz_poll_answer,
+    process_daily_quiz_poll_closed,
+)
 from src.infrastructure.openai_api import OpenAIProviderError
 from src.infrastructure.telegram.quiz import make_quiz_callback_data, quiz_session_key
 from src.slices.daily_quiz.application.jobs import run_daily_quiz_once, send_daily_quiz_now
@@ -35,6 +39,7 @@ NOW = datetime(2026, 5, 17, 9, 0, tzinfo=timezone.utc)
 class FakeBot:
     def __init__(self):
         self.sent_messages = []
+        self.sent_polls = []
         self.edited_reply_markup = []
         self.edited_texts = []
         self.pinned_messages = []
@@ -48,6 +53,18 @@ class FakeBot:
         self.sent_messages.append((chat_id, text, kwargs))
         self.next_message_id += 1
         return SimpleNamespace(message_id=self.next_message_id)
+
+    async def send_poll(self, chat_id, **kwargs):
+        self.sent_polls.append((chat_id, kwargs))
+        self.next_message_id += 1
+        return SimpleNamespace(
+            message_id=self.next_message_id,
+            date=NOW,
+            poll=SimpleNamespace(
+                id=f"poll-{self.next_message_id}",
+                close_date=NOW + timedelta(seconds=kwargs["open_period"]),
+            ),
+        )
 
     async def edit_message_reply_markup(self, **kwargs):
         self.edited_reply_markup.append(kwargs)
@@ -205,10 +222,18 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             now=NOW,
         )
 
-        self.assertEqual(len(bot.sent_messages), 1)
-        self.assertIn("Ежедневная викторина", bot.sent_messages[0][1])
-        self.assertIn("На голосование есть 7 минут.", bot.sent_messages[0][1])
-        self.assertEqual(len(bot.edited_reply_markup), 1)
+        self.assertEqual(len(bot.sent_polls), 1)
+        chat_id, poll = bot.sent_polls[0]
+        self.assertEqual(chat_id, CHAT_ID)
+        self.assertEqual(poll["question"], quiz_question().question)
+        self.assertEqual(tuple(option.text for option in poll["options"]), quiz_question().options)
+        self.assertEqual(poll["type"], "quiz")
+        self.assertFalse(poll["is_anonymous"])
+        self.assertFalse(poll["allows_revoting"])
+        self.assertTrue(poll["hide_results_until_closes"])
+        self.assertEqual(poll["correct_option_ids"], [0])
+        self.assertEqual(poll["open_period"], 7 * 60)
+        self.assertEqual(bot.edited_reply_markup, [])
         self.assertEqual(
             bot.pinned_messages,
             [
@@ -222,6 +247,8 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         session = await self.repo.get_session(quiz_session_key(CHAT_ID, 701))
         self.assertIsNotNone(session)
         self.assertEqual(session.closes_at, NOW + timedelta(minutes=7))
+        self.assertEqual(session.poll_id, "poll-701")
+        self.assertEqual(await self.repo.get_session_by_poll_id("poll-701"), session)
 
     async def test_run_once_sends_one_quiz_for_duplicate_legacy_schedules(self):
         await self.allow_active_group()
@@ -270,7 +297,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             now=NOW,
         )
 
-        self.assertEqual(len(bot.sent_messages), 1)
+        self.assertEqual(len(bot.sent_polls), 1)
         question_generator.assert_awaited_once()
         async with aiosqlite.connect(self.db_path) as db:
             cursor = await db.execute(
@@ -313,7 +340,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             now=NOW,
         )
 
-        self.assertEqual(len(bot.sent_messages), 1)
+        self.assertEqual(len(bot.sent_polls), 1)
         self.assertEqual(bot.pinned_messages, [])
         session = await self.repo.get_session(quiz_session_key(CHAT_ID, 701))
         self.assertIsNotNone(session)
@@ -335,7 +362,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             now=NOW,
         )
 
-        self.assertEqual(len(bot.sent_messages), 1)
+        self.assertEqual(len(bot.sent_polls), 1)
         self.assertEqual(bot.pinned_messages, [])
         session = await self.repo.get_session(quiz_session_key(CHAT_ID, 701))
         self.assertIsNotNone(session)
@@ -396,7 +423,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(session.telegram_chat_id, CHAT_ID)
         self.assertEqual(session.closes_at, NOW + timedelta(minutes=3))
-        self.assertEqual(len(bot.sent_messages), 1)
+        self.assertEqual(len(bot.sent_polls), 1)
 
     async def test_close_awards_crumbs_and_every_tenth_adds_karma(self):
         session = await self.create_session(closes_at=NOW)
@@ -404,7 +431,7 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             session_key=session.session_key,
             voter_telegram_user_id=42,
             choice_index=0,
-            voted_at=NOW,
+            voted_at=NOW - timedelta(seconds=1),
         )
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute(
@@ -433,13 +460,13 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             session_key=session.session_key,
             voter_telegram_user_id=42,
             choice_index=0,
-            voted_at=NOW,
+            voted_at=NOW - timedelta(seconds=1),
         )
         await self.repo.record_vote(
             session_key=session.session_key,
             voter_telegram_user_id=43,
             choice_index=1,
-            voted_at=NOW,
+            voted_at=NOW - timedelta(seconds=1),
         )
         bot = FakeBot()
         bot.members[42] = SimpleNamespace(
@@ -457,11 +484,112 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
             [{"chat_id": CHAT_ID, "message_id": 701}],
         )
 
-    async def test_question_generator_uses_neutral_prompt_and_five_options(self):
+    async def test_native_poll_awards_once_and_preserves_first_vote(self):
+        await self.allow_active_group(vote_time_minutes=3)
+        bot = FakeBot()
+        bot.members[42] = SimpleNamespace(id=42, username="winner", full_name="Winner Name")
+        session = await send_daily_quiz_now(
+            bot,
+            telegram_chat_id=CHAT_ID,
+            repository=self.repo,
+            question_generator=AsyncMock(return_value=quiz_question()),
+            now=NOW,
+        )
+        closed = SimpleNamespace(id=session.poll_id, is_closed=True, total_voter_count=2)
+
+        async def vote(user_id, options, *, poll_id=session.poll_id):
+            voter = SimpleNamespace(id=user_id, is_bot=False)
+            answer = SimpleNamespace(poll_id=poll_id, user=voter, voter_chat=None, option_ids=options)
+            await process_daily_quiz_poll_answer(answer, repository=self.repo, now=session.closes_at)
+
+        await vote(40, [0], poll_id="unrelated-poll")
+        await vote(41, [])
+        await vote(42, [0])
+        await vote(42, [1])
+        await vote(43, [1])
+        await vote(44, [0, 1])
+        await vote(45, [20])
+        await process_daily_quiz_poll_closed(closed, bot, repository=self.repo, now=session.closes_at)
+        await vote(46, [0])
+        await process_daily_quiz_poll_closed(closed, bot, repository=self.repo, now=session.closes_at)
+
+        saved = await self.repo.get_session_by_poll_id(session.poll_id)
+        self.assertEqual(saved.status, "closed")
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(
+                "SELECT voter_telegram_user_id, choice_index FROM DailyQuizVotes "
+                "WHERE session_key = ? ORDER BY voter_telegram_user_id", (session.session_key,),
+            )
+            self.assertEqual(await cursor.fetchall(), [(42, 0), (43, 1)])
+        crumbs = await self.repo.get_knowledge_crumbs(CHAT_ID, {42, 43})
+        self.assertEqual(crumbs.get(42), 1)
+        self.assertEqual(crumbs.get(43, 0), 0)
+        self.assertEqual(bot.edited_texts, [])
+        self.assertEqual(len(bot.sent_messages), 1)
+        chat_id, text, kwargs = bot.sent_messages[0]
+        self.assertEqual(chat_id, CHAT_ID)
+        self.assertIn("Крупицу знаний получили: @winner.", text)
+        self.assertEqual(kwargs["reply_parameters"].message_id, session.quiz_message_id)
+
+    async def test_legacy_callback_rejects_closed_between_lookup_and_insert(self):
+        session = await self.create_session()
+        callback = FakeCallback(data=make_quiz_callback_data(session.session_key, 0))
+        record_vote = self.repo.record_vote
+
+        async def close_before_recording(**kwargs):
+            await self.repo.close_session_and_award(session.session_key, closed_at=session.closes_at)
+            return await record_vote(**kwargs)
+
+        with patch.object(self.repo, "record_vote", side_effect=close_before_recording):
+            await process_daily_quiz_callback(callback, repository=self.repo, now=NOW)
+
+        self.assertEqual(callback.answers[0]["text"], "Голосование уже закрыто")
+        self.assertTrue(callback.answers[0]["show_alert"])
+
+    async def test_expired_native_poll_waits_for_closure_or_fallback(self):
+        session = await self.repo.create_session(
+            session_key=quiz_session_key(CHAT_ID, 701),
+            telegram_chat_id=CHAT_ID,
+            quiz_message_id=701,
+            question=quiz_question(),
+            created_at=NOW,
+            closes_at=NOW + timedelta(minutes=3),
+            poll_id="poll-701",
+        )
+        bot = FakeBot()
+
+        await process_daily_quiz_poll_closed(
+            SimpleNamespace(id=session.poll_id, is_closed=True, total_voter_count=1),
+            bot,
+            repository=self.repo,
+            now=session.closes_at,
+        )
+        await run_daily_quiz_once(bot, repository=self.repo, now=session.closes_at)
+        self.assertEqual((await self.repo.get_session_by_poll_id(session.poll_id)).status, "active")
+        self.assertEqual(bot.sent_messages, [])
+
+        await process_daily_quiz_poll_answer(
+            SimpleNamespace(
+                poll_id=session.poll_id,
+                user=SimpleNamespace(id=42, is_bot=False),
+                voter_chat=None,
+                option_ids=[0],
+            ),
+            repository=self.repo,
+            now=session.closes_at + timedelta(seconds=1),
+        )
+        await run_daily_quiz_once(
+            bot, repository=self.repo, now=session.closes_at + timedelta(minutes=10)
+        )
+        self.assertEqual((await self.repo.get_session_by_poll_id(session.poll_id)).status, "closed")
+        self.assertEqual(await self.repo.get_knowledge_crumbs(CHAT_ID, {42}), {42: 1})
+        self.assertEqual(len(bot.sent_messages), 1)
+
+    async def test_question_generator_uses_neutral_prompt_and_three_options(self):
         payload = {
             "question": "Какой вывод следует из условия?",
-            "options": ["A", "B", "C", "D", "E"],
-            "correct_option_index": 4,
+            "options": ["A", "B", "C"],
+            "correct_option_index": 2,
             "knowledge_text": "Короткое объяснение.",
         }
 
@@ -474,15 +602,15 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
 
         kwargs = completion.await_args.kwargs
         self.assertNotIn("электрон", kwargs["system_prompt"].lower())
-        self.assertIn("5 вариантами ответа", kwargs["content"])
+        self.assertIn("2–3 вариантами ответа", kwargs["content"])
         self.assertIn("любую тему", kwargs["content"])
-        self.assertEqual(len(question.options), 5)
-        self.assertEqual(question.correct_option_index, 4)
+        self.assertEqual(len(question.options), 3)
+        self.assertEqual(question.correct_option_index, 2)
 
     async def test_question_generator_adds_thematic_to_content_only(self):
         payload = {
             "question": "Какой режим работы корректен?",
-            "options": ["A", "B", "C", "D", "E"],
+            "options": ["A", "B", "C"],
             "correct_option_index": 0,
             "knowledge_text": "Короткое объяснение.",
         }
