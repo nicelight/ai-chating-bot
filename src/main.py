@@ -126,11 +126,11 @@ async def run_telegram_runtime_once() -> None:
             BotCommand(command="statusconv", description="Показать настройки бота в группе"),
             BotCommand(
                 command="karma",
-                description=f"Карма по @username или ответом. Чужая карма доступна при карме выше {OTHER_KARMA_VIEW_THRESHOLD}",
+                description=f"Карма по @username или ответом. Чужая: админам или при карме выше {OTHER_KARMA_VIEW_THRESHOLD}",
             ),
             BotCommand(
                 command="raiting",
-                description=f"Топ-30 по карме (доступно при карме выше {OTHER_KARMA_VIEW_THRESHOLD})",
+                description=f"Топ-30 по карме для админов и участников с кармой выше {OTHER_KARMA_VIEW_THRESHOLD}",
             ),
             BotCommand(command="report", description="Пожаловаться на спам ответом на сообщение"),
         ]

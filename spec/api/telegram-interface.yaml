@@ -9,7 +9,8 @@ info:
     unless the Telegram group is present in the bot-owner managed allowed
     client group list.
     In groups, /start and /help are informational commands for administrators
-    and creators and reply ephemerally to their callers.
+    and creators, including messages sent as the current group. Replies to
+    commands from group admins are visible to the whole group.
 
 x-interface-kind: telegram-bot
 x-owned-slices:
@@ -28,11 +29,11 @@ paths:
       summary: Handle public bot commands that do not require admin privileges.
       description: >
         Group replies to /about, /statusconv, /raiting, and /karma
-        are ephemeral and addressed to the user who ran the command. /report
-        can publish a group message for community voting.
-        /raiting and /karma lookups of another participant require more than 3
-        karma in the current group. A /karma lookup of the caller's own score
-        has no karma requirement.
+        are visible to the whole group for group admins and ephemeral for
+        ordinary users. /report can publish a group message for community
+        voting. Ordinary users need more than 3 group-local karma for /raiting
+        or /karma lookups of another participant. Admins and /karma self lookups
+        have no karma requirement.
       x-telegram-interaction: command
       x-idempotent: true
       x-error-codes:
@@ -457,9 +458,9 @@ components:
         actor:
           $ref: "#/components/schemas/TelegramActor"
           description: >
-            Public command initiator. For /report this may be a normal user or
-            Telegram's GroupAnonymousBot represented as the group actor; other
-            bot actors are rejected.
+            Public command initiator. This may be a normal user or an anonymous
+            admin represented as the current group actor. Other bot or chat
+            actors are rejected.
         reply_target:
           $ref: "#/components/schemas/ReportCommandTarget"
           description: Required for /report and for reply-form /karma.
@@ -496,7 +497,7 @@ components:
           $ref: "../schemas/spam-vote-session-core.json"
         group_member_state:
           $ref: "../schemas/group-member-state-core.json"
-          description: Current group-local member state for the caller on /raiting or the target on /karma, when stored.
+          description: Current group-local member state for an identifiable caller on /raiting or the target on /karma, when stored.
 
     ReportCommandTarget:
       type: object

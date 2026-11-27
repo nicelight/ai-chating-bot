@@ -6,8 +6,12 @@ import logging
 from typing import Optional
 
 from aiogram import Bot
+from aiogram.types import Message
 
-from src.slices.admin_control.application.admin_policy import status_has_admin_rights
+from src.slices.admin_control.application.admin_policy import (
+    sender_chat_has_admin_rights,
+    status_has_admin_rights,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,3 +46,17 @@ async def try_is_user_admin(bot: Bot, chat_id: int, user_id: int) -> bool | None
         return None
 
     return status_has_admin_rights(member.status)
+
+
+async def is_group_command_admin(message: Message, bot: Bot) -> bool:
+    if message.chat.type not in {"group", "supergroup"}:
+        return False
+    if message.sender_chat is not None:
+        return sender_chat_has_admin_rights(
+            chat_id=message.chat.id,
+            sender_chat_id=message.sender_chat.id,
+        )
+    caller = message.from_user
+    return caller is not None and not caller.is_bot and await is_user_admin(
+        bot, message.chat.id, caller.id
+    )

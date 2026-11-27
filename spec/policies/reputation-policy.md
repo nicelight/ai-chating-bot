@@ -115,26 +115,25 @@ allowed, starts voting, or later resolves separately.
 ## Rating and Karma Lookups
 
 The `/raiting` command shows the 30 participants with the highest group-local
-karma and the caller's own current group-local karma. It is available in allowed
-groups to participants whose own karma in that group is greater than 3. The bot
-silently ignores the command when these conditions are not met.
-For each displayed participant, `/raiting` also shows group-local knowledge
-crumbs for the current group.
+karma in the current allowed group. It shows the caller's own karma and knowledge
+crumbs when the caller is identifiable. Ordinary users need more than 3 karma
+to use the command. Ineligible requests receive no reply. Each listed participant
+also has their group-local knowledge crumbs displayed.
 
-The public `/karma` command shows a user's karma in the current allowed group,
+The `/karma` command shows a participant's karma in the current allowed group,
 using either a reply to a user-authored message or `/karma @username`. An explicit
 username takes precedence. The bot accepts the caller's current username
 directly. Other usernames must resolve from local bot data to a current group
 member whose Telegram username still matches. If the username cannot be verified,
-the bot prompts the caller to use the reply form. Bots and messages sent on behalf
-of a group or channel are not supported. An absent karma record is displayed as
-zero.
+the bot prompts the caller to use the reply form. An absent karma record is
+displayed as zero. Ordinary users can look up their own score at any karma and
+need more than 3 karma to look up another participant.
 
-Looking up another participant with `/karma` requires the caller to have more
-than 3 karma in that group. Callers can look up their own score at any karma.
-
-Both commands are read-only and do not require admin rights. Their replies
-are visible only to the requesting user in the group.
+Group administrators and creators can use both commands at any karma, including
+when sending as the current group. Their replies are visible to the whole group.
+Replies to ordinary users are visible only to the requesting user. Bots and
+messages sent on behalf of another chat are unsupported. Both commands are
+read-only.
 
 ## Influence Quota and Confirmations
 
