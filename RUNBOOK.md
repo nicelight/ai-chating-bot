@@ -2,30 +2,27 @@
 
 Деплой и эксплуатация Telegram-бота **Бригадир**.
 
-## 0. Production target
+## 0. Production на `sergprod`
 
 | Поле | Значение |
 | --- | --- |
-| SSH | `ssh igorprod` (вход под `root`) |
-| Hostname | `dbmart-alma9-DSLR.com` |
-| Каталог приложения | `/opt/ai-chating-bot` |
-| Владелец файлов / deploy user | `aibottg`, входит в группу `docker` |
-| Compose file | `/opt/ai-chating-bot/docker-compose.yml` |
+| Сервер | `sergprod` (текущая машина) |
+| Каталог приложения | `/opt/Brigadir` |
+| Compose file | `/opt/Brigadir/docker-compose.yml` |
 | Compose project / service | `ai-chating-bot` / `bot` |
 | Container / image | `ai-chating-bot` / `ai-chating-bot-bot` |
 | Container user / restart policy | `aibottg` / `unless-stopped` |
 | DB volume | `ai-chating-bot_bot_data` → `/data` |
 | DB path в контейнере | `/data/db.sqlite3` |
 | Logs volume | `ai-chating-bot_bot_logs` → `/app/logs` |
-| Env file | `/opt/ai-chating-bot/.env`, owner `aibottg`, mode `0600` |
-| Backups | `/opt/ai-chating-bot/backups/` |
+| Env file | `/opt/Brigadir/.env`, режим `0600` |
+| Backups | `/opt/Brigadir/backups/` |
 
-Подключение и рабочий каталог для команд ниже:
+Бригадир уже развёрнут на `sergprod`. На этой машине команды выполняются
+локально из production checkout:
 
 ```bash
-ssh igorprod
-runuser -u aibottg -- /bin/bash
-cd /opt/ai-chating-bot
+cd /opt/Brigadir
 ```
 
 Проверка перед обновлением:
@@ -33,12 +30,11 @@ cd /opt/ai-chating-bot
 ```bash
 git status --short
 git log -1 --format='%h %cs %s'
-docker compose ps
-docker compose config --quiet
+docker compose -p ai-chating-bot ps
+docker compose -p ai-chating-bot config --quiet
 ```
 
-`igorprod` — SSH alias рабочей машины. На другой машине требуется соответствующий
-SSH config. Git-команды выполнять под `aibottg`, владельцем checkout.
+Для обслуживания нужны права на работу с production checkout и Docker.
 Сервер общий: Docker-операции ограничивать этим Compose project и сервисом `bot`.
 Серверный `.env` хранится отдельно от кода; не перезаписывать его локальной копией.
 
@@ -66,12 +62,11 @@ Persisted state:
 - SQLite по умолчанию: `/data/db.sqlite3`;
 - логи и snapshots истории: `/app/logs`.
 
-Важно: не использовать `docker compose down -v` на production, если не нужно
+Важно: не использовать `docker compose -p ai-chating-bot down -v` на production, если не нужно
 удалить базу и логи.
 
 Пользователи:
 
-- SSH-вход через `igorprod`: `root`; файловые/Git-операции: `aibottg`;
 - runtime user внутри Docker-контейнера: `aibottg`;
 - Docker/Compose не должны управлять чужими контейнерами, volumes, networks или
   published ports других приложений.
@@ -89,7 +84,7 @@ pytest
 Проверить, что деплойные файлы валидны:
 
 ```bash
-docker compose config --quiet
+docker compose -p ai-chating-bot config --quiet
 ```
 
 Проверить, что в репозиторий не попадает `.env`:
@@ -110,25 +105,22 @@ git check-ignore .env
 - Docker Compose plugin, проверяется командой `docker compose version`;
 - доступ к репозиторию или возможность скопировать проект.
 
-Подтверждённый deploy-каталог на `igorprod`:
-
-```bash
-/opt/ai-chating-bot
-```
+Каталог развёртывания на `sergprod` — `/opt/Brigadir`.
 
 ## 4. Первый деплой
 
-Только для нового хоста. На `igorprod` checkout, пользователь и volumes уже созданы;
-для обновления использовать раздел 7.
+На `sergprod` бот уже развёрнут. Для обновления используйте раздел 7.
+Эти шаги предназначены для установки с нуля.
 
-Создать каталог и положить туда проект:
+На сервере создать каталог и получить проект:
 
 ```bash
 sudo id aibottg || sudo useradd --create-home --shell /bin/bash aibottg
-sudo mkdir -p /opt/ai-chating-bot
-sudo chown aibottg:aibottg /opt/ai-chating-bot
+sudo usermod -aG docker aibottg
+sudo mkdir -p /opt/Brigadir
+sudo chown aibottg:aibottg /opt/Brigadir
 sudo -iu aibottg
-cd /opt/ai-chating-bot
+cd /opt/Brigadir
 git clone <repo-url> .
 ```
 
@@ -166,14 +158,14 @@ PYTHONUNBUFFERED=1
 Собрать и запустить:
 
 ```bash
-docker compose up -d --build
+docker compose -p ai-chating-bot up -d --build
 ```
 
 Проверить статус:
 
 ```bash
-docker compose ps
-docker compose logs --tail=100 bot
+docker compose -p ai-chating-bot ps
+docker compose -p ai-chating-bot logs --tail=100 bot
 ```
 
 Ожидаемое поведение первого старта:
@@ -214,31 +206,31 @@ docker compose logs --tail=100 bot
 Статус:
 
 ```bash
-docker compose ps
+docker compose -p ai-chating-bot ps
 ```
 
 Логи:
 
 ```bash
-docker compose logs --tail=100 bot
+docker compose -p ai-chating-bot logs --tail=100 bot
 ```
 
 Перезапуск без пересборки:
 
 ```bash
-docker compose restart bot
+docker compose -p ai-chating-bot restart bot
 ```
 
 Остановить:
 
 ```bash
-docker compose stop bot
+docker compose -p ai-chating-bot stop bot
 ```
 
 Запустить остановленный сервис:
 
 ```bash
-docker compose up -d bot
+docker compose -p ai-chating-bot up -d bot
 ```
 
 Зайти в контейнер:
@@ -256,10 +248,10 @@ ls -la /app/logs
 
 ## 7. Последующие обновления на production
 
-Все команды выполнять из deploy-каталога:
+На `sergprod` перейти в каталог действующего развёртывания:
 
 ```bash
-cd /opt/ai-chating-bot
+cd /opt/Brigadir
 ```
 
 Перед обновлением проверить `git status --short`. Если checkout содержит правки,
@@ -270,7 +262,7 @@ cd /opt/ai-chating-bot
 ```bash
 git status --short
 git rev-parse HEAD
-docker compose ps
+docker compose -p ai-chating-bot ps
 ```
 
 Сделать backup данных перед обновлением:
@@ -278,8 +270,8 @@ docker compose ps
 ```bash
 backup_dir="./backups/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$backup_dir"
-docker compose stop bot
-docker compose cp bot:/data "$backup_dir/data"
+docker compose -p ai-chating-bot stop bot
+docker compose -p ai-chating-bot cp bot:/data "$backup_dir/data"
 test -s "$backup_dir/data/db.sqlite3"
 ```
 
@@ -292,20 +284,20 @@ git pull --ff-only
 Проверить конфигурацию:
 
 ```bash
-docker compose config --quiet
+docker compose -p ai-chating-bot config --quiet
 ```
 
 Пересобрать и запустить:
 
 ```bash
-docker compose up -d --build bot
+docker compose -p ai-chating-bot up -d --build bot
 ```
 
 Проверить после обновления:
 
 ```bash
-docker compose ps
-docker compose logs --tail=100 bot
+docker compose -p ai-chating-bot ps
+docker compose -p ai-chating-bot logs --tail=100 bot
 ```
 
 Acceptance для обновления:
@@ -319,13 +311,13 @@ Acceptance для обновления:
 ## 8. Быстрый hotfix без изменения секретов
 
 Если нужно доставить локально подготовленные файлы без `git pull`, скопировать
-проект на сервер, не перезаписывая `.env`, затем:
+файлы на `sergprod`, сохранив серверный `.env`, затем:
 
 ```bash
-cd /opt/ai-chating-bot
-docker compose config --quiet
-docker compose up -d --build bot
-docker compose logs --tail=100 bot
+cd /opt/Brigadir
+docker compose -p ai-chating-bot config --quiet
+docker compose -p ai-chating-bot up -d --build bot
+docker compose -p ai-chating-bot logs --tail=100 bot
 ```
 
 Использовать список файлов релиза. До копирования сделать backup по разделу 7 и
@@ -343,8 +335,8 @@ aiogram. При прямом запуске Python без supervisor автом�
 нет. После перезапуска возможны пропущенные сообщения.
 
 ```bash
-docker compose ps
-docker compose logs --tail=200 bot
+docker compose -p ai-chating-bot ps
+docker compose -p ai-chating-bot logs --tail=200 bot
 ```
 
 Частые причины:
@@ -365,7 +357,7 @@ docker compose logs --tail=200 bot
 
 - проверить volume `bot_logs`;
 - проверить наличие snapshots в `/app/logs/chats_history/`;
-- убедиться, что не выполнялся `docker compose down -v`.
+- убедиться, что не выполнялся `docker compose -p ai-chating-bot down -v`.
 
 ## 11. Env reference
 
@@ -429,7 +421,7 @@ QUIZ_CHECK_INTERVAL_SECONDS=60
 
 ### DeepSeek для /multiagent
 
-В серверном `/opt/ai-chating-bot/.env`:
+В серверном `/opt/Brigadir/.env`:
 
 ```env
 DEEPSEEK_API_KEY=your_deepseek_key
@@ -438,7 +430,7 @@ DEEPSEEK_MODEL=deepseek-flash
 
 Ключ необязателен для запуска бота. Без него работает обычный OpenAI-режим,
 включение `/multiagent` отклоняется. После изменения `.env` пересоздать контейнер:
-`docker compose up -d --force-recreate bot`. Админ разрешённой группы включает
+`docker compose -p ai-chating-bot up -d --force-recreate bot`. Админ разрешённой группы включает
 `/multiagent on`; настройка сохраняется в SQLite. Второй провайдер оплачивается
 отдельно в DeepSeek, кредиты OpenAI на него не распространяются.
 

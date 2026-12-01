@@ -11,9 +11,9 @@ CHUNK_SIZE = 4000
 SEND_DELAY_SECONDS = 2
 
 
-async def answer_command_privately(message: Message, text: str) -> None:
-    """Send a command reply to its caller in the current chat."""
-    if message.chat.type not in {"group", "supergroup"}:
+async def answer_command(message: Message, text: str, *, public: bool) -> None:
+    """Reply publicly for an admin or ephemerally for an ordinary group user."""
+    if public or message.chat.type not in {"group", "supergroup"}:
         await message.answer(text)
         return
 

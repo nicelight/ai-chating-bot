@@ -19,7 +19,7 @@ from src.handlers.conversation.settings import (
     get_conversation_settings, get_or_create_group, is_client_group_allowed,
 )
 from src.handlers.conversation.utils import is_user_admin
-from src.infrastructure.telegram.message_sender import answer_command_privately, telegram_chunks
+from src.infrastructure.telegram.message_sender import answer_command, telegram_chunks
 from src.slices.debate_summary.assessment import assess_debate
 from src.slices.debate_summary.history import recent_debate_messages
 from src.slices.debate_summary.repository import DebateEntry, DebateRepository, DebateRun
@@ -79,7 +79,7 @@ async def cmd_debate_summary(
     if not anonymous_admin and (message.sender_chat or not sender or sender.is_bot):
         return
     if not await _enabled(chat_id):
-        await answer_command_privately(message, "Разбор доступен в авторизованной группе с включённым разговорным режимом.")
+        await answer_command(message, "Разбор доступен в авторизованной группе с включённым разговорным режимом.", public=False)
         return
 
     command_id = message.message_id
@@ -97,7 +97,7 @@ async def cmd_debate_summary(
     db = DebateRepository()
     access = await db.access(chat_id, caller_id, admin, day)
     if access == "low_karma":
-        await answer_command_privately(message, _DENIALS[access])
+        await answer_command(message, _DENIALS[access], public=False)
         return
 
     lock = _chat_locks.setdefault(chat_id, asyncio.Lock())
@@ -114,7 +114,7 @@ async def cmd_debate_summary(
                 await _publish(message, db, pending)
                 return
         if access != "ok":
-            await answer_command_privately(message, _DENIALS[access])
+            await answer_command(message, _DENIALS[access], public=False)
             return
         message_ids: dict[int, list[int]] = defaultdict(list)
         names: dict[int, str] = {}
@@ -147,7 +147,7 @@ async def cmd_debate_summary(
             max(row["message_id"] for row in history), entries,
         )
         if run is None:
-            await answer_command_privately(message, "Доступ к разбору изменился. Попробуй вызвать команду позже.")
+            await answer_command(message, "Доступ к разбору изменился. Попробуй вызвать команду позже.", public=False)
             return
         await _publish(message, db, run)
 
