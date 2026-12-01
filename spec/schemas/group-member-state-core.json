@@ -101,12 +101,12 @@
     },
     "karma": {
       "type": "integer",
-      "description": "Group-local karma score changed by supported reputation, moderation, manual admin, and quiz signals in this group."
+      "description": "Group-local karma score changed by supported reputation, moderation, manual admin, and shared crumb conversion signals in this group."
     },
     "knowledge_crumbs": {
       "type": "integer",
       "minimum": 0,
-      "description": "Group-local total of daily quiz knowledge crumbs earned in this group. Every 10 crumbs grant +1 group-local karma without consuming the crumb total."
+      "description": "Lifetime group-local total of quiz and claimed discussion crumbs. Crossing a multiple of 10 grants +1 group-local karma. The member-facing balance is this total modulo 10."
     },
     "is_admin": {
       "type": "boolean",

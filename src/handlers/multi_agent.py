@@ -16,14 +16,13 @@ from aiogram.utils.chat_action import ChatActionSender
 
 from src import config
 from src.infrastructure import deepseek_api, openai_api
-from src.infrastructure.telegram.message_sender import SEND_DELAY_SECONDS
+from src.infrastructure.telegram.message_sender import SEND_DELAY_SECONDS, telegram_chunks
 from src.slices.conversation_assistant.application.message_flow import decide_model_response
 
 router = Router(name="multi_agent")
 logger = logging.getLogger(__name__)
 VOTE_TTL_SECONDS = 24 * 60 * 60
 MAX_SESSIONS_PER_CHAT = 100
-MESSAGE_CHUNK_SIZE = 4000
 CompletionClient = Callable[..., Awaitable[str]]
 
 
@@ -153,23 +152,6 @@ def build_vote_keyboard(counts: dict[str, int]) -> InlineKeyboardMarkup:
     ]])
 
 
-def _telegram_chunks(text: str) -> list[str]:
-    """Stay below Telegram's UTF-16 text limit, including astral characters."""
-    chunks: list[str] = []
-    start = 0
-    units = 0
-    for index, char in enumerate(text):
-        char_units = 2 if ord(char) > 0xFFFF else 1
-        if units + char_units > MESSAGE_CHUNK_SIZE:
-            chunks.append(text[start:index])
-            start = index
-            units = 0
-        units += char_units
-    if start < len(text):
-        chunks.append(text[start:])
-    return chunks
-
-
 async def send_multi_agent_response(
     bot: Any,
     chat_id: int,
@@ -181,7 +163,7 @@ async def send_multi_agent_response(
         return
     has_vote = len(response.answers) == 2
     text = response.text + ("\n\nГолосование: какой ответ лучше?" if has_vote else "")
-    chunks = _telegram_chunks(text)
+    chunks = telegram_chunks(text)
     for index, chunk in enumerate(chunks):
         kwargs: dict[str, Any] = {"parse_mode": None}
         if index == 0 and reply_to_message_id is not None:

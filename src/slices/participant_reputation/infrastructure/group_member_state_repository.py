@@ -393,6 +393,54 @@ class GroupMemberStateRepository:
         return self.telegram_chat_id
 
 
+async def credit_knowledge_crumbs(
+    db: aiosqlite.Connection,
+    *,
+    chat_id: int,
+    user_id: int,
+    amount: int,
+    at: datetime,
+    event_prefix: str,
+) -> tuple[int, int]:
+    """Credit a group wallet inside the caller's write transaction (total, karma gained)."""
+    if amount <= 0:
+        raise ValueError("amount must be positive")
+    cursor = await db.execute(
+        "SELECT knowledge_crumbs FROM GroupMembers WHERE telegram_chat_id=? AND telegram_user_id=?",
+        (chat_id, user_id),
+    )
+    member = await cursor.fetchone()
+    if member is None:
+        await _ensure_user_and_group(db, chat_id, user_id)
+        await _upsert_member_state(
+            db, telegram_chat_id=chat_id, telegram_user_id=user_id,
+            created_at=at, updated_at=at, display_name=None, karma_delta=0,
+            source_event_id=None, is_admin=False, increment_message_count=False,
+        )
+        # Keep the quiz's first-credit migration for installations with legacy totals.
+        try:
+            cursor = await db.execute(
+                "SELECT crumbs FROM KnowledgeCrumbs WHERE telegram_user_id=?", (user_id,)
+            )
+            member = await cursor.fetchone()
+        except aiosqlite.OperationalError as exc:
+            if "no such table" not in str(exc):
+                raise
+    previous = int(member[0] or 0) if member else 0
+    total = previous + amount
+    karma_gain = total // 10 - previous // 10
+    event_id = f"{event_prefix}:crumb:{total}" if karma_gain else None
+    await db.execute(
+        """
+        UPDATE GroupMembers SET knowledge_crumbs=?, karma=karma+?, updated_at=?,
+            last_event_id=COALESCE(?, last_event_id)
+        WHERE telegram_chat_id=? AND telegram_user_id=?
+        """,
+        (total, karma_gain, _format_datetime(at), event_id, chat_id, user_id),
+    )
+    return total, karma_gain
+
+
 async def _ensure_user_and_group(
     db: aiosqlite.Connection,
     telegram_chat_id: int,

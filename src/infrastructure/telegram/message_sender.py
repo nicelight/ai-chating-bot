@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from aiogram.types import EphemeralMessageParameters, Message
+from aiogram.types import EphemeralMessageParameters, Message, ReplyParameters
 
 CHUNK_SIZE = 4000
 SEND_DELAY_SECONDS = 2
@@ -21,10 +21,30 @@ async def answer_command_privately(message: Message, text: str) -> None:
     if caller is None or caller.is_bot or message.sender_chat is not None:
         return
 
+    ephemeral_id = getattr(message, "ephemeral_message_id", None)
+    reply = {"reply_parameters": ReplyParameters(ephemeral_message_id=ephemeral_id)} if ephemeral_id is not None else {}
     await message.answer(
         text,
+        **reply,
         ephemeral_message_parameters=EphemeralMessageParameters(receiver_user_id=caller.id),
     )
+
+
+def telegram_chunks(text: str) -> list[str]:
+    """Stay below Telegram's UTF-16 text limit, including astral characters."""
+    chunks: list[str] = []
+    start = 0
+    units = 0
+    for index, char in enumerate(text):
+        char_units = 2 if ord(char) > 0xFFFF else 1
+        if units + char_units > CHUNK_SIZE:
+            chunks.append(text[start:index])
+            start = index
+            units = 0
+        units += char_units
+    if start < len(text):
+        chunks.append(text[start:])
+    return chunks
 
 
 async def send_text_in_chunks(

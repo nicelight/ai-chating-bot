@@ -53,6 +53,14 @@ L0 goal: Detect direct and obfuscated profanity deterministically and, when grou
 -> L1 event: `spec/events/moderation-action-event.json`, `spec/events/reputation-event.json`
 -> Why critical: Profanity moderation changes Telegram permissions, visible warnings, karma, and audit records, so it must be explicit before runtime code applies mutes or penalties.
 
+## Discussion review
+
+L0 goal: Evaluate substantive group contributions and let participants claim shared knowledge crumbs.
+
+- Policy: `spec/policies/debate-summary-policy.md`
+- API: `spec/api/telegram-interface.yaml`
+- Member balance: `spec/schemas/group-member-state-core.json`
+
 ## Two-answer conversation mode
 
 L0 goal: Compare independent OpenAI/DeepSeek answers without bypassing group

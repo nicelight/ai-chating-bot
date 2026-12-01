@@ -165,12 +165,13 @@ class PublicCommandHandlerTests(AllowedClientGroupTestCase):
         self.assertEqual(len(message.answers), 1)
         (options,) = message.answer_options
         self.assertEqual(options["ephemeral_message_parameters"].receiver_user_id, USER_ID)
-        command_names = set(re.findall(r"/[a-z0-9]+", message.answers[0]))
+        command_names = set(re.findall(r"/[a-z0-9_]+", message.answers[0]))
         self.assertEqual(
             command_names,
             {
                 "/help",
                 "/multiagent",
+                "/debate_summary",
                 "/about",
                 "/addclientgroup",
                 "/statusconv",

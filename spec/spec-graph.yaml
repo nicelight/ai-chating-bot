@@ -14,6 +14,8 @@ allowed_edges:
 
 nodes:
   - type: policy
+    path: spec/policies/debate-summary-policy.md
+  - type: policy
     path: spec/policies/multi-agent-policy.md
   - type: policy
     path: spec/policies/llm-provider-policy.md
@@ -69,6 +71,12 @@ nodes:
     path: spec/errors/errors.yaml
 
 edges:
+  - from: spec/policies/debate-summary-policy.md
+    to: spec/api/telegram-interface.yaml
+    type: constrains
+  - from: spec/policies/debate-summary-policy.md
+    to: spec/schemas/group-member-state-core.json
+    type: constrains
   - from: spec/policies/multi-agent-policy.md
     to: spec/api/telegram-interface.yaml
     type: constrains

@@ -334,7 +334,7 @@ def _format_raiting_response(
     if top_reputations:
         for index, reputation in enumerate(top_reputations, start=1):
             telegram_user_id = getattr(reputation, "telegram_user_id")
-            crumbs = (knowledge_crumbs or {}).get(telegram_user_id, 0)
+            crumbs = (knowledge_crumbs or {}).get(telegram_user_id, 0) % 10
             lines.append(
                 f"{index}. {_reputation_display_name(reputation, resolved_names)} — "
                 f"{getattr(reputation, 'karma')} кармы, {crumbs} крупиц знаний"
@@ -344,7 +344,7 @@ def _format_raiting_response(
 
     own_karma = getattr(own_reputation, "karma", 0) if own_reputation is not None else 0
     own_user_id = getattr(own_reputation, "telegram_user_id", None) or caller_user_id
-    own_crumbs = (knowledge_crumbs or {}).get(own_user_id, 0)
+    own_crumbs = (knowledge_crumbs or {}).get(own_user_id, 0) % 10
     lines.append("")
     lines.append(f"Ваша карма: {own_karma}. Крупицы знаний: {own_crumbs}.")
     return "\n".join(lines)
@@ -1407,6 +1407,7 @@ async def cmd_help(message: Message, bot: Bot) -> None:
             f"/raiting - показать топ-30 по карме и вашу карму, если у вас больше {OTHER_KARMA_VIEW_THRESHOLD} кармы в группе.\n"
             "/karma @username или /karma ответом на сообщение - показать карму пользователя. "
             f"Для просмотра чужой кармы нужна карма выше {OTHER_KARMA_VIEW_THRESHOLD}.\n"
+            "/debate_summary - вызвать Бригадира на оценку чата.\n"
             "/report - пожаловаться на сообщение ответом на него.\n"
             "\n"
             "Команды владельца бота:\n"

@@ -20,6 +20,7 @@ The spec-layer now also covers a first safety and reputation expansion: group-lo
   - admin configuration and observability.
 - Let group admins enable two independent OpenAI/DeepSeek answers with participant preference voting, without bypassing conversation limits or moderation.
 - Use cheaper LLM classification for anti-spam decisions without forcing the conversation assistant onto the same model.
+- Let groups evaluate recent contributions, inspect explanations privately and claim shared knowledge crumbs for substantive discussion.
 - Reward useful participants through group-local karma signals based on reply thank-you messages, weighted Telegram reactions, and explicit admin adjustments.
 - Let the community resolve uncertain spam decisions through inline voting before severe actions are applied.
 - Let participants manually report a replied-to message as suspected spam and start the same community voting workflow without counting the report as a vote.

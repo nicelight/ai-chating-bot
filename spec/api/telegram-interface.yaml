@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Telegram Bot Interaction Contract
-  version: 0.8.0
+  version: 0.9.0
   description: >
     L1 API contract for observable Telegram commands, messages, and callbacks.
     This document describes bot interactions, not an HTTP server exposed by the runtime.
@@ -32,7 +32,12 @@ paths:
         can publish a group message for community voting.
         /raiting and /karma lookups of another participant require more than 3
         karma in the current group. A /karma lookup of the caller's own score
-        has no karma requirement.
+        has no karma requirement. /debate_summary is listed as «Вызвать Бригадира на оценку чата».
+        The group menu uses an ephemeral command. Admission and daily quota failures
+        are addressed privately in the group. A plain text invocation requires bot admin
+        rights for recipient-only ephemeral delivery. Success
+        publishes the review announcement, public scores with a details button, and
+        claimable rewards with a «Забрать крупицы» button.
       x-telegram-interaction: command
       x-idempotent: true
       x-error-codes:
@@ -53,6 +58,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PublicCommandResult"
+
+  /telegram/callbacks/debate-summary:
+    post:
+      operationId: handleDebateSummaryCallback
+      summary: Show a private explanation or claim the caller's own reward for a published review.
+      x-telegram-interaction: callback
+      x-allowed-client-group-required: true
+      x-idempotent: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [actor, review_id, action]
+              properties:
+                actor:
+                  $ref: "#/components/schemas/TelegramUserActor"
+                review_id:
+                  type: integer
+                  minimum: 1
+                  description: Identifies the review in the originating group.
+                action:
+                  type: string
+                  enum: [details, claim]
+      responses:
+        "200":
+          description: >-
+            Details require current nonnegative group karma. Claims are scoped to
+            this group, review, and identified caller. The caller alone receives
+            the explanation, denial, or personal claim receipt.
 
   /telegram/commands/admin-control:
     post:
@@ -452,6 +488,7 @@ components:
             - raiting
             - report
             - statusconv
+            - debate_summary
         telegram_chat_id:
           type: integer
         actor:

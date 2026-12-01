@@ -132,6 +132,7 @@ async def run_telegram_runtime_once() -> None:
                 command="raiting",
                 description=f"Топ-30 по карме (доступно при карме выше {OTHER_KARMA_VIEW_THRESHOLD})",
             ),
+            BotCommand(command="debate_summary", description="Вызвать Бригадира на оценку чата", is_ephemeral=True),
             BotCommand(command="report", description="Пожаловаться на спам ответом на сообщение"),
         ]
         await bot.set_my_commands([multiagent_command])

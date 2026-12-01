@@ -32,6 +32,7 @@ Read these first:
 | `spec/policies/reputation-normalization-policy.md` | Stable normalization and dictionary matching rules for reply thank-you text. |
 | `spec/policies/anti-spam-policy.md` | Stable rules for spam thresholds, voting, actions, and audit retention. |
 | `spec/policies/moderation-policy.md` | Stable rules for profanity moderation, 24-hour mute, rules link warnings, and karma penalty. |
+| `spec/policies/debate-summary-policy.md` | Eligibility, scoring, private explanations and claimable conversation rewards. |
 | `spec/policies/daily-quiz-policy.md` | Stable rules for the daily quiz, knowledge crumbs, and quiz-based karma. |
 | `spec/policies/multi-agent-policy.md` | Admin-controlled OpenAI/DeepSeek two-answer mode and informational voting. |
 | `spec/policies/llm-provider-policy.md` | Native OpenAI connection, model selection, failures, and legacy audit compatibility. |

@@ -93,7 +93,7 @@ Each correct voter receives 1 group-local knowledge crumb keyed by
 `(telegram_chat_id, telegram_user_id)` in the group where the quiz runs.
 
 Knowledge crumbs are group-local. They are retained as a total counter on
-`GroupMemberState` and are displayed next to group-local karma in `/raiting`.
+`GroupMemberState` alongside claimed debate rewards. The available remainder modulo 10 is displayed next to group-local karma in `/raiting`.
 
 Every 10th knowledge crumb grants `+1` group-local karma in the group where the
 quiz runs. The crumb total is not consumed when karma is granted.

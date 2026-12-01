@@ -1,6 +1,6 @@
 {
-  "version": "0.13.2",
-  "released_at": "2026-11-26",
+  "version": "0.14.0",
+  "released_at": "2026-12-01",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
   "supersedes": [
@@ -8,6 +8,11 @@
   ],
   "conflict_policy": "When legacy/reference files under spec/docs/ or spec/contracts/ conflict with canonical artifacts indexed by spec/README.md, the canonical artifacts win.",
   "changes": [
+    {
+      "scope": "participant_reputation",
+      "type": "add",
+      "description": "Add public debate summary scores, private explanations, claim-once debate awards and shared quiz/debate crumb balances."
+    },
     {
       "scope": "participant_reputation",
       "type": "update",

@@ -1,4 +1,5 @@
 import aiosqlite
+from src.slices.debate_summary.history import initialize_history
 from src.config import DATABASE_PATH, SPAM_AUTO_BAN_THRESHOLD, SPAM_VOTE_THRESHOLD
 
 
@@ -9,6 +10,7 @@ _LEGACY_AUDIT_RETENTION_UNTIL = "9999-12-31T00:00:00+00:00"
 async def initialize_db():
     """Initializes the database and creates tables if they don't exist."""
     async with aiosqlite.connect(DATABASE_PATH) as db:
+        await initialize_history(db)
         # Table for Groups
         await db.execute("""
             CREATE TABLE IF NOT EXISTS Groups (
@@ -185,6 +187,7 @@ async def initialize_db():
         await _initialize_l1_1_tables(db)
         await _migrate_legacy_arduino_reputation_to_group_members(db)
         await _initialize_daily_quiz_tables(db)
+        await _initialize_debate_summary_tables(db)
 
         await db.commit()
 
@@ -1087,3 +1090,39 @@ async def _initialize_daily_quiz_tables(db: aiosqlite.Connection) -> None:
         """,
         (_LEGACY_CREATED_AT,),
     )
+
+
+async def _initialize_debate_summary_tables(db: aiosqlite.Connection) -> None:
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS DebateRuns (
+            id INTEGER PRIMARY KEY,
+            chat_id INTEGER NOT NULL,
+            command_id INTEGER NOT NULL,
+            caller_id INTEGER NOT NULL,
+            utc_day TEXT NOT NULL,
+            window_end INTEGER NOT NULL,
+            scores_sent INTEGER NOT NULL DEFAULT 0,
+            awards_sent INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(chat_id, command_id)
+        )
+    """)
+    await db.execute("""
+        CREATE INDEX IF NOT EXISTS ix_debate_runs_daily
+        ON DebateRuns(chat_id, caller_id, utc_day)
+    """)
+    await db.execute("""
+        CREATE INDEX IF NOT EXISTS ix_debate_runs_window
+        ON DebateRuns(chat_id, window_end)
+    """)
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS DebateParticipants (
+            run_id INTEGER NOT NULL REFERENCES DebateRuns(id),
+            user_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            score INTEGER NOT NULL CHECK(score BETWEEN -2 AND 10),
+            reason TEXT NOT NULL,
+            award INTEGER NOT NULL CHECK(award BETWEEN 0 AND 10),
+            claimed INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(run_id, user_id)
+        )
+    """)

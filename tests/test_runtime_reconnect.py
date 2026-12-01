@@ -117,7 +117,7 @@ class RuntimeLifecycleTests(unittest.IsolatedAsyncioTestCase):
             ]
             for call in bot.set_my_commands.await_args_list
         }
-        public_group_commands = ["about", "statusconv", "karma", "raiting", "report"]
+        public_group_commands = ["about", "statusconv", "karma", "raiting", "debate_summary", "report"]
         self.assertEqual(
             command_scopes,
             {
@@ -126,6 +126,12 @@ class RuntimeLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 "all_chat_administrators": [*public_group_commands, "start", "help", "multiagent"],
             },
         )
+        debate_command = next(
+            cmd for cmd in bot.set_my_commands.await_args_list[1].args[0]
+            if cmd.command == "debate_summary"
+        )
+        self.assertTrue(debate_command.is_ephemeral)
+        self.assertEqual(debate_command.description, "Вызвать Бригадира на оценку чата")
         dispatcher.start_polling.assert_not_awaited()
         dump_history.assert_awaited_once_with(bot, storage, (-100123,))
         bot.session.close.assert_awaited_once()

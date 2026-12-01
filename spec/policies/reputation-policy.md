@@ -23,7 +23,7 @@ The v1 rating sources are:
 - an admin `/carma +N` or `/carma -N` command sent in reply to the target user's message;
 - an admin `/carma +N @username` or `/carma -N @username` command when the username can be resolved to a locally known Telegram user id;
 - an admin `/mute` reply command whose duration is longer than 1 day;
-- a correct daily quiz vote that reaches a 10-crumb boundary;
+- a correct daily quiz vote or a claimed debate reward crossing a shared 10-crumb boundary;
 - a profanity moderation penalty defined by `spec/policies/moderation-policy.md`.
 
 ## Thank-You Dictionary
@@ -79,7 +79,7 @@ without arguments is treated as `/mute 1d` and does not change karma.
 Daily quiz knowledge crumbs are group-local by `(telegram_chat_id,
 telegram_user_id)`. Each correct quiz vote grants 1 crumb in the group where
 the quiz runs. Every 10th crumb increments that group's local karma by `+1`;
-crumbs remain stored as a total counter.
+claimed debate rewards use the same total counter and conversion. Balances shown to participants are the remainder modulo 10. See `spec/policies/debate-summary-policy.md`.
 
 `/carma +N` and `/carma -N` without a username require a reply to the target user's message.
 

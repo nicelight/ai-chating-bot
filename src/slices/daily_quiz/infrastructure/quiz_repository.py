@@ -14,6 +14,9 @@ from src.slices.daily_quiz.domain import (
     DailyQuizSession,
     KnowledgeAwardResult,
 )
+from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
+    credit_knowledge_crumbs,
+)
 
 _SELECT_SESSIONS = """
     SELECT session_key, telegram_chat_id, quiz_message_id, created_at,
@@ -647,123 +650,13 @@ class DailyQuizRepository:
                 now_text = _format_datetime(closed_at)
 
                 for user_id in correct_user_ids:
-                    legacy_crumbs = 0
-                    try:
-                        cursor = await db.execute(
-                            """
-                            SELECT crumbs
-                            FROM KnowledgeCrumbs
-                            WHERE telegram_user_id = ?
-                            """,
-                            (user_id,),
-                        )
-                        legacy_row = await cursor.fetchone()
-                    except aiosqlite.OperationalError as exc:
-                        if "no such table" not in str(exc):
-                            raise
-                        legacy_row = None
-                    if legacy_row is not None:
-                        legacy_crumbs = int(legacy_row[0] or 0)
-                    await db.execute(
-                        "INSERT OR IGNORE INTO Groups (telegram_chat_id) VALUES (?)",
-                        (telegram_chat_id,),
+                    total, karma_gain = await credit_knowledge_crumbs(
+                        db, chat_id=telegram_chat_id, user_id=user_id, amount=1,
+                        at=closed_at, event_prefix=f"daily-quiz:{session_key}",
                     )
-                    await db.execute(
-                        "INSERT OR IGNORE INTO Users (telegram_user_id) VALUES (?)",
-                        (user_id,),
-                    )
-                    await db.execute(
-                        """
-                        INSERT INTO GroupMembers (
-                            user_id,
-                            group_id,
-                            id,
-                            member_state_key,
-                            created_at,
-                            updated_at,
-                            telegram_chat_id,
-                            telegram_user_id,
-                            first_seen_at,
-                            message_count,
-                            was_seen_in_spam,
-                            was_seen_in_profanity,
-                            karma,
-                            knowledge_crumbs,
-                            is_admin,
-                            is_privileged,
-                            last_event_id
-                        )
-                        SELECT
-                            u.id,
-                            g.id,
-                            ?,
-                            ?,
-                            ?,
-                            ?,
-                            ?,
-                            ?,
-                            ?,
-                            0,
-                            0,
-                            0,
-                            0,
-                            ?,
-                            0,
-                            0,
-                            NULL
-                        FROM Users u, Groups g
-                        WHERE u.telegram_user_id = ? AND g.telegram_chat_id = ?
-                        ON CONFLICT(user_id, group_id) DO UPDATE SET
-                            updated_at = excluded.updated_at,
-                            telegram_chat_id = excluded.telegram_chat_id,
-                            telegram_user_id = excluded.telegram_user_id,
-                            knowledge_crumbs = GroupMembers.knowledge_crumbs + 1
-                        """,
-                        (
-                            f"member-state:{telegram_chat_id}:{user_id}",
-                            (
-                                f"telegram-group:{telegram_chat_id}:"
-                                f"user:{user_id}:member-state"
-                            ),
-                            now_text,
-                            now_text,
-                            telegram_chat_id,
-                            user_id,
-                            now_text,
-                            legacy_crumbs + 1,
-                            user_id,
-                            telegram_chat_id,
-                        ),
-                    )
-                    cursor = await db.execute(
-                        """
-                        SELECT knowledge_crumbs
-                        FROM GroupMembers
-                        WHERE telegram_chat_id = ?
-                          AND telegram_user_id = ?
-                        """,
-                        (telegram_chat_id, user_id),
-                    )
-                    crumbs = int((await cursor.fetchone())[0])
-                    crumbs_by_user_id[user_id] = crumbs
-                    if crumbs % 10 == 0:
+                    crumbs_by_user_id[user_id] = total
+                    if karma_gain:
                         karma_bonus_user_ids.append(user_id)
-                        await db.execute(
-                            """
-                            UPDATE GroupMembers
-                            SET karma = karma + 1,
-                                updated_at = ?,
-                                last_event_id = ?
-                            WHERE telegram_chat_id = ?
-                              AND telegram_user_id = ?
-                            """,
-                            (
-                                now_text,
-                                f"daily-quiz:{session_key}:crumb:{crumbs}",
-                                telegram_chat_id,
-                                user_id,
-                            ),
-                        )
 
                 await db.execute(
                     """
