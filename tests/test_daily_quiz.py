@@ -585,6 +585,8 @@ class DailyQuizTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.repo.get_knowledge_crumbs(CHAT_ID, {42}), {42: 1})
         self.assertEqual(len(bot.sent_messages), 1)
 
+
+class QuestionGeneratorTests(unittest.IsolatedAsyncioTestCase):
     async def test_question_generator_uses_neutral_prompt_and_three_options(self):
         payload = {
             "question": "Какой вывод следует из условия?",

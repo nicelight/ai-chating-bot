@@ -311,6 +311,11 @@ def make_group_member_state(
 
 
 class L11MessageIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        delay = patch("src.infrastructure.telegram.message_sender.SEND_DELAY_SECONDS", 0)
+        delay.start()
+        self.addCleanup(delay.stop)
+
     async def test_reputation_signal_requires_active_conversation(self):
         replied = SimpleNamespace(
             message_id=54,

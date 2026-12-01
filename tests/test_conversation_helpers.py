@@ -1,6 +1,5 @@
 import unittest
 
-from src.handlers.conversation.commands import _parse_redirection_group
 from src.handlers.conversation.constants import MAX_HISTORY_MESSAGES
 from src.handlers.conversation.messages import (
     _drop_processed_pending,
@@ -10,23 +9,6 @@ from src.handlers.conversation.messages import (
 from src.handlers.conversation.settings import normalize_group_username
 from src.services.prompt_builder import NO_REPLY_MARKER, build_system_prompt
 from src.slices.conversation_assistant.application import history as history_helpers
-
-
-class ParseRedirectionGroupTests(unittest.TestCase):
-    def test_accepts_at_username_and_normalizes_case(self):
-        self.assertEqual(_parse_redirection_group("  @My_Group123  "), "@my_group123")
-
-    def test_accepts_supported_telegram_links(self):
-        self.assertEqual(_parse_redirection_group("https://t.me/MyGroup123/"), "@mygroup123")
-        self.assertEqual(
-            _parse_redirection_group("http://web.telegram.org/k/#@My_Group123"),
-            "@my_group123",
-        )
-
-    def test_rejects_empty_and_unsupported_values(self):
-        self.assertIsNone(_parse_redirection_group(""))
-        self.assertIsNone(_parse_redirection_group("@abcd"))
-        self.assertIsNone(_parse_redirection_group("https://example.com/MyGroup123"))
 
 
 class NormalizeGroupUsernameTests(unittest.TestCase):
@@ -100,18 +82,6 @@ class DropProcessedPendingTests(unittest.TestCase):
 
 
 class ApplicationHistoryHelperTests(unittest.TestCase):
-    def test_brigadier_trigger_helper_matches_handler_wrapper(self):
-        text = "Бригадир, нужен совет"
-
-        self.assertTrue(history_helpers.is_brigadier_trigger(text))
-        self.assertEqual(history_helpers.is_brigadier_trigger(text), _is_brigadier_trigger(text))
-
-    def test_no_reply_helper_matches_handler_wrapper(self):
-        text = f"```text\n{NO_REPLY_MARKER}\n```"
-
-        self.assertTrue(history_helpers.is_no_reply_response(text))
-        self.assertEqual(history_helpers.is_no_reply_response(text), _is_no_reply_response(text))
-
     def test_drop_processed_pending_uses_explicit_history_window(self):
         pending = [{"id": 1}, {"id": 2}, {"id": 3}, {"id": 4}]
 

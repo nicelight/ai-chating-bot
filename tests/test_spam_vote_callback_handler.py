@@ -172,6 +172,9 @@ def make_session():
 
 class SpamVoteCallbackHandlerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        delay = patch("src.infrastructure.telegram.message_sender.SEND_DELAY_SECONDS", 0)
+        delay.start()
+        self.addCleanup(delay.stop)
         patcher = patch(
             "src.slices.participant_reputation.infrastructure.group_member_state_repository.GroupMemberStateRepository",
             autospec=True,

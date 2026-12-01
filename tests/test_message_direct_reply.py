@@ -296,45 +296,6 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
             reply_to_message_id=55,
         )
 
-    async def test_direct_reply_calls_llm_once(self):
-        bot = FakeBot()
-        state = FakeState()
-        message = make_direct_reply_message()
-
-        with (
-            patch.object(messages, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
-            patch.object(
-                messages,
-                "get_conversation_settings",
-                AsyncMock(return_value=active_settings()),
-            ),
-            patch.object(
-                messages,
-                "record_assistant_call",
-                AsyncMock(return_value=allowed_cap_result()),
-            ),
-            patch.object(messages, "update_message_counter_and_time", AsyncMock()),
-            patch.object(messages, "get_role_and_goal", AsyncMock(return_value=("role", "goal"))),
-            patch.object(messages, "get_bot_display_name", AsyncMock(return_value="Test Bot")),
-            patch.object(messages, "try_is_user_admin", AsyncMock(return_value=False)),
-            patch.object(messages, "process_reputation_signal", AsyncMock()),
-            patch.object(
-                messages,
-                "review_message_for_spam",
-                AsyncMock(return_value=spam_result()),
-            ),
-            patch.object(
-                messages,
-                "_request_llm_response",
-                AsyncMock(return_value="direct answer"),
-            ) as request_llm,
-            patch.object(messages, "send_text_in_chunks", AsyncMock()),
-            patch.object(messages, "reset_message_counter", AsyncMock()),
-        ):
-            await messages.handle_reply_to_bot(message, state, bot)
-
-        request_llm.assert_awaited_once()
-
     async def test_direct_reply_response_is_sent_in_reply_thread(self):
         bot = FakeBot()
         state = FakeState()
@@ -366,12 +327,13 @@ class DirectReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
                 messages,
                 "_request_llm_response",
                 AsyncMock(return_value="threaded answer"),
-            ),
+            ) as request_llm,
             patch.object(messages, "send_text_in_chunks", AsyncMock()) as send_chunks,
             patch.object(messages, "reset_message_counter", AsyncMock()),
         ):
             await messages.handle_reply_to_bot(message, state, bot)
 
+        request_llm.assert_awaited_once()
         send_chunks.assert_awaited_once_with(
             bot,
             CHAT_ID,

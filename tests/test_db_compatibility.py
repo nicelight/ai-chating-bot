@@ -180,15 +180,6 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(blocked["assistant_call_count"], 10)
         self.assertTrue(blocked["is_locked_out"])
 
-    async def test_auto_ban_report_enabled_round_trips_false(self):
-        await database_module.initialize_db()
-        group_id = await settings_module.get_or_create_group(CHAT_ID)
-
-        await settings_module.set_auto_ban_report_enabled(group_id, False)
-
-        settings = await settings_module.get_conversation_settings(group_id)
-        self.assertIs(settings["auto_ban_report_enabled"], False)
-
     async def test_multi_agent_mode_migrates_false_and_persists_across_initialization(self):
         group_id = await self._create_legacy_database()
         await database_module.initialize_db()
@@ -202,28 +193,22 @@ class DbCompatibilityMapperTests(unittest.IsolatedAsyncioTestCase):
         await settings_module.set_multi_agent_enabled(group_id, False)
         self.assertFalse((await settings_module.get_conversation_settings(group_id))["multi_agent_enabled"])
 
-    async def test_moderation_censure_enabled_round_trips_false(self):
+    async def test_moderation_settings_round_trip(self):
         await database_module.initialize_db()
         group_id = await settings_module.get_or_create_group(CHAT_ID)
+        defaults = await settings_module.get_conversation_settings(group_id)
+        self.assertIs(defaults["moderation_censure_enabled"], True)
 
-        settings = await settings_module.get_conversation_settings(group_id)
-        self.assertIs(settings["moderation_censure_enabled"], True)
-
+        await settings_module.set_auto_ban_report_enabled(group_id, False)
         await settings_module.set_moderation_censure_enabled(group_id, False)
-
-        settings = await settings_module.get_conversation_settings(group_id)
-        self.assertIs(settings["moderation_censure_enabled"], False)
-
-    async def test_spam_thresholds_round_trip(self):
-        await database_module.initialize_db()
-        group_id = await settings_module.get_or_create_group(CHAT_ID)
-
         await settings_module.set_spam_vote_threshold(group_id, 0.3)
-        await settings_module.set_spam_auto_ban_threshold(group_id, 0.8)
+        await settings_module.set_spam_auto_ban_threshold(group_id, 0.9)
 
         settings = await settings_module.get_conversation_settings(group_id)
+        self.assertIs(settings["auto_ban_report_enabled"], False)
+        self.assertIs(settings["moderation_censure_enabled"], False)
         self.assertEqual(settings["spam_vote_threshold"], 0.3)
-        self.assertEqual(settings["spam_auto_ban_threshold"], 0.8)
+        self.assertEqual(settings["spam_auto_ban_threshold"], 0.9)
 
     async def test_known_user_username_round_trips_for_local_resolution(self):
         await database_module.initialize_db()

@@ -1,172 +1,84 @@
-import importlib
 import os
-import sys
+from pathlib import Path
+import runpy
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 
+CONFIG_PATH = Path(__file__).resolve().parents[1] / "src/config.py"
+CREDENTIALS = {"BOT_TOKEN": "bot-token", "OPENAI_API_KEY": "openai-key"}
+
+
+def read_config(env):
+    with patch.dict(os.environ, env, clear=True), patch("dotenv.load_dotenv"):
+        return SimpleNamespace(**runpy.run_path(str(CONFIG_PATH)))
+
+
 class L11ConfigTestCase(unittest.TestCase):
-    def import_config(self, env):
-        old_src_config_attr = self.pop_module_attr("src", "config")
-        old_config = sys.modules.pop("src.config", None)
-        try:
-            with patch.dict(os.environ, env, clear=True), patch("dotenv.load_dotenv"):
-                return importlib.import_module("src.config")
-        finally:
-            if old_config is not None:
-                sys.modules["src.config"] = old_config
-            else:
-                sys.modules.pop("src.config", None)
-            self.restore_module_attr("src", "config", old_src_config_attr)
-
-    def pop_module_attr(self, module_name, attr_name):
-        module = sys.modules.get(module_name)
-        if module is None or not hasattr(module, attr_name):
-            return None
-        old_attr = getattr(module, attr_name)
-        delattr(module, attr_name)
-        return old_attr
-
-    def restore_module_attr(self, module_name, attr_name, old_attr):
-        module = sys.modules.get(module_name)
-        if module is None:
-            return
-        if old_attr is None:
-            if hasattr(module, attr_name):
-                delattr(module, attr_name)
-            return
-        setattr(module, attr_name, old_attr)
-
-    def test_spam_config_defaults(self):
-        config = self.import_config(
+    def test_model_defaults(self):
+        for settings in (
+            {},
             {
-                "BOT_TOKEN": "bot-token",
-                "OPENAI_API_KEY": "openai-key",
-                "OPENAI_MODEL": "conversation-model",
-            }
-        )
-
-        self.assertEqual(config.OPENAI_SPAM_MODEL, "gpt-6-luna")
-        self.assertEqual(config.SPAM_VOTE_THRESHOLD, 0.4)
-        self.assertEqual(config.SPAM_AUTO_BAN_THRESHOLD, 0.8)
-        self.assertEqual(config.SPAM_VOTE_TIMEOUT_MINUTES, 120)
-        self.assertEqual(config.SPAM_VOTE_CHECK_INTERVAL_SECONDS, 60)
-        self.assertEqual(config.SPAM_AUDIT_RETENTION_DAYS, 90)
-        self.assertFalse(config.DEBUG)
-        self.assertEqual(config.spam_review_thresholds().vote_threshold, 0.4)
-        self.assertEqual(config.spam_review_thresholds().auto_ban_threshold, 0.8)
-        self.assertEqual(config.spam_vote_thresholds().timeout_minutes, 120)
-        self.assertEqual(config.spam_vote_thresholds().check_interval_seconds, 60)
-
-    def test_spam_model_can_be_configured_separately(self):
-        config = self.import_config(
-            {
-                "BOT_TOKEN": "bot-token",
-                "OPENAI_API_KEY": "openai-key",
-                "OPENAI_MODEL": "conversation-model",
-                "OPENAI_SPAM_MODEL": "spam-model",
-            }
-        )
-
-        self.assertEqual(config.OPENAI_MODEL, "conversation-model")
-        self.assertEqual(config.OPENAI_SPAM_MODEL, "spam-model")
-
-    def test_deepseek_is_optional_and_uses_its_own_model_default(self):
-        for optional in ({}, {"DEEPSEEK_API_KEY": " \t ", "DEEPSEEK_MODEL": " \n "}):
-            with self.subTest(optional=optional):
-                config = self.import_config({
-                    "BOT_TOKEN": "bot-token", "OPENAI_API_KEY": "openai-key", **optional,
-                })
+                "OPENAI_MODEL": " ", "OPENAI_SPAM_MODEL": "", "QUIZ_MODEL": "\t",
+                "DEEPSEEK_MODEL": " \n ", "DEEPSEEK_API_KEY": " \t ",
+            },
+            {"VOIDAI_MODEL": "legacy-main", "VOIDAI_SPAM_MODEL": "legacy-spam"},
+        ):
+            with self.subTest(settings=settings):
+                config = read_config({**CREDENTIALS, **settings})
+                self.assertEqual(config.OPENAI_MODEL, "gpt-6.2-sol")
+                self.assertEqual(config.OPENAI_SPAM_MODEL, "gpt-6-luna")
+                self.assertEqual(config.QUIZ_MODEL, config.OPENAI_MODEL)
                 self.assertEqual(config.DEEPSEEK_API_KEY, "")
                 self.assertEqual(config.DEEPSEEK_MODEL, "deepseek-flash")
-                self.assertEqual(config.OPENAI_API_KEY, "openai-key")
-                self.assertEqual(config.OPENAI_MODEL, "gpt-6.2-sol")
-                self.assertEqual(config.OPENAI_SPAM_MODEL, "gpt-6-luna")
-                self.assertEqual(config.QUIZ_MODEL, "gpt-6.2-sol")
 
-    def test_deepseek_settings_are_independent_and_trimmed(self):
-        config = self.import_config({
-            "BOT_TOKEN": "bot-token", "OPENAI_API_KEY": "openai-key",
+    def test_model_overrides_and_quiz_fallback(self):
+        env = {
+            **CREDENTIALS, "OPENAI_MODEL": " custom-main ", "OPENAI_SPAM_MODEL": "spam-model",
             "DEEPSEEK_API_KEY": " deepseek-key ", "DEEPSEEK_MODEL": " custom-deepseek ",
-        })
-        self.assertEqual(config.DEEPSEEK_API_KEY, "deepseek-key")
-        self.assertEqual(config.DEEPSEEK_MODEL, "custom-deepseek")
-        self.assertEqual(config.OPENAI_API_KEY, "openai-key")
-
-    def test_deepseek_key_cannot_replace_required_openai_key(self):
-        with self.assertRaisesRegex(ValueError, "OPENAI_API_KEY"):
-            self.import_config({"BOT_TOKEN": "bot-token", "DEEPSEEK_API_KEY": "deepseek-key"})
-
-    def test_model_defaults_and_blank_settings(self):
-        for model_settings in ({}, {"OPENAI_MODEL": " ", "OPENAI_SPAM_MODEL": "", "QUIZ_MODEL": "\t"}):
-            with self.subTest(model_settings=model_settings):
-                config = self.import_config({
-                    "BOT_TOKEN": "bot-token",
-                    "OPENAI_API_KEY": "openai-key",
-                    **model_settings,
-                })
-                self.assertEqual(config.OPENAI_MODEL, "gpt-6.2-sol")
-                self.assertEqual(config.OPENAI_SPAM_MODEL, "gpt-6-luna")
-                self.assertEqual(config.QUIZ_MODEL, "gpt-6.2-sol")
-
-    def test_quiz_model_inherits_main_or_uses_explicit_override(self):
-        for quiz_setting, expected in ((None, "custom-main"), (" ", "custom-main"), (" custom-quiz ", "custom-quiz")):
-            with self.subTest(quiz_setting=quiz_setting):
-                env = {"BOT_TOKEN": "bot-token", "OPENAI_API_KEY": "openai-key", "OPENAI_MODEL": " custom-main "}
-                if quiz_setting is not None:
-                    env["QUIZ_MODEL"] = quiz_setting
-                config = self.import_config(env)
-                self.assertEqual(config.OPENAI_MODEL, "custom-main")
+        }
+        for settings, expected in (({}, "custom-main"), ({"QUIZ_MODEL": " "}, "custom-main"),
+                                   ({"QUIZ_MODEL": " custom-quiz "}, "custom-quiz")):
+            with self.subTest(settings=settings):
+                config = read_config({**env, **settings})
                 self.assertEqual(config.QUIZ_MODEL, expected)
-                self.assertEqual(config.OPENAI_SPAM_MODEL, "gpt-6-luna")
+                self.assertEqual(config.OPENAI_MODEL, "custom-main")
+                self.assertEqual(config.OPENAI_SPAM_MODEL, "spam-model")
+                self.assertEqual(config.DEEPSEEK_MODEL, "custom-deepseek")
+                self.assertEqual(config.DEEPSEEK_API_KEY, "deepseek-key")
+                self.assertEqual(config.OPENAI_API_KEY, "openai-key")
 
-    def test_legacy_credentials_and_blank_openai_key_are_not_accepted(self):
-        for extra in ({}, {"OPENAI_API_KEY": " \t "}):
-            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "OPENAI_API_KEY"):
-                self.import_config({"BOT_TOKEN": "bot-token", "VOIDAI_API_KEY": "legacy-key", **extra})
+    def test_spam_policy_defaults(self):
+        config = read_config(CREDENTIALS)
+        review = config.spam_review_thresholds()
+        self.assertEqual(review.vote_threshold, 0.4)
+        self.assertEqual(review.auto_ban_threshold, 0.8)
+        vote = config.spam_vote_thresholds()
+        self.assertEqual(vote.timeout_minutes, 120)
+        self.assertEqual(vote.check_interval_seconds, 60)
+        self.assertEqual(config.SPAM_AUDIT_RETENTION_DAYS, 90)
+        self.assertFalse(config.DEBUG)
 
-    def test_legacy_model_settings_do_not_override_openai_defaults(self):
-        config = self.import_config({
-            "BOT_TOKEN": "bot-token",
-            "OPENAI_API_KEY": "openai-key",
-            "VOIDAI_MODEL": "legacy-main",
-            "VOIDAI_SPAM_MODEL": "legacy-spam",
+    def test_spam_timeout_and_debug_overrides(self):
+        config = read_config({
+            **CREDENTIALS, "DEBUG": "true",
+            "SPAM_VOTE_TIMEOUT_MINUTES": "15", "SPAM_VOTE_CHECK_INTERVAL_SECONDS": "5",
         })
-        self.assertEqual(config.OPENAI_MODEL, "gpt-6.2-sol")
-        self.assertEqual(config.OPENAI_SPAM_MODEL, "gpt-6-luna")
-
-    def test_spam_vote_timeout_can_be_configured(self):
-        config = self.import_config(
-            {
-                "BOT_TOKEN": "bot-token",
-                "OPENAI_API_KEY": "openai-key",
-                "SPAM_VOTE_TIMEOUT_MINUTES": "15",
-                "SPAM_VOTE_CHECK_INTERVAL_SECONDS": "5",
-            }
-        )
-
-        thresholds = config.spam_vote_thresholds()
-
-        self.assertEqual(thresholds.timeout_minutes, 15)
-        self.assertEqual(thresholds.check_interval_seconds, 5)
-
-    def test_debug_flag_can_be_enabled(self):
-        config = self.import_config(
-            {
-                "BOT_TOKEN": "bot-token",
-                "OPENAI_API_KEY": "openai-key",
-                "DEBUG": "true",
-            }
-        )
-
         self.assertTrue(config.DEBUG)
+        vote = config.spam_vote_thresholds()
+        self.assertEqual(vote.timeout_minutes, 15)
+        self.assertEqual(vote.check_interval_seconds, 5)
 
-    def test_required_credentials_remain_required(self):
-        with self.assertRaisesRegex(
-            ValueError,
-            "BOT_TOKEN and OPENAI_API_KEY must be set",
+    def test_missing_required_credentials(self):
+        for env in (
+            {"OPENAI_API_KEY": "openai-key"},
+            {"BOT_TOKEN": "bot-token", "DEEPSEEK_API_KEY": "deepseek-key"},
+            {"BOT_TOKEN": "bot-token", "VOIDAI_API_KEY": "legacy-key"},
+            {"BOT_TOKEN": "bot-token", "VOIDAI_API_KEY": "legacy-key", "OPENAI_API_KEY": " \t "},
         ):
-            self.import_config({"OPENAI_MODEL": "conversation-model"})
+            with self.subTest(env=env), self.assertRaisesRegex(ValueError, "BOT_TOKEN and OPENAI_API_KEY"):
+                read_config(env)
 
 
 if __name__ == "__main__":

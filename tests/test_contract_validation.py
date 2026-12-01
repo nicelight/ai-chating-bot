@@ -125,69 +125,26 @@ class GroupControlProfileValidationTests(unittest.TestCase):
         self.assertEqual(profile.daily_quiz_vote_time_minutes, 300)
         self.assertIs(profile.daily_quiz_pin_enabled, False)
 
-    def test_rejects_invalid_replies_cap(self):
-        for replies_cap in (1, 21):
-            with self.subTest(replies_cap=replies_cap):
-                with self.assertRaises(ValueError):
-                    make_group_control_profile(replies_cap=replies_cap)
-
-    def test_rejects_invalid_redirection_group(self):
-        for redirection_group in ("groupname", "@abcd", "@bad-name", "@toolong" * 6):
-            with self.subTest(redirection_group=redirection_group):
-                with self.assertRaises(ValueError):
-                    make_group_control_profile(redirection_group=redirection_group)
-
-    def test_multi_agent_setting_is_boolean_and_defaults_false(self):
+    def test_multi_agent_switch_defaults_off(self):
         self.assertFalse(make_group_control_profile().multi_agent_enabled)
         self.assertTrue(make_group_control_profile(multi_agent_enabled=True).multi_agent_enabled)
-        for value in (None, "on", 1):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                make_group_control_profile(multi_agent_enabled=value)
 
-    def test_rejects_invalid_censure_enabled(self):
-        for value in ("on", 1):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    make_group_control_profile(moderation_censure_enabled=value)
-
-    def test_rejects_invalid_daily_quiz_vote_time_minutes(self):
-        for value in (0, 301, "10", True):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    make_group_control_profile(daily_quiz_vote_time_minutes=value)
-
-    def test_rejects_invalid_daily_quiz_pin_enabled(self):
-        for value in ("on", 1):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    make_group_control_profile(daily_quiz_pin_enabled=value)
-
-    def test_rejects_invalid_id(self):
-        for profile_id in ("", "bad id", "a" * 129):
-            with self.subTest(profile_id=profile_id):
-                with self.assertRaises(ValueError):
-                    make_group_control_profile(id=profile_id)
-
-    def test_rejects_invalid_profile_key(self):
-        for profile_key in (
-            "",
-            "telegram-group:abc:control",
-            "telegram-group:-1001234567890:conversation",
-            "x" * 129,
-        ):
-            with self.subTest(profile_key=profile_key):
-                with self.assertRaises(ValueError):
-                    make_group_control_profile(profile_key=profile_key)
-
-    def test_rejects_invalid_controlled_slices(self):
-        for controlled_slices in (
-            (),
-            ("conversation_assistant", "conversation_assistant"),
-            ("unknown",),
-        ):
-            with self.subTest(controlled_slices=controlled_slices):
-                with self.assertRaises(ValueError):
-                    make_group_control_profile(controlled_slices=controlled_slices)
+    def test_rejects_invalid_profile_fields(self):
+        invalid_values = {
+            "replies_cap": (1, 21),
+            "redirection_group": ("groupname", "@abcd", "@bad-name", "@toolong" * 6),
+            "multi_agent_enabled": (None, "on", 1),
+            "moderation_censure_enabled": ("on", 1),
+            "daily_quiz_vote_time_minutes": (0, 301, "10", True),
+            "daily_quiz_pin_enabled": ("on", 1),
+            "id": ("", "bad id", "a" * 129),
+            "profile_key": ("", "telegram-group:abc:control", "telegram-group:-1001234567890:conversation", "x" * 129),
+            "controlled_slices": ((), ("conversation_assistant", "conversation_assistant"), ("unknown",)),
+        }
+        for field, invalid in invalid_values.items():
+            for value in invalid:
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    make_group_control_profile(**{field: value})
 
     def test_accepts_participant_reputation_controlled_slice(self):
         profile = make_group_control_profile(

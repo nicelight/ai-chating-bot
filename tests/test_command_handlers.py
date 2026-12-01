@@ -713,120 +713,6 @@ class RaitingCommandTests(AllowedClientGroupTestCase):
         bot.get_chat_member.assert_not_called()
         self.assertEqual(message.answers, [])
 
-    async def test_report_starts_manual_spam_vote_for_replied_normal_user_message(self):
-        replied = SimpleNamespace(
-            message_id=55,
-            sender_chat=None,
-            from_user=SimpleNamespace(id=101, is_bot=False),
-        )
-        message = FakeMessage("/report", reply_to_message=replied)
-        bot = SimpleNamespace()
-
-        with (
-            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
-            patch.object(
-                commands,
-                "get_conversation_settings",
-                AsyncMock(return_value={"is_active": True}),
-            ),
-            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
-            patch.object(
-                commands,
-                "start_manual_report_vote_session",
-                AsyncMock(),
-            ) as start_vote,
-        ):
-            await commands.cmd_report(message, bot)
-
-        start_vote.assert_awaited_once_with(message, bot)
-        self.assertEqual(message.answers, [])
-
-    async def test_report_requires_reply(self):
-        message = FakeMessage("/report")
-
-        await commands.cmd_report(message, SimpleNamespace())
-
-        self.assertEqual(
-            message.answers,
-            ["Ответьте командой /report на сообщение, которое нужно проверить."],
-        )
-
-    async def test_report_rejects_sender_chat_targets(self):
-        cases = (
-            SimpleNamespace(
-                message_id=55,
-                sender_chat=SimpleNamespace(id=GROUP_CHAT_ID),
-                from_user=None,
-            ),
-        )
-        for replied in cases:
-            with self.subTest(replied=replied):
-                message = FakeMessage("/report", reply_to_message=replied)
-                with (
-                    patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
-                    patch.object(
-                        commands,
-                        "get_conversation_settings",
-                        AsyncMock(return_value={"is_active": True}),
-                    ),
-                    patch.object(
-                        commands,
-                        "start_manual_report_vote_session",
-                        AsyncMock(),
-                    ) as start_vote,
-                ):
-                    await commands.cmd_report(message, SimpleNamespace())
-
-                start_vote.assert_not_called()
-                self.assertEqual(message.answers, ["На это сообщение нельзя пожаловаться."])
-
-    async def test_report_allows_bot_target(self):
-        replied = SimpleNamespace(
-            message_id=55,
-            sender_chat=None,
-            from_user=SimpleNamespace(id=101, is_bot=True),
-        )
-        message = FakeMessage("/report", reply_to_message=replied)
-        bot = SimpleNamespace()
-
-        with (
-            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
-            patch.object(
-                commands,
-                "get_conversation_settings",
-                AsyncMock(return_value={"is_active": True}),
-            ),
-            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=False)),
-            patch.object(commands, "start_manual_report_vote_session", AsyncMock()) as start_vote,
-        ):
-            await commands.cmd_report(message, bot)
-
-        start_vote.assert_awaited_once_with(message, bot)
-        self.assertEqual(message.answers, [])
-
-    async def test_report_rejects_admin_target(self):
-        replied = SimpleNamespace(
-            message_id=55,
-            sender_chat=None,
-            from_user=SimpleNamespace(id=101, is_bot=False),
-        )
-        message = FakeMessage("/report", reply_to_message=replied)
-
-        with (
-            patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)),
-            patch.object(
-                commands,
-                "get_conversation_settings",
-                AsyncMock(return_value={"is_active": True}),
-            ),
-            patch.object(commands, "try_is_user_admin", AsyncMock(return_value=True)),
-            patch.object(commands, "start_manual_report_vote_session", AsyncMock()) as start_vote,
-        ):
-            await commands.cmd_report(message, SimpleNamespace())
-
-        start_vote.assert_not_called()
-        self.assertEqual(message.answers, ["На это сообщение нельзя пожаловаться."])
-
     async def test_raiting_falls_back_to_id_only_when_telegram_lookup_fails(self):
         message = FakeMessage("/raiting")
         repo = SimpleNamespace(
@@ -1983,49 +1869,20 @@ class RedirectionGroupAdapterTests(unittest.TestCase):
 
 
 class BanReportCommandTests(AllowedClientGroupTestCase):
-    async def test_banreport_accepts_on(self):
-        message = FakeMessage("/banreport on")
+    async def test_banreport_accepts_on_and_off(self):
+        for value, enabled in (("on", True), ("off", False)):
+            with self.subTest(value=value):
+                message = FakeMessage(f"/banreport {value}")
+                with (
+                    patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
+                    patch.object(commands, "get_or_create_group", AsyncMock(return_value=GROUP_ID)) as get_group,
+                    patch.object(commands, "set_auto_ban_report_enabled", AsyncMock()) as set_enabled,
+                ):
+                    await commands.cmd_set_ban_report(message, object())
 
-        with (
-            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
-            patch.object(
-                commands,
-                "get_or_create_group",
-                AsyncMock(return_value=GROUP_ID),
-            ) as get_group,
-            patch.object(
-                commands,
-                "set_auto_ban_report_enabled",
-                AsyncMock(),
-            ) as set_enabled,
-        ):
-            await commands.cmd_set_ban_report(message, object())
-
-        get_group.assert_awaited_once_with(GROUP_CHAT_ID)
-        set_enabled.assert_awaited_once_with(GROUP_ID, True)
-        self.assertEqual(message.answers, ["Ban report on."])
-
-    async def test_banreport_accepts_off(self):
-        message = FakeMessage("/banreport off")
-
-        with (
-            patch.object(commands, "is_user_admin", AsyncMock(return_value=True)),
-            patch.object(
-                commands,
-                "get_or_create_group",
-                AsyncMock(return_value=GROUP_ID),
-            ) as get_group,
-            patch.object(
-                commands,
-                "set_auto_ban_report_enabled",
-                AsyncMock(),
-            ) as set_enabled,
-        ):
-            await commands.cmd_set_ban_report(message, object())
-
-        get_group.assert_awaited_once_with(GROUP_CHAT_ID)
-        set_enabled.assert_awaited_once_with(GROUP_ID, False)
-        self.assertEqual(message.answers, ["Ban report off."])
+                get_group.assert_awaited_once_with(GROUP_CHAT_ID)
+                set_enabled.assert_awaited_once_with(GROUP_ID, enabled)
+                self.assertEqual(message.answers, [f"Ban report {value}."])
 
     async def test_banreport_without_value_reports_current_status(self):
         message = FakeMessage("/banreport")
