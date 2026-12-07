@@ -138,9 +138,12 @@ async def cmd_debate_summary(
             return
         if not await _enabled(chat_id):
             return
+        if not assessments:
+            await message.answer("В этой беседе недостаточно контекста для оценки. Дневной вызов сохранён.")
+            return
         entries = [
-            DebateEntry(author, name, *assessments[author], tuple(message_ids[author]))
-            for author, name in participants.items()
+            DebateEntry(author, participants[author], *assessment)
+            for author, assessment in assessments.items()
         ]
         run = await db.save(
             chat_id, command_id, caller_id, admin, day,

@@ -50,7 +50,7 @@ class DebateFlowTests(unittest.IsolatedAsyncioTestCase):
             {"author_id": 21, "message_id": 92, "name": "Борис", "text": "Только одно"},
             {"author_id": None, "message_id": 93, "name": "", "text": "Аня: чужая реплика"},
         ]))
-        self.assess = self.stub("assess_debate", AsyncMock(return_value={20: (5, "Пример расчёта.")}))
+        self.assess = self.stub("assess_debate", AsyncMock(return_value={20: (5, "Пример расчёта.", (90, 91))}))
 
     def stub(self, attribute, substitute):
         mock = patch.object(debate, attribute, substitute)
@@ -95,6 +95,16 @@ class DebateFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("уже забрал", claim.answer.await_args.args[0])
         state = await self.members.get_group_member_state(CHAT_ID, 20)
         self.assertEqual((state.karma, state.knowledge_crumbs), (1, 13))
+
+    async def test_skipped_messages_do_not_earn_rewards_or_consume_an_empty_run(self):
+        message = group_message()
+        self.assess.return_value = {}
+        await debate.cmd_debate_summary(message, None)
+        self.assertIsNone(await self.debate_db.get_by_command(CHAT_ID, message.message_id))
+        self.assess.return_value = {20: (5, "Проверила расчёт.", (91,))}
+        await debate.cmd_debate_summary(message, None)
+        run = await self.debate_db.get_by_command(CHAT_ID, message.message_id)
+        self.assertEqual((run.participants[0].score, run.participants[0].award), (5, 0))
 
     async def test_denial_personal_only_and_no_score_fetch_for_negative_karma(self):
         self.admin.return_value = False
