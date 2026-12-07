@@ -6,8 +6,9 @@
 
 | Поле | Значение |
 | --- | --- |
-| Сервер | `sergprod` (текущая машина) |
-| Каталог приложения | `/opt/Brigadir` |
+| Сервер | `ssh sergprod`, пользователь `root` |
+| Основной репозиторий | `/root/projects/Brigadir`, ветка `main` |
+| Production | `/opt/Brigadir`, detached worktree на коммите релиза |
 | Compose file | `/opt/Brigadir/docker-compose.yml` |
 | Compose project / service | `ai-chating-bot` / `bot` |
 | Container / image | `ai-chating-bot` / `ai-chating-bot-bot` |
@@ -15,11 +16,10 @@
 | DB volume | `ai-chating-bot_bot_data` → `/data` |
 | DB path в контейнере | `/data/db.sqlite3` |
 | Logs volume | `ai-chating-bot_bot_logs` → `/app/logs` |
-| Env file | `/opt/Brigadir/.env`, режим `0600` |
-| Backups | `/opt/Brigadir/backups/` |
+| Конфигурация | `/etc/brigadir/brigadir.env`, режим `0600`. На него указывает `/opt/Brigadir/.env` |
+| Резервные копии | `/var/backups/brigadir/` |
 
-Бригадир уже развёрнут на `sergprod`. На этой машине команды выполняются
-локально из production checkout:
+Подключитесь командой `ssh sergprod`. Команды обслуживания выполняются из каталога релиза.
 
 ```bash
 cd /opt/Brigadir
@@ -71,112 +71,40 @@ Persisted state:
 - Docker/Compose не должны управлять чужими контейнерами, volumes, networks или
   published ports других приложений.
 
-## 2. Предварительная проверка перед деплоем
+## 2. Разработка и проверка
 
-На машине разработки:
+Работайте в `/root/projects/Brigadir`. Для параллельной задачи создайте от нужного коммита отдельную ветку с помощью `git worktree add` в соседнем каталоге под `/root/projects`. Список рабочих деревьев показывает `git worktree list`.
+
+Запускайте тесты в каталоге разработки с Python-зависимостями из `requirements.txt`. У каждого тестового запуска должна быть своя база. Пример для активированного окружения в worktree:
 
 ```bash
-python -m compileall -q src tests
-python -m unittest discover -s tests
-pytest
+(
+  set -e
+  test_dir=$(mktemp -d)
+  trap 'rm -rf -- "$test_dir"' EXIT
+  export DATABASE_PATH="$test_dir/db.sqlite3"
+  export BOT_TOKEN='123456:test-token' OPENAI_API_KEY='test-key' DEEPSEEK_API_KEY=''
+  python -m unittest discover -s tests
+)
 ```
 
-Проверить, что деплойные файлы валидны:
+Для ручной проверки с Telegram используйте отдельного тестового бота, свою конфигурацию, базу и логи. Штатный Compose-файл задаёт фиксированное имя контейнера `ai-chating-bot` и предназначен для production.
+
+## 3. Проверка развёртывания
+
+Серверу нужны Docker с Compose и исходящий HTTPS-доступ к Telegram и провайдерам AI. Проверка путей, конфигурации и подключённых томов:
 
 ```bash
-docker compose -p ai-chating-bot config --quiet
-```
-
-Проверить, что в репозиторий не попадает `.env`:
-
-```bash
-git status --short
-git check-ignore .env
-```
-
-## 3. Требования к серверу
-
-На сервере должны быть:
-
-- Linux host с outbound HTTPS `TCP/443`;
-- доступ к `api.telegram.org`;
-- доступ к OpenAI endpoint;
-- Docker Engine;
-- Docker Compose plugin, проверяется командой `docker compose version`;
-- доступ к репозиторию или возможность скопировать проект.
-
-Каталог развёртывания на `sergprod` — `/opt/Brigadir`.
-
-## 4. Первый деплой
-
-На `sergprod` бот уже развёрнут. Для обновления используйте раздел 7.
-Эти шаги предназначены для установки с нуля.
-
-На сервере создать каталог и получить проект:
-
-```bash
-sudo id aibottg || sudo useradd --create-home --shell /bin/bash aibottg
-sudo usermod -aG docker aibottg
-sudo mkdir -p /opt/Brigadir
-sudo chown aibottg:aibottg /opt/Brigadir
-sudo -iu aibottg
 cd /opt/Brigadir
-git clone <repo-url> .
+git -C /root/projects/Brigadir worktree list
+readlink -e .env
+docker compose -p ai-chating-bot config --quiet
+docker inspect ai-chating-bot --format '{{range .Mounts}}{{println .Name .Destination}}{{end}}'
 ```
 
-Если репозиторий уже скопирован другим способом, убедиться, что есть файлы:
+`readlink` должен вывести `/etc/brigadir/brigadir.env`. Compose задаёт `DATABASE_PATH=/data/db.sqlite3`. Имена production-томов и точки монтирования приведены в разделе 0. SQLite, журналы и snapshots истории сохраняются между обновлениями образа.
 
-```bash
-ls -la Dockerfile docker-compose.yml requirements.txt src
-```
-
-Подготовить `.env` на сервере. Секреты уже должны лежать в этом файле:
-
-```bash
-test -f .env
-chmod 600 .env
-```
-
-Минимально необходимые переменные:
-
-```env
-BOT_TOKEN=telegram_bot_token
-OPENAI_API_KEY=openai_api_key
-BOT_OWNER_USER_IDS=5281851429,242849534
-```
-
-Production Compose сам задает:
-
-```env
-DATABASE_PATH=/data/db.sqlite3
-PYTHONUNBUFFERED=1
-```
-
-Значение `DATABASE_PATH` в `docker-compose.yml` имеет приоритет над `env_file`.
-Для production не менять его без отдельного решения по persisted storage.
-
-Собрать и запустить:
-
-```bash
-docker compose -p ai-chating-bot up -d --build
-```
-
-Проверить статус:
-
-```bash
-docker compose -p ai-chating-bot ps
-docker compose -p ai-chating-bot logs --tail=100 bot
-```
-
-Ожидаемое поведение первого старта:
-
-- контейнер `ai-chating-bot` в статусе `Up`;
-- база создается или мигрируется автоматически;
-- в логах есть `Starting bot runtime`;
-- бот запускает Telegram polling;
-- входящий порт не публикуется.
-
-## 5. Проверка Telegram после первого старта
+## 4. Проверка Telegram после первого старта
 
 Минимум:
 
@@ -201,7 +129,7 @@ docker compose -p ai-chating-bot logs --tail=100 bot
 Для групповых сценариев проверить, что бот отвечает только в разрешенных
 группах и что логи не содержат fatal errors.
 
-## 6. Обычная эксплуатация
+## 5. Обычная эксплуатация
 
 Статус:
 
@@ -246,86 +174,35 @@ ls -la /data
 ls -la /app/logs
 ```
 
-## 7. Последующие обновления на production
+## 6. Обновление production
 
-На `sergprod` перейти в каталог действующего развёртывания:
-
-```bash
-cd /opt/Brigadir
-```
-
-Перед обновлением проверить `git status --short`. Если checkout содержит правки,
-сохранить и сопоставить их с релизом до `git pull` или копирования файлов.
-
-Зафиксировать текущую версию:
+Опубликуйте проверенный коммит в `main`. На `sergprod` обновите основной репозиторий и выберите точный SHA релиза. Переключение worktree меняет только файлы на диске. Работающий контейнер обновляется командой `up` после успешной сборки.
 
 ```bash
-git status --short
-git rev-parse HEAD
-docker compose -p ai-chating-bot ps
+(
+  set -eu
+  cd /root/projects/Brigadir
+  git fetch origin main
+  git merge --ff-only origin/main
+  cd /opt/Brigadir
+  test -z "$(git status --porcelain)"
+  read -r -p 'Введите SHA проверенного коммита релиза: ' release_sha
+  test -n "$release_sha"
+  release_commit=$(git rev-parse --verify --end-of-options "${release_sha}^{commit}")
+  git merge-base --is-ancestor "$release_commit" origin/main
+  git switch --detach "$release_commit"
+  docker compose -p ai-chating-bot config --quiet
+  docker compose -p ai-chating-bot build bot
+  docker compose -p ai-chating-bot up -d --no-build bot
+  docker compose -p ai-chating-bot ps
+)
 ```
 
-Сделать backup данных перед обновлением:
+После запуска проверьте, что приложение открыло рабочую БД и начало Telegram polling. При ошибке сборки запущенный контейнер продолжает обслуживать пользователей. Действующую версию исходников можно сверить с `/app/src` в контейнере.
 
-```bash
-backup_dir="./backups/$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir -p "$backup_dir"
-docker compose -p ai-chating-bot stop bot
-docker compose -p ai-chating-bot cp bot:/data "$backup_dir/data"
-test -s "$backup_dir/data/db.sqlite3"
-```
+Исторические копии данных хранятся в закрытом каталоге `/var/backups/brigadir/`. Для отдельного снимка работающей SQLite используйте SQLite Backup API.
 
-Получить новую версию (только для чистого checkout):
-
-```bash
-git pull --ff-only
-```
-
-Проверить конфигурацию:
-
-```bash
-docker compose -p ai-chating-bot config --quiet
-```
-
-Пересобрать и запустить:
-
-```bash
-docker compose -p ai-chating-bot up -d --build bot
-```
-
-Проверить после обновления:
-
-```bash
-docker compose -p ai-chating-bot ps
-docker compose -p ai-chating-bot logs --tail=100 bot
-```
-
-Acceptance для обновления:
-
-- контейнер остается `Up`;
-- в логах нет `Fatal error during bot runtime`;
-- база открывается без ошибок миграции;
-- Telegram polling восстановился;
-- smoke command в Telegram проходит.
-
-## 8. Быстрый hotfix без изменения секретов
-
-Если нужно доставить локально подготовленные файлы без `git pull`, скопировать
-файлы на `sergprod`, сохранив серверный `.env`, затем:
-
-```bash
-cd /opt/Brigadir
-docker compose -p ai-chating-bot config --quiet
-docker compose -p ai-chating-bot up -d --build bot
-docker compose -p ai-chating-bot logs --tail=100 bot
-```
-
-Использовать список файлов релиза. До копирования сделать backup по разделу 7 и
-сравнить одноимённые серверные файлы. Исключить `.env*`, `.git/`, `.venv/`,
-`backups/`, `logs/`, `data/`, `*.sqlite3*`, `__pycache__/`. Не использовать `--delete`.
-
-
-## 10. Debug checklist
+## 7. Debug checklist
 
 Контейнер не стартует или перезапускается:
 
@@ -359,7 +236,7 @@ docker compose -p ai-chating-bot logs --tail=200 bot
 - проверить наличие snapshots в `/app/logs/chats_history/`;
 - убедиться, что не выполнялся `docker compose -p ai-chating-bot down -v`.
 
-## 11. Env reference
+## 8. Env reference
 
 Обязательные:
 
@@ -397,10 +274,10 @@ QUIZ_VOTE_DURATION_MINUTES=10
 QUIZ_CHECK_INTERVAL_SECONDS=60
 ```
 
-## 12. Переход с VoidAI на OpenAI
+## 9. Переход с VoidAI на OpenAI
 
 1. Создать project API key в API-организации, на которую начислены кредиты.
-2. В существующем `.env` заменить настройки провайдера, сохранив Telegram token,
+2. В `/etc/brigadir/brigadir.env` заменить настройки провайдера, сохранив Telegram token,
    пути и остальные настройки:
 
    ```env
@@ -421,7 +298,7 @@ QUIZ_CHECK_INTERVAL_SECONDS=60
 
 ### DeepSeek для /multiagent
 
-В серверном `/opt/Brigadir/.env`:
+В файле `/etc/brigadir/brigadir.env`:
 
 ```env
 DEEPSEEK_API_KEY=your_deepseek_key
@@ -452,7 +329,7 @@ DEEPSEEK_MODEL=deepseek-flash
 затем перезапустить бот. Остановка реагирует на ответ провайдера; это не контроль
 остатка кошелька и не гарантия строго нулевого перерасхода при задержке биллинга.
 
-## 13. Связанные spec-layer артефакты
+## 10. Связанные spec-layer артефакты
 
 - `spec/README.md` - индекс spec-layer и ссылки на runbook;
 - `spec/architecture.md` - архитектурная модель;
