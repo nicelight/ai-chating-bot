@@ -24,7 +24,7 @@ class SourceWorkDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(allowed_group.stop)
 
     async def test_group_local_karma_boundaries(self):
-        for karma, read, edit in ((10, False, False), (11, True, False), (30, True, False), (31, True, True)):
+        for karma, read, edit in ((9, False, False), (10, True, False), (11, True, False), (30, True, False), (31, True, True)):
             with self.subTest(karma=karma), patch.object(
                 source_work._members, "get_group_member_state", AsyncMock(return_value=SimpleNamespace(karma=karma))
             ) as member, patch.object(source_work, "is_group_command_admin", AsyncMock(return_value=False)), patch.object(

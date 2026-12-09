@@ -85,7 +85,7 @@ async def _allowed(message: Message, bot: Bot, action: str) -> bool:
     karma = member.karma if member is not None else 0
     if action == "edit":
         return karma > 30 or await is_group_creator(bot, message.chat.id, user.id)
-    return karma > 10 or await is_group_command_admin(message, bot)
+    return karma >= 10 or await is_group_command_admin(message, bot)
 
 
 async def _intent(
