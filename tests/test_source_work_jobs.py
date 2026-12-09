@@ -11,7 +11,7 @@ from aiohttp import web
 os.environ.setdefault("BOT_TOKEN", "test")
 os.environ.setdefault("OPENAI_API_KEY", "test")
 
-from src.slices.source_work.jobs import SourceJobs
+from src.slices.source_work.jobs import SourceJobs, _WAITING_MESSAGES
 
 
 class SourceWorkJobsTests(unittest.IsolatedAsyncioTestCase):
@@ -65,6 +65,7 @@ class SourceWorkJobsTests(unittest.IsolatedAsyncioTestCase):
         release = asyncio.Event()
 
         async def put(request):
+            self.bot.send_message.assert_not_awaited()
             submitted.append(await request.json())
             return web.json_response({}, status=202)
 
@@ -95,6 +96,7 @@ class SourceWorkJobsTests(unittest.IsolatedAsyncioTestCase):
         acknowledgement = self.bot.send_message.await_args_list[0].kwargs["text"]
         self.assertIn("Сессия «Исходники Бригадира» открывается", acknowledgement)
         self.assertIn("Заполнение контекста пока неизвестно", acknowledgement)
+        self.assertIn(acknowledgement.splitlines()[-1], _WAITING_MESSAGES)
         delivery = self.bot.send_message.await_args.kwargs
         self.assertEqual(delivery["message_thread_id"], 3)
         self.assertIn("Сессия «Разбор» · Контекст 3k / 10k (31%)", delivery["text"])

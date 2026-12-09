@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+from random import choice
 from time import time
 from urllib.parse import unquote, urlsplit
 
@@ -22,6 +23,16 @@ logger = logging.getLogger(__name__)
 _RETRY_SECONDS = 5
 SOURCE_DISCUSSION_SECONDS = 15 * 60
 _TERMINAL = {"done", "failed"}
+_WAITING_MESSAGES = (
+    "сейчас посмотрим..",
+    "сейчас взгляну...",
+    "давай посмотрим...",
+    "секундочку ..",
+    "пороюсь в настройках...",
+    "тааксь, что там у нас...",
+    "ща разберемся..",
+    "будет сделано..",
+)
 _RELEASE_SHA = re.compile(r"[0-9a-f]{40}\Z")
 _LINK = re.compile(r"\[[^\]\n]+\]\([^\n)]+\)|(?:https?://|file://|www\.)[^\s>]+", re.IGNORECASE)
 _FILE_REFERENCE = re.compile(
@@ -222,18 +233,7 @@ class SourceJobs:
                     (json.dumps(state), chat_id, topic_id),
                 )
             await db.commit()
-        try:
-            await self._send_message(
-                bot, chat_id, topic_id, message.message_id,
-                session_header(
-                    {} if action == "new" else state,
-                    starting=action == "new" or not state["thread_id"],
-                ) + "\nЗапрос принят. Сообщу результат здесь.",
-            )
-        except TelegramAPIError as error:
-            logger.info("Could not acknowledge source job %s (%s)", job_id, type(error).__name__)
-        finally:
-            self._schedule(bot, job_id)
+        self._schedule(bot, job_id)
         return True
 
     async def resume(self, bot: Bot) -> None:
@@ -292,6 +292,15 @@ class SourceJobs:
         if phase == "source_put":
             await self._request(self.socket_path, "PUT", job["id"], payload)
             await self._update(job["id"], "source_wait")
+            starting = payload["action"] == "new" or not payload["thread_id"]
+            try:
+                state = {} if starting else await self.state(job["chat_id"], job["topic_id"])
+                await self._send_message(
+                    bot, job["chat_id"], job["topic_id"], job["message_id"],
+                    f"{session_header(state, starting=starting)}\n{choice(_WAITING_MESSAGES)}",
+                )
+            except TelegramAPIError as error:
+                logger.info("Could not acknowledge source job %s (%s)", job["id"], type(error).__name__)
             return
         if phase == "source_wait":
             result = await self._request(self.socket_path, "GET", job["id"])
