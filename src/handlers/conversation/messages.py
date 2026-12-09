@@ -26,6 +26,7 @@ from src.handlers.anti_spam.integration import (
     record_group_member_message,
     review_message_for_spam,
 )
+from src.slices.admin_control.application.admin_policy import sender_chat_has_admin_rights
 from src.slices.anti_spam.application.policy_decisions import SpamReviewThresholds
 from src.slices.conversation_assistant.application.history import (
     drop_processed_pending,
@@ -272,7 +273,10 @@ async def _allow_or_reply_to_assistant_call_cap(
     observed_at: datetime,
 ) -> bool:
     """Record a counted assistant call and send a cap reply when blocked."""
-    if author_id is None:
+    if author_id is None or sender_chat_has_admin_rights(
+        chat_id=message.chat.id,
+        sender_chat_id=getattr(getattr(message, "sender_chat", None), "id", None),
+    ):
         return True
 
     limit_result = await record_assistant_call(

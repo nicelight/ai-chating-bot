@@ -117,3 +117,22 @@ class SourceWorkDispatchTests(unittest.IsolatedAsyncioTestCase):
             ))
         intent.assert_not_awaited()
         jobs.enqueue.assert_not_awaited()
+
+    async def test_current_group_actor_bypasses_personal_reply_quota(self):
+        from datetime import datetime, timezone
+
+        from src.handlers.conversation import messages
+
+        self.message.sender_chat = SimpleNamespace(id=self.message.chat.id)
+        with patch.object(messages, "record_assistant_call", AsyncMock()) as record:
+            self.assertTrue(await messages._allow_or_reply_to_assistant_call_cap(
+                bot=None,
+                message=self.message,
+                group_id=1,
+                author_id=self.message.sender_chat.id,
+                replies_cap=1,
+                call_type="source_follow_up",
+                redirection_group=None,
+                observed_at=datetime.now(timezone.utc),
+            ))
+        record.assert_not_awaited()

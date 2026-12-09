@@ -10,9 +10,10 @@ It applies only when conversation mode is active for a Telegram group.
 An assistant call is counted when a non-bot participant sends either:
 
 - a direct reply to a message authored by the bot;
-- a group message containing the configured literal name trigger `бригадир`.
+- a group message containing the configured literal name trigger `бригадир`;
+- an admitted continuation of an active source discussion.
 
-Regular group messages, inactivity-triggered assistant responses, commands, spam-vote callbacks, and reputation-only thank-you signals are not assistant calls for this policy.
+Regular group messages outside those cases, inactivity-triggered responses, commands, spam-vote callbacks and reputation-only thank-you signals are outside this quota. Messages sent on behalf of the current group are exempt from the per-user quota, including direct replies and source continuations.
 
 ## Sliding Window
 
