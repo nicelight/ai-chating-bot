@@ -21,7 +21,7 @@ from src.infrastructure.openai_api import OpenAIProviderError, get_chat_completi
 from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
     GroupMemberStateRepository,
 )
-from src.slices.source_work.jobs import SourceJobs, session_header
+from src.slices.source_work.jobs import SourceJobs
 
 logger = logging.getLogger(__name__)
 
@@ -158,25 +158,24 @@ async def maybe_handle_source_work(
         return True
     if admit is not None and not await admit():
         return True
-    header = session_header(state)
     if action == "deploy":
         if not _deploy_socket:
-            await message.reply(f"{header}\nЛокальный деплой пока не настроен.")
+            await message.reply("Локальный деплой пока не настроен.")
             return True
         if not _deploy_request.search(text) or _hypothetical.search(text):
-            await message.reply(f"{header}\nДля деплоя нужна прямая просьба, например «Бригадир, задеплой эту правку».")
+            await message.reply("Для деплоя нужна прямая просьба, например «Бригадир, задеплой эту правку».")
             return True
         if not state.get("draft"):
-            await message.reply(f"{header}\nВ этой сессии нет подготовленной правки для деплоя.")
+            await message.reply("В этой сессии нет подготовленной правки для деплоя.")
             return True
         task = ""
     if action in {"rename", "compact", "status"} and not state.get("thread_id"):
-        await message.reply(f"{header}\nВ этой теме пока нет сессии Codex.")
+        await message.reply("В этой теме пока нет сессии Codex.")
         return True
     accepted = await _jobs.enqueue(
         bot, message, action, task, links,
         expected_draft_job_id=state.get("draft_job_id") if action == "deploy" else None,
     )
     if not accepted:
-        await message.reply(f"{header}\nЗадача уже выполняется или подготовленная правка успела измениться.")
+        await message.reply("Задача уже выполняется или подготовленная правка успела измениться.")
     return True

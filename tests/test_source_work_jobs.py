@@ -11,7 +11,7 @@ from aiohttp import web
 os.environ.setdefault("BOT_TOKEN", "test")
 os.environ.setdefault("OPENAI_API_KEY", "test")
 
-from src.slices.source_work.jobs import SourceJobs, _WAITING_MESSAGES
+from src.slices.source_work.jobs import SourceJobs, _WAITING_MESSAGES, _render_result
 
 
 class SourceWorkJobsTests(unittest.IsolatedAsyncioTestCase):
@@ -99,7 +99,8 @@ class SourceWorkJobsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(acknowledgement.splitlines()[-1], _WAITING_MESSAGES)
         delivery = self.bot.send_message.await_args.kwargs
         self.assertEqual(delivery["message_thread_id"], 3)
-        self.assertIn("Сессия «Разбор» · Контекст 3k / 10k (31%)", delivery["text"])
+        self.assertNotIn("Сессия", delivery["text"])
+        self.assertNotIn("Контекст", delivery["text"])
         self.assertNotIn("policy.py", delivery["text"])
         self.assertNotIn("github.com", delivery["text"])
         self.assertEqual((await restarted.state(-1001, 3))["thread_id"], "test-thread")
@@ -163,7 +164,8 @@ class SourceWorkJobsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.jobs.state(-1001, 3))["draft"])
         delivery = self.bot.send_message.await_args.kwargs["text"]
         self.assertIn("Запущен новый контейнер", delivery)
-        self.assertIn("Сессия «Релиз» · Заполнение контекста пока неизвестно", delivery)
+        self.assertNotIn("Сессия", delivery)
+        self.assertNotIn("Заполнение контекста", delivery)
         self.assertIn(sha[:12], delivery)
 
 
@@ -177,3 +179,11 @@ class SourceWorkJobsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.jobs._may_deploy(bot, -1001, 98))
         check.return_value = SimpleNamespace(status="administrator")
         self.assertFalse(await self.jobs._may_deploy(bot, -1001, 98))
+
+
+    def test_final_answer_strips_only_echoed_heading_prefixes(self):
+        result = {"status": "done", "name": "Разбор", "used": 3000, "window": 10000,
+                  "summary": "> Сессия «Разбор» · Контекст 3k / 10k (30%)\n"
+                             "> Сессия «Разбор»\n> Контекст 4k / 10k (40%)\n"
+                             "Контекст обсуждения важен."}
+        self.assertEqual(_render_result(result, allow_links=False), "Контекст обсуждения важен.")

@@ -34,6 +34,12 @@ _WAITING_MESSAGES = (
     "будет сделано..",
 )
 _RELEASE_SHA = re.compile(r"[0-9a-f]{40}\Z")
+_RESULT_SESSION_HEADER = re.compile(
+    r"\A[> *_`]*Сессия (?:«[^»\n]+»(?: открывается)?|не открыта)[ *_`]*"
+    r"(?:[ \t]*·[ \t]*(?:\n[> *_`]*)?|[ \t]*\n[> *_`]*)"
+    r"(?:Контекст [^\n]+|Заполнение контекста пока неизвестно)(?:\n+|\Z)",
+    re.IGNORECASE,
+)
 _LINK = re.compile(r"\[[^\]\n]+\]\([^\n)]+\)|(?:https?://|file://|www\.)[^\s>]+", re.IGNORECASE)
 _FILE_REFERENCE = re.compile(
     r"(?<![\w@])(?:[\w.-]+/)*[\w.-]+\.(?:py|jsonl?|ya?ml|md|toml|ini|sh|sql|txt)"
@@ -116,17 +122,15 @@ def session_header(state: dict, *, starting: bool = False) -> str:
 
 def _render_result(result: dict, *, allow_links: bool) -> str:
     summary = _public_text(result.get("summary"), 2300, allow_references=allow_links)
+    while (cleaned := _RESULT_SESSION_HEADER.sub("", summary, count=1)) != summary:
+        summary = cleaned.lstrip()
     if not summary:
         summary = (
             "Задача завершена." if result["status"] == "done"
             else "Не удалось завершить задачу."
         )
-    state = _public_state(result, allow_links=allow_links)
-    details = [session_header(state)]
     sha = result.get("release_sha")
-    if isinstance(sha, str) and _RELEASE_SHA.fullmatch(sha):
-        details.append(f"Коммит {sha[:12]}")
-    message = "\n".join((" · ".join(details), summary))
+    message = f"Коммит {sha[:12]}\n{summary}" if isinstance(sha, str) and _RELEASE_SHA.fullmatch(sha) else summary
     links = result.get("links")
     if allow_links and isinstance(links, list):
         valid_links = [link for link in links[:4] if _valid_source_link(link)]
