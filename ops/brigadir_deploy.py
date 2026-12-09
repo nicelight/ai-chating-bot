@@ -34,7 +34,7 @@ ENV_FILE = Path("/etc/brigadir/brigadir.env")
 SOURCE_WORK_COMPOSE = Path("/etc/brigadir/source-work.compose.yml")
 SOCKET = Path("/run/brigadir-deploy/deploy.sock")
 CONTAINER = "ai-chating-bot"
-BUNDLE_REF = "refs/heads/brigadir-release"
+BUNDLE_REFS = ("refs/brigadir/prepared-release", "refs/heads/brigadir-release")
 RELEASE_REF = "refs/heads/brigadir-local-release"
 SHA = re.compile(r"[0-9a-f]{40}")
 JOB_ID = re.compile(r"tg_-[1-9][0-9]{0,19}_[1-9][0-9]{0,19}")
@@ -105,7 +105,7 @@ def import_bundle(sha, destination):
                     copy.write(data)
 
     advertised_refs = git_output(REPOSITORY, "bundle", "list-heads", str(destination))
-    if advertised_refs.splitlines() != [f"{sha} {BUNDLE_REF}".encode()]:
+    if advertised_refs.splitlines() not in ([f"{sha} {ref}".encode()] for ref in BUNDLE_REFS):
         raise ReleaseError("Пакет содержит неожиданный коммит или ветку.")
     command(
         git_args(REPOSITORY, "bundle", "unbundle", str(destination)),
@@ -201,6 +201,18 @@ def check_ready(container_id, image_id, marker, started_at):
     raise ReleaseError("Новый контейнер не подтвердил получение обновлений Telegram.")
 
 
+def clean_main_head():
+    try:
+        head_ref = git_output(REPOSITORY, "symbolic-ref", "--quiet", "HEAD").strip()
+    except subprocess.CalledProcessError as exc:
+        raise ReleaseError("Для релиза основной репозиторий должен быть на ветке main.") from exc
+    if head_ref != b"refs/heads/main":
+        raise ReleaseError("Для релиза основной репозиторий должен быть на ветке main.")
+    if git_output(REPOSITORY, "status", "--porcelain"):
+        raise ReleaseError("В основном репозитории есть локальные изменения.")
+    return git_output(REPOSITORY, "rev-parse", "HEAD").decode().strip()
+
+
 def perform_release(sha):
     if not SHA.fullmatch(sha):
         raise ReleaseError("Ожидался полный SHA коммита.")
@@ -224,6 +236,7 @@ def perform_release(sha):
         if git_output(PRODUCTION, "status", "--porcelain"):
             raise ReleaseError("В продакшен-каталоге есть локальные изменения.")
         previous = git_output(PRODUCTION, "rev-parse", "HEAD").decode().strip()
+        main_before = clean_main_head()
         old_container, _, old_status, _ = container_state()
         if old_status != "running":
             raise ReleaseError("Текущий контейнер не запущен. Деплой требует проверки оператором.")
@@ -233,6 +246,10 @@ def perform_release(sha):
         except (OSError, subprocess.SubprocessError) as exc:
             raise ReleaseError("Не удалось импортировать проверенный пакет коммита.") from exc
         validate_candidate(previous, sha)
+        try:
+            git_output(REPOSITORY, "merge-base", "--is-ancestor", main_before, sha)
+        except subprocess.CalledProcessError as exc:
+            raise ReleaseError("Черновик отстал от main. Подготовьте правку заново на актуальном коде.") from exc
         if sha == previous:
             raise ReleaseError("Этот коммит уже находится в продакшен-каталоге.")
         if update_seed:
@@ -273,6 +290,8 @@ def perform_release(sha):
         ]
         try:
             command([*compose, "config", "--quiet"])
+            if clean_main_head() != main_before:
+                raise ReleaseError("main изменилась во время сборки. Деплой нужно запустить заново.")
             command(git_args(PRODUCTION, "switch", "--detach", sha))
         except (OSError, subprocess.SubprocessError) as exc:
             raise ReleaseError("Не удалось подготовить релиз. Работающий контейнер сохранён.") from exc
@@ -302,6 +321,9 @@ def perform_release(sha):
             raise ReleaseError(f"{detail} Состояние сервиса нужно проверить на сервере.") from exc
 
         try:
+            if clean_main_head() != main_before:
+                raise ReleaseError("main изменилась во время запуска.")
+            command(git_args(REPOSITORY, "merge", "--ff-only", "--no-edit", sha))
             command(git_args(REPOSITORY, "update-ref", RELEASE_REF, sha))
             if update_seed:
                 # New pack files are source-only and must stay readable to the Codex service.
@@ -310,9 +332,9 @@ def perform_release(sha):
                              "update-ref", RELEASE_REF, sha),
                     umask=0o022,
                 )
-        except (OSError, subprocess.SubprocessError) as exc:
+        except (OSError, subprocess.SubprocessError, ReleaseError) as exc:
             raise ReleaseError(
-                f"Релиз {sha[:12]} запущен, но не удалось обновить указатель локальных релизов."
+                f"Релиз {sha[:12]} запущен, но не удалось обновить main или указатель локальных релизов."
             ) from exc
         return f"Релиз {sha[:12]} запущен. Telegram polling подтверждён."
 

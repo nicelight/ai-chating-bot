@@ -48,6 +48,24 @@ class DeployBoundaryTests(TestCase):
                 with self.assertRaisesRegex(release.ReleaseError, "не основан"):
                     release.validate_candidate(approved, previous)
 
+    def test_release_requires_clean_main_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            self.git(repo, "init", "-b", "main")
+            self.git(repo, "config", "user.name", "Release test")
+            self.git(repo, "config", "user.email", "release@example.invalid")
+            self.git(repo, "commit", "--allow-empty", "-m", "Base")
+            sha = self.git(repo, "rev-parse", "HEAD")
+            with patch.object(release, "REPOSITORY", repo):
+                self.assertEqual(release.clean_main_head(), sha)
+                (repo / "draft").touch()
+                with self.assertRaisesRegex(release.ReleaseError, "локальные изменения"):
+                    release.clean_main_head()
+                (repo / "draft").unlink()
+                self.git(repo, "switch", "--detach")
+                with self.assertRaisesRegex(release.ReleaseError, "ветке main"):
+                    release.clean_main_head()
+
     def test_interrupted_deploy_is_marked_uncertain(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(release, "STATE", Path(directory)):
             release.deploy_app()
