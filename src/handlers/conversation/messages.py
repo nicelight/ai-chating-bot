@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any
 
 from aiogram import Bot, F, Router
@@ -1125,6 +1126,25 @@ async def handle_group_messages(message: Message, state: FSMContext, bot: Bot) -
         )
 
         await update_message_counter_and_time(group_id)
+
+        if await source_work.maybe_handle_source_work(
+            message,
+            bot,
+            message_text,
+            follow_up=True,
+            admit=partial(
+                _allow_or_reply_to_assistant_call_cap,
+                bot=bot,
+                message=message,
+                group_id=group_id,
+                author_id=author_id,
+                replies_cap=settings["replies_cap"],
+                call_type="source_follow_up",
+                redirection_group=settings["redirection_group"],
+                observed_at=observed_at,
+            ),
+        ):
+            return
 
         if msg_count + 1 < message_period:
             logger.info(

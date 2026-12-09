@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+from time import time
 from urllib.parse import unquote, urlsplit
 
 import aiohttp
@@ -19,6 +20,7 @@ from src.config import BOT_OWNER_USER_IDS
 logger = logging.getLogger(__name__)
 
 _RETRY_SECONDS = 5
+SOURCE_DISCUSSION_SECONDS = 15 * 60
 _TERMINAL = {"done", "failed"}
 _RELEASE_SHA = re.compile(r"[0-9a-f]{40}\Z")
 _LINK = re.compile(r"\[[^\]\n]+\]\([^\n)]+\)|(?:https?://|file://|www\.)[^\s>]+", re.IGNORECASE)
@@ -29,7 +31,7 @@ _FILE_REFERENCE = re.compile(
 )
 _EMPTY_STATE = {
     "thread_id": None, "name": None, "used": None, "window": None,
-    "draft": False, "draft_job_id": None, "summary": None,
+    "draft": False, "draft_job_id": None, "summary": None, "discussion_until": 0,
 }
 
 
@@ -92,7 +94,10 @@ def session_header(state: dict, *, starting: bool = False) -> str:
         session = "Сессия «Исходники Бригадира» открывается" if starting else "Сессия не открыта"
     used, window = state.get("used"), state.get("window")
     if type(used) is int and used >= 0 and type(window) is int and window > 0:
-        usage = f"Контекст {used} / {window} токенов ({used * 100 // window}%)"
+        used_k = (used + 500) // 1000
+        window_k = (window + 500) // 1000
+        percent = (used * 100 + window // 2) // window
+        usage = f"Контекст {used_k}k / {window_k}k ({percent}%)"
     else:
         usage = "Заполнение контекста пока неизвестно"
     return f"{session} · {usage}"
@@ -352,6 +357,8 @@ class SourceJobs:
                     else None
                 ) if state["draft"] else None
                 state["draft"] = state["draft_job_id"] is not None
+                if payload["action"] in {"read", "edit", "new"}:
+                    state["discussion_until"] = int(time()) + SOURCE_DISCUSSION_SECONDS
                 await db.execute(
                     """INSERT INTO SourceWorkSessions(chat_id, topic_id, state) VALUES (?, ?, ?)
                        ON CONFLICT(chat_id, topic_id) DO UPDATE SET state = excluded.state""",

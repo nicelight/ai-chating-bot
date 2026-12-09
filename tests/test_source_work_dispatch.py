@@ -80,3 +80,40 @@ class SourceWorkDispatchTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await source_work.maybe_handle_source_work(self.message, None, "Привет"))
         jobs.enqueue.assert_not_awaited()
         self.message.reply.assert_not_awaited()
+
+    async def test_unaddressed_follow_up_uses_recent_session_and_quota(self):
+        jobs = SimpleNamespace(
+            state=AsyncMock(return_value={"thread_id": "thread", "discussion_until": 1100}),
+            enqueue=AsyncMock(return_value=True),
+        )
+        admit = AsyncMock(return_value=True)
+        with (
+            patch.object(source_work, "_jobs", jobs),
+            patch.object(source_work, "time", return_value=1000),
+            patch.object(source_work, "_allowed", AsyncMock(return_value=True)),
+            patch.object(source_work, "_intent", AsyncMock(
+                return_value=("read", "Какая карма нужна для доступа?", False)
+            )) as intent,
+        ):
+            self.assertTrue(await source_work.maybe_handle_source_work(
+                self.message, None, "Окей, а какая карма нужна?", follow_up=True, admit=admit,
+            ))
+        self.assertTrue(intent.await_args.kwargs["follow_up"])
+        admit.assert_awaited_once()
+        jobs.enqueue.assert_awaited_once()
+
+    async def test_expired_discussion_skips_intent_for_unaddressed_message(self):
+        jobs = SimpleNamespace(
+            state=AsyncMock(return_value={"thread_id": "thread", "discussion_until": 999}),
+            enqueue=AsyncMock(),
+        )
+        with (
+            patch.object(source_work, "_jobs", jobs),
+            patch.object(source_work, "time", return_value=1000),
+            patch.object(source_work, "_intent", AsyncMock()) as intent,
+        ):
+            self.assertFalse(await source_work.maybe_handle_source_work(
+                self.message, None, "Какая карма нужна?", follow_up=True,
+            ))
+        intent.assert_not_awaited()
+        jobs.enqueue.assert_not_awaited()

@@ -97,7 +97,7 @@ class SourceWorkJobsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Заполнение контекста пока неизвестно", acknowledgement)
         delivery = self.bot.send_message.await_args.kwargs
         self.assertEqual(delivery["message_thread_id"], 3)
-        self.assertIn("Сессия «Разбор» · Контекст 3100 / 10000 токенов (31%)", delivery["text"])
+        self.assertIn("Сессия «Разбор» · Контекст 3k / 10k (31%)", delivery["text"])
         self.assertNotIn("policy.py", delivery["text"])
         self.assertNotIn("github.com", delivery["text"])
         self.assertEqual((await restarted.state(-1001, 3))["thread_id"], "test-thread")
