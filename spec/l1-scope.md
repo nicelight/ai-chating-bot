@@ -234,3 +234,7 @@ informational and process-local. Provider selection, missing-key behavior,
 callback validation and acceptance follow `spec/policies/multi-agent-policy.md`.
 
 New questions are compact, test understanding and logic, and have exactly one correct answer among 2–3 concise, equally plausible options. Avoid trivia, filler and obvious distractors. Explanations contain at most two substantive sentences. Persisted 4–5 option quizzes remain readable, votable and closable. New payloads enforce 300/80/300 character limits for question/option/explanation without truncation.
+
+## Source work
+
+Natural-language Codex source requests extend direct conversation without changing the ordinary history window. The [source work policy](policies/source-work-policy.md) defines group eligibility, session status and owner-authorized local releases.

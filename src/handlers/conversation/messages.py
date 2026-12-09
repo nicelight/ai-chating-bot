@@ -14,7 +14,7 @@ from aiogram.types import Message, MessageReactionUpdated
 from aiogram.utils.chat_action import ChatActionSender
 
 from src.infrastructure.telegram.actors import reputation_reaction_actor_user_id
-from src.handlers import multi_agent
+from src.handlers import multi_agent, source_work
 from src.infrastructure.telegram.message_sender import send_text_in_chunks
 from src.handlers.anti_spam.integration import (
     attach_message_observation_metadata,
@@ -350,6 +350,9 @@ async def _handle_brigadier_trigger(
             await _update_chat_data(state, bot, message.chat.id, history=trigger_plan.history)
 
         await update_message_counter_and_time(group_id)
+
+        if await source_work.maybe_handle_source_work(message, bot, _extract_message_text(message)):
+            return
 
         role, goal = await get_role_and_goal(group_id)
         prompt = build_prompt(
@@ -705,6 +708,9 @@ async def handle_reply_to_bot(message: Message, state: FSMContext, bot: Bot) -> 
         )
 
         await update_message_counter_and_time(group_id)
+
+        if await source_work.maybe_handle_source_work(message, bot, _extract_message_text(message)):
+            return
 
         role, goal = await get_role_and_goal(group_id)
         prompt = build_prompt(

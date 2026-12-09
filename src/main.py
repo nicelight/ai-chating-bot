@@ -35,6 +35,7 @@ from src.infrastructure.telegram.moderation import (
     delete_message,
     permanently_ban_chat_member,
 )
+from src.infrastructure.telegram.readiness import register_readiness_probe
 from src.infrastructure.telegram.routes import build_application_router
 from src.services.history_snapshot import dump_history_to_disk, load_history_from_disk
 from src.slices.anti_spam.application.spam_vote_lifecycle import (
@@ -118,6 +119,7 @@ async def run_telegram_runtime_once() -> None:
     try:
         # Bot and dispatcher setup
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties())
+        register_readiness_probe(bot)
         # bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN)) не работает, когда бот отправляет код. 
         await bot.get_me()
         multiagent_command = BotCommand(command="multiagent", description="Два ответа и голосование")

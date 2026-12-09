@@ -2,13 +2,15 @@
 
 from aiogram import Router
 
-from src.handlers import anti_spam, common, conversation, daily_quiz, debate, multi_agent
+from src.handlers import anti_spam, common, conversation, daily_quiz, debate, multi_agent, source_work
 from .debate_history import DebateHistoryMiddleware
 
 
 def build_application_router() -> Router:
     """Build the Telegram application router from feature routers."""
     router = Router(name="application")
+    router.startup.register(source_work.start_source_work)
+    router.shutdown.register(source_work.stop_source_work)
     router.message.outer_middleware(DebateHistoryMiddleware())
     router.include_router(common.router)
     router.include_router(debate.router)

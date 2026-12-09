@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Telegram Bot Interaction Contract
-  version: 0.9.0
+  version: 0.10.0
   description: >
     L1 API contract for observable Telegram commands, messages, and callbacks.
     This document describes bot interactions, not an HTTP server exposed by the runtime.
@@ -23,6 +23,18 @@ x-owned-slices:
   - daily_quiz
 
 paths:
+  /telegram/messages/source-work:
+    post:
+      operationId: handleSourceWorkRequest
+      summary: Dispatch a natural-language source work request addressed to the bot.
+      description: See source-work-policy.md for actions, admission, session handling and local releases.
+      x-telegram-interaction: message
+      x-allowed-client-group-required: true
+      x-idempotent: true
+      responses:
+        '200':
+          description: The bot acknowledges the request or reports admission failure. The job result follows asynchronously.
+
   /telegram/commands/public:
     post:
       operationId: handlePublicCommand

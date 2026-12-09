@@ -202,6 +202,24 @@ ls -la /app/logs
 
 Исторические копии данных хранятся в закрытом каталоге `/var/backups/brigadir/`. Для отдельного снимка работающей SQLite используйте SQLite Backup API.
 
+### Локальные релизы из Telegram
+
+Функция включается после установки двух отдельных сервисов на хосте. Первый запуск версии с этой интеграцией выполняется штатным способом. Оба сервиса устанавливаются из проверенной версии кода вне каталогов, доступных на запись Codex. Python-окружения сервисов должны иметь `aiohttp`; отдельное окружение для тестов использует `requirements.txt`.
+
+- Создайте отдельного непривилегированного пользователя для Codex с чистой конфигурацией и отдельными учётными данными провайдера. Установите Codex с поддержкой именованных профилей App Server. Воркер проверяет изоляцию перед обращением к модели. Рабочее состояние в `/var/lib/brigadir-codex/state` доступно только этому пользователю. Сокет `/run/brigadir-codex/worker.sock` доступен контейнеру через выделенную группу `brigadir-bot`. Директория сокета должна иметь setgid этой группы и права на проход для контейнера.
+- Подготовьте доступный воркеру только на чтение bare-репозиторий `/var/lib/brigadir-source/source.git`. Ветка `brigadir-local-release` указывает на фактический SHA production. Каталог `/var/lib/brigadir-codex/releases` предназначен для передачи Git bundles из воркера в сервис релизов.
+- Установите привилегированный сервис релизов под root. Он принимает только SHA и обслуживает свой сокет `/run/brigadir-deploy/deploy.sock`. Создайте каталог сокета с владельцем root, группой `brigadir-bot` и правами `0750`. Пользователь Codex вне группы `brigadir-bot` и вне группы Docker. Docker socket в контейнер бота не монтируется.
+- Установите проверенный `ops/source-work.compose.yml` в `/etc/brigadir/source-work.compose.yml` под владельцем root. В production env задайте `BRIGADIR_BOT_SOCKET_GID` равным числовому GID группы `brigadir-bot`. Включайте этот override при ручном обновлении после запуска обоих сервисов.
+
+Команды запуска сервисов для unit-файлов с автоперезапуском:
+
+```text
+/opt/brigadir-host-venv/bin/python /usr/local/libexec/brigadir-codex-worker.py --socket /run/brigadir-codex/worker.sock --state-dir /var/lib/brigadir-codex/state --source-repo /var/lib/brigadir-source/source.git --base-ref refs/heads/brigadir-local-release --release-dir /var/lib/brigadir-codex/releases --codex-bin /usr/local/bin/codex --test-python /opt/brigadir-test-venv/bin/python
+/opt/brigadir-host-venv/bin/python /usr/local/libexec/brigadir-deploy.py serve --socket-group brigadir-bot
+```
+
+Владелец бота просит задеплоить готовую правку в той же теме. Воркер проверяет тесты и создаёт локальный коммит. Сервис релизов импортирует его в основной репозиторий, проверяет, что он продолжает действующий релиз, и собирает только сервис `bot`. Изменения в файлах сборки и управления деплоем проходят штатный ручной путь. В сообщении по завершении бот указывает SHA и результат. При сбое сборки текущий контейнер продолжает работу. Если статус запуска после замены неизвестен, проверьте новый контейнер и БД вручную по журналу сервиса; прерванные деплои автоматически не повторяются.
+
 ## 7. Debug checklist
 
 Контейнер не стартует или перезапускается:

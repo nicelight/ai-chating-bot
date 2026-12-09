@@ -1,6 +1,6 @@
 {
-  "version": "0.14.0",
-  "released_at": "2026-12-01",
+  "version": "0.15.0",
+  "released_at": "2026-12-09",
   "status": "draft-stabilized",
   "scope": "canonical spec-layer",
   "supersedes": [
@@ -8,6 +8,11 @@
   ],
   "conflict_policy": "When legacy/reference files under spec/docs/ or spec/contracts/ conflict with canonical artifacts indexed by spec/README.md, the canonical artifacts win.",
   "changes": [
+    {
+      "scope": "source_work",
+      "type": "add",
+      "description": "Add natural-language Codex source work and owner-authorized local releases."
+    },
     {
       "scope": "participant_reputation",
       "type": "add",

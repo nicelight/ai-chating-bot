@@ -1,0 +1,21 @@
+# Optional operator-owned override. Install it as /etc/brigadir/source-work.compose.yml.
+services:
+  bot:
+    environment:
+      BRIGADIR_CODEX_SOCKET: /run/brigadir-codex/worker.sock
+      BRIGADIR_DEPLOY_SOCKET: /run/brigadir-deploy/deploy.sock
+    group_add:
+      - "${BRIGADIR_BOT_SOCKET_GID:?Configure the bot-only Unix socket group ID}"
+    volumes:
+      - type: bind
+        source: /run/brigadir-codex
+        target: /run/brigadir-codex
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /run/brigadir-deploy
+        target: /run/brigadir-deploy
+        read_only: true
+        bind:
+          create_host_path: false
