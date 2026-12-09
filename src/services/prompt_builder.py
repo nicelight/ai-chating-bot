@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+import os
 from pathlib import Path
 from textwrap import dedent
 from typing import Literal, Mapping, Sequence
@@ -54,6 +55,13 @@ SYSTEM_BASE = _load_static_prompt(
         """
     ),
 )
+
+SOURCE_CAPABILITY = (
+    "При вопросах о твоих исходниках можно открыть отдельную сессию Codex "
+    "и проверить код проекта «Бригадир». Упоминай эту возможность только к месту. "
+    "Если в текущем ответе исходники не проверялись, не утверждай, что уже их посмотрел."
+)
+
 
 GOAL_SECOND_PART = _load_static_prompt(
     PROMPT_DIR / "prompt_goal.md",
@@ -138,6 +146,8 @@ def build_system_prompt(role: str) -> str:
         "# Стабильные правила поведения\n" + SYSTEM_BASE.strip(),
         "# Общие правила ответа\n" + FORMAT_RULES.strip(),
     ]
+    if os.getenv("BRIGADIR_CODEX_SOCKET", "").strip():
+        sections.insert(2, SOURCE_CAPABILITY)
     return "\n\n".join(sections)
 
 

@@ -1,4 +1,6 @@
+import os
 import unittest
+from unittest.mock import patch
 
 from src.handlers.conversation.constants import MAX_HISTORY_MESSAGES
 from src.handlers.conversation.messages import (
@@ -47,6 +49,15 @@ class NoReplyResponseTests(unittest.TestCase):
 
 
 class PromptBuilderTests(unittest.TestCase):
+    def test_source_capability_is_explained_only_when_configured(self):
+        with patch.dict(os.environ, {"BRIGADIR_CODEX_SOCKET": "/private/codex.sock"}):
+            configured = build_system_prompt("role")
+        with patch.dict(os.environ, {"BRIGADIR_CODEX_SOCKET": ""}):
+            disabled = build_system_prompt("role")
+        self.assertIn("отдельную сессию Codex", configured)
+        self.assertNotIn("/private/codex.sock", configured)
+        self.assertNotIn("отдельную сессию Codex", disabled)
+
     def test_system_prompt_declares_visual_media_is_not_visible(self):
         prompt = build_system_prompt("role")
 
