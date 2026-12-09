@@ -184,6 +184,7 @@ class SourceWorkJobsTests(unittest.IsolatedAsyncioTestCase):
     def test_final_answer_strips_only_echoed_heading_prefixes(self):
         result = {"status": "done", "name": "Разбор", "used": 3000, "window": 10000,
                   "summary": "> Сессия «Разбор» · Контекст 3k / 10k (30%)\n"
-                             "> Сессия «Разбор»\n> Контекст 4k / 10k (40%)\n"
+                             "> **Сессия: «Разбор»**\n> **Контекст:** 4000 / 10000 токенов (40 %)\n"
+                             'Сессия "Разбор" — Заполнение контекста пока неизвестно\n'
                              "Контекст обсуждения важен."}
         self.assertEqual(_render_result(result, allow_links=False), "Контекст обсуждения важен.")

@@ -154,7 +154,10 @@ async def maybe_handle_source_work(
     if action == "conversation" or (follow_up and action not in {"read", "edit"}):
         return False
     if (not follow_up or action != "read") and not await _allowed(message, bot, action):
-        await message.reply("Для этого действия с исходниками не хватает прав.")
+        if action in {"edit", "deploy"}:
+            await message.reply("Для этого действия с исходниками не хватает прав.")
+        else:
+            await message.reply("Когда Ваша карма достигнет 10, я отвечу на Ваши вопросы")
         return True
     if admit is not None and not await admit():
         return True

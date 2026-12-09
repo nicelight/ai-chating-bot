@@ -145,3 +145,20 @@ class SourceWorkDispatchTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(source_work._members, "get_group_member_state", AsyncMock(return_value=None)):
             self.assertTrue(await source_work._allowed(self.message, bot, "edit"))
             self.assertTrue(await source_work._allowed(self.message, bot, "deploy"))
+
+
+    async def test_only_read_level_denial_promises_access_at_ten_karma(self):
+        jobs = SimpleNamespace(state=AsyncMock(return_value={}), enqueue=AsyncMock())
+        for action, expected in (
+            ("read", "Когда Ваша карма достигнет 10, я отвечу на Ваши вопросы"),
+            ("edit", "Для этого действия с исходниками не хватает прав."),
+        ):
+            self.message.reply.reset_mock()
+            with (
+                patch.object(source_work, "_jobs", jobs),
+                patch.object(source_work, "_intent", AsyncMock(return_value=(action, "Задача", False))),
+                patch.object(source_work, "_allowed", AsyncMock(return_value=False)),
+            ):
+                self.assertTrue(await source_work.maybe_handle_source_work(self.message, None, "Задача"))
+            self.message.reply.assert_awaited_once_with(expected)
+        jobs.enqueue.assert_not_awaited()
