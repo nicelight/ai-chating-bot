@@ -110,13 +110,20 @@ def permissions_args(executable, checkout, test_python, test_scratch):
             str(checkout / ".codex"): "read",
         }
         if profile == TEST_PROFILE and test_scratch is not None:
+            # The symbolic tmpdir follows command TMPDIR and its deny wins over the explicit grant.
+            del access[":tmpdir"]
             access[str(test_scratch)] = "write"
         entries = ", ".join(f"{json.dumps(key)}={json.dumps(value)}" for key, value in access.items())
         arguments.extend((
             "-c", f"permissions.{profile}.filesystem={{{entries}}}",
-            "-c", f"permissions.{profile}.network.enabled=false",
+            "-c", f"permissions.{profile}.network.enabled={'true' if profile == TEST_PROFILE else 'false'}",
         ))
     return arguments
+
+
+# Tests need local sockets for asyncio and Unix-socket integrations. A fresh
+# namespace allows those operations without giving the process external interfaces.
+TEST_NETWORK_NAMESPACE = ("/usr/bin/unshare", "--user", "--map-root-user", "--net", "--")
 
 
 class AppServer:
@@ -363,6 +370,7 @@ sys.exit(0 if passed else 1)
     with tempfile.NamedTemporaryFile(prefix=".brigadir-profile-check-", dir=checkout) as own:
         result = await rpc.call("command/exec", {
             "command": [
+                *(TEST_NETWORK_NAMESPACE if profile == TEST_PROFILE else ()),
                 python, "-I", "-c", probe, own.name, str(private_file),
                 str(checkout / ".git" / "config"), f"/proc/{os.getpid()}/environ",
                 "yes" if profile == EDIT_PROFILE else "no",
@@ -377,8 +385,22 @@ sys.exit(0 if passed else 1)
 
 
 async def verify_draft(rpc, checkout, python, temp):
+    probe = await rpc.call("command/exec", {
+        "command": [
+            *TEST_NETWORK_NAMESPACE, python, "-I", "-c",
+            "from tempfile import TemporaryFile; TemporaryFile().close()",
+        ],
+        "cwd": str(checkout),
+        "env": {"TMPDIR": temp},
+        "permissionProfile": TEST_PROFILE,
+        "timeoutMs": 15_000,
+        "outputBytesCap": 1024,
+    })
+    if probe.get("exitCode") != 0:
+        raise JobError("Песочница тестов не разрешила запись во временную папку.")
+
     result = await rpc.call("command/exec", {
-        "command": [python, "-m", "unittest", "discover", "-s", "tests"],
+        "command": [*TEST_NETWORK_NAMESPACE, python, "-m", "unittest", "discover", "-s", "tests"],
         "cwd": str(checkout),
         "env": {
             "BOT_TOKEN": "123456:brigadir-release-test",

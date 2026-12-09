@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from aiogram.methods import GetMe, GetUpdates
 
 from ops import brigadir_deploy as release
+from ops.brigadir_codex_worker import permissions_args, verify_draft
 from src.infrastructure.telegram.readiness import register_readiness_probe
 
 
@@ -66,6 +67,20 @@ class DeployBoundaryTests(TestCase):
                 with self.assertRaisesRegex(release.ReleaseError, "ветке main"):
                     release.clean_main_head()
 
+    def test_only_release_test_profile_allows_its_explicit_scratch(self):
+        scratch = Path("/srv/brigadir/state/release-test")
+        options = permissions_args("/usr/bin/codex", Path("/srv/checkout"), "/venv/bin/python", scratch)
+        for profile in ("brigadir-read", "brigadir-edit", "brigadir-test"):
+            rule = next(value for value in options if value.startswith(f"permissions.{profile}.filesystem="))
+            self.assertIn('":root"="deny"', rule)
+            self.assertIn('":slash_tmp"="deny"', rule)
+            if profile == "brigadir-test":
+                self.assertNotIn('":tmpdir"="deny"', rule)
+                self.assertIn(f'"{scratch}"="write"', rule)
+            else:
+                self.assertIn('":tmpdir"="deny"', rule)
+                self.assertNotIn(str(scratch), rule)
+
     def test_interrupted_deploy_is_marked_uncertain(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(release, "STATE", Path(directory)):
             release.deploy_app()
@@ -78,6 +93,19 @@ class DeployBoundaryTests(TestCase):
                 self.assertEqual(
                     release.job_row(db, "tg_-7_21"), ("a" * 40, "failed", release.UNCERTAIN)
                 )
+
+
+class ReleaseTestIsolationTests(IsolatedAsyncioTestCase):
+    async def test_every_test_command_enters_an_offline_network_namespace(self):
+        rpc = AsyncMock()
+        rpc.call.return_value = {"exitCode": 0}
+        await verify_draft(rpc, Path("/checkout"), "/venv/bin/python", "/scratch")
+        self.assertEqual(rpc.call.await_count, 2)
+        for call in rpc.call.await_args_list:
+            self.assertEqual(call.args[1]["command"][:5], [
+                "/usr/bin/unshare", "--user", "--map-root-user", "--net", "--",
+            ])
+            self.assertEqual(call.args[1]["permissionProfile"], "brigadir-test")
 
 
 class TelegramReadinessTests(IsolatedAsyncioTestCase):

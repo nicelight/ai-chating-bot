@@ -162,3 +162,36 @@ class SourceWorkDispatchTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(await source_work.maybe_handle_source_work(self.message, None, "Задача"))
             self.message.reply.assert_awaited_once_with(expected)
         jobs.enqueue.assert_not_awaited()
+
+
+    async def test_set_prefix_routes_outside_discussion_without_changing_admission(self):
+        jobs = SimpleNamespace(state=AsyncMock(return_value={}), enqueue=AsyncMock(return_value=True))
+        admit = AsyncMock(return_value=True)
+        with (
+            patch.object(source_work, "_jobs", jobs),
+            patch.object(source_work, "_allowed", AsyncMock(return_value=True)) as allowed,
+            patch.object(source_work, "_intent", AsyncMock(return_value=("read", "Покажи правило", False))) as intent,
+        ):
+            self.assertFalse(await source_work.maybe_handle_source_work(
+                self.message, None, "setup правило", follow_up=True, admit=admit,
+            ))
+            intent.assert_not_awaited()
+            self.assertTrue(await source_work.maybe_handle_source_work(
+                self.message, None, "  SET: покажи правило", follow_up=True, admit=admit,
+            ))
+        intent.assert_awaited_once_with(self.message, "покажи правило", {}, follow_up=False, explicit_source=True)
+        allowed.assert_awaited_once_with(self.message, None, "read")
+        admit.assert_awaited_once()
+        jobs.enqueue.assert_awaited_once()
+
+    async def test_set_prefix_claims_ambiguous_request_without_ordinary_fallback(self):
+        jobs = SimpleNamespace(state=AsyncMock(return_value={}), enqueue=AsyncMock())
+        with (
+            patch.object(source_work, "_jobs", jobs),
+            patch.object(source_work, "_intent", AsyncMock(return_value=("conversation", "", False))),
+        ):
+            self.assertTrue(await source_work.maybe_handle_source_work(
+                self.message, None, "set приём", follow_up=True,
+            ))
+        self.message.reply.assert_awaited_once()
+        jobs.enqueue.assert_not_awaited()
