@@ -6,6 +6,7 @@ import logging
 from typing import Optional
 
 from aiogram import Bot
+from aiogram.enums import ChatMemberStatus
 from aiogram.types import Message
 
 from src.slices.admin_control.application.admin_policy import (
@@ -46,6 +47,15 @@ async def try_is_user_admin(bot: Bot, chat_id: int, user_id: int) -> bool | None
         return None
 
     return status_has_admin_rights(member.status)
+
+
+async def is_group_creator(bot: Bot, chat_id: int, user_id: int) -> bool:
+    try:
+        member = await bot.get_chat_member(chat_id, user_id)
+    except Exception:
+        logger.warning("Failed to verify Telegram group creator chat_id=%s", chat_id)
+        return False
+    return member.status == ChatMemberStatus.CREATOR
 
 
 async def is_group_command_admin(message: Message, bot: Bot) -> bool:

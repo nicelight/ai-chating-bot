@@ -189,7 +189,20 @@ class SourceJobs:
         topic_id = (message.message_thread_id or 0) if message.is_topic_message else 0
         job_id = f"tg_{chat_id}_{message.message_id}"
         sender = message.from_user
-        sender_id = sender.id if sender and not message.sender_chat else None
+        sender_chat = message.sender_chat
+        # Telegram chat IDs are negative; user IDs are positive.
+        sender_id = (
+            chat_id if sender_chat is not None and sender_chat.id == chat_id
+            else sender.id if sender_chat is None and sender and not getattr(sender, "is_bot", False)
+            else None
+        )
+        if getattr(message, "is_automatic_forward", False) or sender_id is None:
+            return False
+        if action == "deploy" and (
+            not self.deploy_socket_path
+            or not await self._may_deploy(bot, chat_id, sender_id)
+        ):
+            return False
         async with aiosqlite.connect(self.database_path) as db:
             await db.execute("BEGIN IMMEDIATE")
             async with db.execute("SELECT phase FROM SourceWorkJobs WHERE id = ?", (job_id,)) as cursor:
@@ -207,9 +220,7 @@ class SourceJobs:
                     return False
             state = await self._read_state(db, chat_id, topic_id)
             if action == "deploy" and (
-                not self.deploy_socket_path
-                or sender_id not in BOT_OWNER_USER_IDS
-                or not expected_draft_job_id
+                not expected_draft_job_id
                 or expected_draft_job_id != state["draft_job_id"]
             ):
                 return False
@@ -309,7 +320,7 @@ class SourceJobs:
             return
         result = json.loads(job["result"])
         if phase == "deploy_put":
-            if not self.deploy_socket_path or not await self._may_deploy(job):
+            if not self.deploy_socket_path or not await self._may_deploy(bot, job["chat_id"], job["sender_id"]):
                 await self._failure(job["id"], "Деплой не выполнен. Право на релиз или доступ к нему недоступны.")
                 return
             await self._request(
@@ -429,10 +440,15 @@ class SourceJobs:
             raise _Rejected()
         return data
 
-    async def _may_deploy(self, job: aiosqlite.Row) -> bool:
+    async def _may_deploy(self, bot: Bot, chat_id: int, sender_id: int | None) -> bool:
         from src.handlers.conversation.settings import is_client_group_allowed
+        from src.handlers.conversation.utils import is_group_creator
 
-        return job["sender_id"] in BOT_OWNER_USER_IDS and await is_client_group_allowed(job["chat_id"])
+        if not await is_client_group_allowed(chat_id):
+            return False
+        if sender_id == chat_id or sender_id in BOT_OWNER_USER_IDS:
+            return True
+        return sender_id is not None and sender_id > 0 and await is_group_creator(bot, chat_id, sender_id)
 
     async def _deliver(
         self, bot: Bot, job: aiosqlite.Row, result: dict, *, allow_links: bool,

@@ -16,7 +16,7 @@ from aiogram.types import Message
 
 from src.config import BOT_OWNER_USER_IDS, DATABASE_PATH, OPENAI_MODEL
 from src.handlers.conversation.settings import is_client_group_allowed
-from src.handlers.conversation.utils import is_group_command_admin
+from src.handlers.conversation.utils import is_group_command_admin, is_group_creator
 from src.infrastructure.openai_api import OpenAIProviderError, get_chat_completion
 from src.slices.participant_reputation.infrastructure.group_member_state_repository import (
     GroupMemberStateRepository,
@@ -71,23 +71,20 @@ async def stop_source_work() -> None:
 
 
 async def _allowed(message: Message, bot: Bot, action: str) -> bool:
-    if not await is_client_group_allowed(message.chat.id):
+    if message.is_automatic_forward or not await is_client_group_allowed(message.chat.id):
         return False
     if message.sender_chat is not None:
-        return (
-            message.sender_chat.id == message.chat.id
-            and action not in {"edit", "deploy"}
-        )
+        return message.sender_chat.id == message.chat.id
 
     user = message.from_user
     if user is None or user.is_bot:
         return False
     if action == "deploy":
-        return user.id in BOT_OWNER_USER_IDS
+        return user.id in BOT_OWNER_USER_IDS or await is_group_creator(bot, message.chat.id, user.id)
     member = await _members.get_group_member_state(message.chat.id, user.id)
     karma = member.karma if member is not None else 0
     if action == "edit":
-        return karma > 30
+        return karma > 30 or await is_group_creator(bot, message.chat.id, user.id)
     return karma > 10 or await is_group_command_admin(message, bot)
 
 

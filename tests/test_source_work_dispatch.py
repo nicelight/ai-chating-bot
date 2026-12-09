@@ -27,14 +27,16 @@ class SourceWorkDispatchTests(unittest.IsolatedAsyncioTestCase):
         for karma, read, edit in ((10, False, False), (11, True, False), (30, True, False), (31, True, True)):
             with self.subTest(karma=karma), patch.object(
                 source_work._members, "get_group_member_state", AsyncMock(return_value=SimpleNamespace(karma=karma))
-            ) as member, patch.object(source_work, "is_group_command_admin", AsyncMock(return_value=False)):
+            ) as member, patch.object(source_work, "is_group_command_admin", AsyncMock(return_value=False)), patch.object(
+                source_work, "is_group_creator", AsyncMock(return_value=False)
+            ):
                 self.assertEqual(await source_work._allowed(self.message, None, "read"), read)
                 self.assertEqual(await source_work._allowed(self.message, None, "edit"), edit)
                 member.assert_awaited_with(-100, 10)
 
-    async def test_same_group_actor_can_read_but_cannot_edit_or_deploy(self):
+    async def test_same_group_actor_has_full_source_access(self):
         self.message.sender_chat = SimpleNamespace(id=-100)
-        for action, expected in (("read", True), ("edit", False), ("deploy", False)):
+        for action, expected in (("read", True), ("edit", True), ("deploy", True)):
             self.assertEqual(await source_work._allowed(self.message, None, action), expected)
         self.message.sender_chat.id = -999
         self.assertFalse(await source_work._allowed(self.message, None, "read"))
@@ -136,3 +138,10 @@ class SourceWorkDispatchTests(unittest.IsolatedAsyncioTestCase):
                 observed_at=datetime.now(timezone.utc),
             ))
         record.assert_not_awaited()
+
+
+    async def test_named_creator_has_full_source_access_without_karma(self):
+        bot = SimpleNamespace(get_chat_member=AsyncMock(return_value=SimpleNamespace(status="creator")))
+        with patch.object(source_work._members, "get_group_member_state", AsyncMock(return_value=None)):
+            self.assertTrue(await source_work._allowed(self.message, bot, "edit"))
+            self.assertTrue(await source_work._allowed(self.message, bot, "deploy"))

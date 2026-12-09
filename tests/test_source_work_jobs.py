@@ -165,3 +165,15 @@ class SourceWorkJobsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Запущен новый контейнер", delivery)
         self.assertIn("Сессия «Релиз» · Заполнение контекста пока неизвестно", delivery)
         self.assertIn(sha[:12], delivery)
+
+
+    async def test_release_admission_distinguishes_group_actor_creator_and_named_admin(self):
+        check = AsyncMock()
+        bot = SimpleNamespace(get_chat_member=check)
+        self.assertTrue(await self.jobs._may_deploy(bot, -1001, -1001))
+        self.assertFalse(await self.jobs._may_deploy(bot, -1001, -1002))
+        check.assert_not_awaited()
+        check.return_value = SimpleNamespace(status="creator")
+        self.assertTrue(await self.jobs._may_deploy(bot, -1001, 98))
+        check.return_value = SimpleNamespace(status="administrator")
+        self.assertFalse(await self.jobs._may_deploy(bot, -1001, 98))
